@@ -1034,7 +1034,15 @@ async function main() {
   await reset();
   const originalSync = process.env.OneDrive;
   process.env.OneDrive = workspace;
-  try { assert.equal((await prepare()).status, "blocked"); }
+  try {
+    const blocked = await prepare();
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.reason, "known-synchronized-location");
+    // The cheap pre-check used at detection time must agree with prepare.
+    assert.equal(update.isKnownSynchronizedLocation(workspace, target), true);
+    assert.equal(update.isKnownSynchronizedLocation(path.join(fixture, "elsewhere"), path.join(fixture, "elsewhere", "x")), false);
+    assert.equal(update.isKnownSynchronizedLocation("relative", "relative/x"), false);
+  }
   finally {
     if (originalSync === undefined) { delete process.env.OneDrive; }
     else { process.env.OneDrive = originalSync; }

@@ -308,13 +308,19 @@ import {
   discardWorkspaceSkillUpdate,
   findWorkspaceRecoveryRecords,
   hasPendingSkillRecovery,
+  isKnownSynchronizedLocation,
   listWorkspaceSkillUpdateFiles,
   prepareWorkspaceSkillUpdate,
   readWorkspaceSkillUpdateFile,
   type DirtyDocumentGuard,
 } from "./workspaceSkillUpdate";
 import { createWorkspaceSkillUpdateAdapter, sanitizeWorkspaceUpdateDisplayText } from "./workspaceSkillUpdateAdapter";
-import { findChangedWorkspaceSkills, isDocumentInsideDirectory, type WorkspaceUpdateCheckSummary } from "./workspaceSkillUpdateCheck";
+import {
+  describeWorkspaceUpdateCheck,
+  findChangedWorkspaceSkills,
+  isDocumentInsideDirectory,
+  type WorkspaceUpdateCheckSummary,
+} from "./workspaceSkillUpdateCheck";
 import { createWorkspaceUpdateSchedule } from "./workspaceUpdateSchedule";
 import {
   getGitHubEffectiveFailureKind,
@@ -1518,9 +1524,11 @@ export async function activate(
     if (pending?.attempts) {
       // Automatic retry is spent; keep the store clean instead of re-reading a
       // record that no trigger is ever allowed to consume.
+      // The owner is the record exactly as it was read; an unclaimed record has no claimant, and
+      // naming this session instead would never match it, so the record (and this warning) stayed forever.
       await clearRateLimitResumeRecord({
         createdAt: pending.createdAt,
-        claimedBy: pending.claimedBy ?? resumeSessionId,
+        claimedBy: pending.claimedBy,
       });
       logger.warn(
         "[Source Index] Automatic rate-limit resume is exhausted; run Update Index manually to finish the remaining sources.",
@@ -7566,6 +7574,7 @@ export async function activate(
   // Command: Reinstall all skills
   // ローカル Workspace スキルの変更確認（14 日ごと / 手動）と、通知からの明示的な更新
   const WORKSPACE_UPDATE_LAST_SUCCESS_KEY = "resourceNinja.workspaceUpdateLastSuccess";
+  const WORKSPACE_UPDATE_LAST_STRUCTURAL_KEY = "resourceNinja.workspaceUpdateLastStructural";
   const workspaceUpdateSkipReasons = new Set([
     "invalid-or-local-baseline", "missing-metadata", "different-source",
     "unsupported-baseline", "remote-extension-host", "unknown-extension-host",
@@ -7776,6 +7785,7 @@ export async function activate(
           () => (legacyIndex ??= loadSkillIndex(context, { readOnly: true })),
         ),
       isRateLimit: isRateLimitError,
+      isBlockedLocation: isKnownSynchronizedLocation,
       isCancelled: () => signal?.aborted === true,
       log: (message, error) =>
         logger.warn(message, error instanceof Error ? error.name : ""),
@@ -7786,6 +7796,10 @@ export async function activate(
       context.workspaceState.get<unknown>(WORKSPACE_UPDATE_LAST_SUCCESS_KEY),
     saveLastSuccess: (time) =>
       context.workspaceState.update(WORKSPACE_UPDATE_LAST_SUCCESS_KEY, time),
+    getLastStructural: () =>
+      context.workspaceState.get<unknown>(WORKSPACE_UPDATE_LAST_STRUCTURAL_KEY),
+    saveLastStructural: (time) =>
+      context.workspaceState.update(WORKSPACE_UPDATE_LAST_STRUCTURAL_KEY, time),
     now: () => Date.now(),
     check: async (includeMissingBaseline, signal) => {
       const workspaces = (vscode.workspace.workspaceFolders ?? [])
@@ -7800,8 +7814,10 @@ export async function activate(
       if (workspaces.length !== (vscode.workspace.workspaceFolders ?? []).length) {
         summary.complete = false;
       }
+      // A depth-limited scan is not a success, but repeating it at every startup cannot fix it.
       return {
-        complete: summary.complete,
+        complete: summary.complete && !summary.scanLimited,
+        structural: summary.complete && summary.scanLimited,
         value: summary,
       };
     },
@@ -7844,14 +7860,22 @@ export async function activate(
       return;
     }
     const summary = result.value;
-    if (summary.targets.length > 0) {
-      if (!summary.complete || summary.rateLimited || summary.unverified > 0) {
-        void vscode.window.showWarningMessage(
-          ja
-            ? `一部の skill は確認できませんでした（確認不能 ${summary.unverified} 件）。確認済み候補のみを表示します。後で手動で再確認してください。`
-            : `Some skills could not be checked (${summary.unverified} not checkable). Only checked candidates are shown; retry manually later.`,
-        );
+    const notices = describeWorkspaceUpdateCheck(summary, ja);
+    if (notices.blocked) {
+      logger.info(
+        `[Workspace update] ${summary.blockedByLocation.length} changed skill(s) are in a synchronized folder and are not offered for update`,
+      );
+      void vscode.window.showInformationMessage(notices.blocked);
+    }
+    if (notices.scanLimited && summary.complete) {
+      void vscode.window.showInformationMessage(notices.scanLimited);
+    }
+    if (summary.targets.length > 0 || (!interactive && summary.blockedByLocation.length > 0)) {
+      if (notices.unverifiedWarning) {
+        void vscode.window.showWarningMessage(notices.unverifiedWarning);
       }
+    }
+    if (summary.targets.length > 0) {
       const outcomes = await presentWorkspaceUpdates(summary.targets);
       if (!outcomes) {
         if (interactive) {
@@ -7898,9 +7922,7 @@ export async function activate(
     if (!interactive) {
       return;
     }
-    const detail = ja
-      ? `変更なし ${summary.upToDate} 件、確認対象外 ${summary.unverified} 件`
-      : `${summary.upToDate} unchanged, ${summary.unverified} not checkable`;
+    const detail = notices.detail;
     if (summary.rateLimited) {
       void vscode.window.showWarningMessage(
         ja
@@ -7952,15 +7974,22 @@ export async function activate(
       );
       return false;
     }
+    const ja = isJapanese();
+    const notices = describeWorkspaceUpdateCheck(summary, ja);
+    if (notices.blocked) {
+      void vscode.window.showInformationMessage(notices.blocked);
+    }
+    if (notices.scanLimited && summary.complete) {
+      void vscode.window.showInformationMessage(notices.scanLimited);
+    }
     if (summary.targets.length === 0) {
-      const ja = isJapanese();
       if (!summary.complete || summary.unverified > 0) {
         void vscode.window.showWarningMessage(
           ja
             ? `アップデートを確認できない skill があります。変更なし ${summary.upToDate} 件、確認不能 ${summary.unverified} 件。再確認するには「ワークスペース skill の更新を確認」を実行してください。`
             : `Some skills could not be checked for updates. ${summary.upToDate} unchanged, ${summary.unverified} not checkable. Run "Check Workspace Skill Updates" to retry.`,
         );
-      } else {
+      } else if (!notices.blocked && !notices.scanLimited) {
         void vscode.window.showInformationMessage(
           ja
             ? "拡張機能アップデート後の変更はありません。"

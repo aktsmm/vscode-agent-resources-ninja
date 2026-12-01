@@ -2969,6 +2969,8 @@ export interface InstalledSkillScanResult {
   complete: boolean;
   errors: InstalledSkillScanError[];
   errorCount: number;
+  /** Uncapped count of "depth-limit" diagnostics, so a depth-only scan is recognizable past the cap. */
+  depthLimitCount?: number;
 }
 
 type ScanDiagnostic = (error: InstalledSkillScanError) => void;
@@ -3003,6 +3005,49 @@ export function isLocalInstalledSkillMeta(
   return normalizeSkillMetaSource(meta) === "local" && !meta.remotePath?.trim();
 }
 
+const SKILL_SCAN_MAX_DEPTH = 3;
+/** Directory reads allowed when proving that nothing lies below the depth limit. */
+const SKILL_SCAN_PROBE_READ_BUDGET = 200;
+
+/** Reads spent proving that nothing lies below the depth limit, shared by one whole scan. */
+interface SkillScanProbeBudget {
+  reads: number;
+}
+
+/**
+ * Whether anything below the depth limit could be a skill. Only a complete, error-free walk that
+ * finds no SKILL.md proves there is none: running out of budget or failing to read is "unknown".
+ * The boundary folder's own SKILL.md was already found by its parent, so it does not count.
+ */
+async function mayContainSkillBelow(
+  directory: vscode.Uri,
+  budget: SkillScanProbeBudget,
+): Promise<boolean> {
+  const pending: vscode.Uri[] = [directory];
+  while (pending.length > 0) {
+    const current = pending.pop() as vscode.Uri;
+    if (++budget.reads > SKILL_SCAN_PROBE_READ_BUDGET) {
+      return true;
+    }
+    let entries: [string, vscode.FileType][];
+    try {
+      entries = await vscode.workspace.fs.readDirectory(current);
+    } catch {
+      return true;
+    }
+    for (const [name, type] of entries) {
+      if (name === "SKILL.md" && current !== directory) {
+        return true;
+      }
+      // Hidden folders are never scanned for skills, so they cannot hide one from the scan.
+      if (type === vscode.FileType.Directory && !name.startsWith(".")) {
+        pending.push(vscode.Uri.joinPath(current, name));
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * ディレクトリ内のスキルを再帰的にスキャン
  * SKILL.md を持つフォルダをスキルとして検出
@@ -3020,10 +3065,15 @@ async function scanSkillsRecursively(
   }>,
   depth: number = 0,
   diagnose?: ScanDiagnostic,
+  probeBudget: SkillScanProbeBudget = { reads: 0 },
 ): Promise<void> {
   // 最大深度を制限（無限ループ防止）
-  if (depth > 3) {
-    diagnose?.("depth-limit");
+  if (depth > SKILL_SCAN_MAX_DEPTH) {
+    // Resource folders inside a skill (scripts, assets) are the usual reason for reaching the
+    // limit, so it is only a diagnostic when a skill could really be hidden below it.
+    if (diagnose && (await mayContainSkillBelow(currentPath, probeBudget))) {
+      diagnose("depth-limit");
+    }
     return;
   }
 
@@ -3081,6 +3131,7 @@ async function scanSkillsRecursively(
         results,
         depth + 1,
         diagnose,
+        probeBudget,
       );
     }
   } catch {
@@ -3302,11 +3353,19 @@ export async function getInstalledSkillsWithMetaResultFromRoot(
 ): Promise<InstalledSkillScanResult> {
   const errors: InstalledSkillScanError[] = [];
   let errorCount = 0;
+  let depthLimitCount = 0;
   const metas = await scanInstalledSkillsWithMetaFromRoot(skillsPath, (error) => {
     errorCount++;
+    if (error === "depth-limit") depthLimitCount++;
     if (errors.length < 32) errors.push(error);
   });
-  return { metas, complete: errorCount === 0, errors, errorCount };
+  return {
+    metas,
+    complete: errorCount === 0,
+    errors,
+    errorCount,
+    ...(depthLimitCount ? { depthLimitCount } : {}),
+  };
 }
 
 async function scanInstalledSkillsWithMetaFromRoot(

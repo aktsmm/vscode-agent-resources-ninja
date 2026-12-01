@@ -1059,7 +1059,8 @@ export async function saveRateLimitResumeRecord(
  */
 export async function clearRateLimitResumeRecord(owner?: {
   createdAt: string;
-  claimedBy: string;
+  /** Undefined matches a record nobody has claimed, such as one left by an exhausted resume. */
+  claimedBy?: string;
 }): Promise<void> {
   await withSharedStoreLock(SELF_EXTENSION_ID, async () => {
     if (owner) {

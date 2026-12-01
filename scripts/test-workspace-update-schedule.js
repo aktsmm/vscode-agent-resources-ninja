@@ -224,6 +224,88 @@ async function main() {
   assert.strictEqual((await invalidTimestamp.run()).status, "checked");
   assert.strictEqual(invalidCalls, 1);
 
+  {
+    // A structural result backs off like a success without being recorded as one.
+    let structuralAt;
+    let successAt;
+    let structuralCalls = 0;
+    let result = { complete: false, structural: true, value: "limited" };
+    const lasting = createWorkspaceUpdateSchedule({
+      getLastSuccess: () => successAt,
+      saveLastSuccess: async (time) => { successAt = time; },
+      getLastStructural: () => structuralAt,
+      saveLastStructural: async (time) => { structuralAt = time; },
+      check: async () => { structuralCalls++; return result; },
+      now: () => now,
+    });
+    assert.strictEqual((await lasting.run()).status, "checked");
+    assert.strictEqual(successAt, undefined);
+    assert.strictEqual(structuralAt, now);
+    assert.deepStrictEqual(await lasting.run(), { status: "not-due" });
+    assert.strictEqual((await lasting.run(true)).status, "checked", "a manual check always runs");
+    assert.strictEqual(structuralCalls, 2);
+
+    now += interval;
+    assert.strictEqual((await lasting.run()).status, "checked", "the back-off ends after the interval");
+
+    // A transient failure clears it, so the next startup retries.
+    result = { complete: false, value: "network" };
+    assert.strictEqual((await lasting.run(true)).status, "checked");
+    assert.strictEqual(structuralAt, undefined);
+    assert.strictEqual((await lasting.run()).status, "checked");
+
+    // A thrown check clears it as well; cancellation leaves it alone.
+    result = { complete: false, structural: true, value: "limited" };
+    await lasting.run(true);
+    assert.strictEqual(structuralAt, now);
+    const failingCheck = createWorkspaceUpdateSchedule({
+      getLastSuccess: () => undefined,
+      saveLastSuccess: async () => {},
+      getLastStructural: () => structuralAt,
+      saveLastStructural: async (time) => { structuralAt = time; },
+      check: async () => { throw new Error("network failure"); },
+      now: () => now,
+    });
+    await assert.rejects(failingCheck.run(true), /network failure/);
+    assert.strictEqual(structuralAt, undefined);
+
+    structuralAt = now;
+    const controller = new AbortController();
+    const abortedCheck = createWorkspaceUpdateSchedule({
+      getLastSuccess: () => undefined,
+      saveLastSuccess: async () => {},
+      getLastStructural: () => structuralAt,
+      saveLastStructural: async (time) => { structuralAt = time; },
+      check: async () => { controller.abort(); throw new Error("aborted"); },
+      now: () => now,
+    });
+    await assert.rejects(abortedCheck.run(true, false, controller.signal), /aborted/);
+    assert.strictEqual(structuralAt, now);
+
+    // Cancelled while the back-off is being saved: the unseen result must not leave one behind.
+    structuralAt = undefined;
+    const saveController = new AbortController();
+    const cancelledSave = createWorkspaceUpdateSchedule({
+      getLastSuccess: () => undefined,
+      saveLastSuccess: async () => {},
+      getLastStructural: () => structuralAt,
+      saveLastStructural: async (time) => {
+        structuralAt = time;
+        if (time !== undefined) { saveController.abort(); }
+      },
+      check: async () => ({ complete: false, structural: true, value: "limited" }),
+      now: () => now,
+    });
+    assert.deepStrictEqual(await cancelledSave.run(true, false, saveController.signal), { status: "cancelled" });
+    assert.strictEqual(structuralAt, undefined);
+
+    // A full success ends the structural back-off and records the success.
+    result = { complete: true, value: "ok" };
+    await lasting.run(true);
+    assert.strictEqual(successAt, now);
+    assert.strictEqual(structuralAt, undefined);
+  }
+
   console.log("PASS workspace update scheduling");
 }
 

@@ -303,6 +303,33 @@ async function main() {
     assert.strictEqual(await store.readRateLimitResumeRecord(nowMs), undefined);
   });
 
+  await test("an unclaimed exhausted record is removed by the owner read from it", async () => {
+    await store.saveRateLimitResumeRecord(
+      makeRecord({ attempts: 1, createdAt: "2026-06-24T12:05:00.000Z" }),
+    );
+    const pending = await store.readRateLimitResumeRecord(nowMs);
+    assert.strictEqual(pending.claimedBy, undefined);
+    await store.clearRateLimitResumeRecord({
+      createdAt: pending.createdAt,
+      claimedBy: "this-session",
+    });
+    assert.ok(
+      await store.readRateLimitResumeRecord(nowMs),
+      "naming a session that never claimed it must not match",
+    );
+    await store.clearRateLimitResumeRecord({
+      createdAt: pending.createdAt,
+      claimedBy: pending.claimedBy,
+    });
+    assert.strictEqual(await store.readRateLimitResumeRecord(nowMs), undefined);
+  });
+
+  await test("the exhausted-resume cleanup does not name a session that never claimed the record", async () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "src", "extension.ts"), "utf8");
+    assert.ok(!/claimedBy:\s*pending\.claimedBy\s*\?\?/.test(source));
+    assert.match(source, /claimedBy:\s*pending\.claimedBy,/);
+  });
+
   await test("an oversized shared file is ignored instead of parsed", async () => {
     const recordPath = path.join(sharedDir, "rate-limit-resume.json");
     await store.saveRateLimitResumeRecord(makeRecord());

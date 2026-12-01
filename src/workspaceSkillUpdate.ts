@@ -284,6 +284,27 @@ async function assertNoLinks(absolute: string): Promise<void> {
   }
 }
 
+/**
+ * Rejection only: true when the workspace or skill sits under a OneDrive, Dropbox or Google Drive
+ * root named by the environment. A false result proves nothing about links, shares or volumes, so
+ * `checkLocation` still runs in full before anything is written.
+ */
+export function isKnownSynchronizedLocation(root: string, target: string): boolean {
+  if (!path.isAbsolute(root) || !path.isAbsolute(target)) {
+    return false;
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(onedrive|dropbox|googledrive)/i.test(key) && value && path.isAbsolute(value)) {
+      const syncRoot = path.resolve(value);
+      if (isWithinOrEqual(syncRoot, target) || isWithinOrEqual(syncRoot, root) ||
+          isWithinOrEqual(target, syncRoot)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 async function checkLocation(root: string, target: string): Promise<void> {
   if (!path.isAbsolute(root) || !path.isAbsolute(target) || !inside(root, target)) {
     throw new Error("outside-workspace");
@@ -291,14 +312,8 @@ async function checkLocation(root: string, target: string): Promise<void> {
   if (root.startsWith("\\\\") || target.startsWith("\\\\")) {
     throw new Error("network-location");
   }
-  for (const [key, value] of Object.entries(process.env)) {
-    if (/^(onedrive|dropbox|googledrive)/i.test(key) && value && path.isAbsolute(value)) {
-      const syncRoot = path.resolve(value);
-      if (isWithinOrEqual(syncRoot, target) || isWithinOrEqual(syncRoot, root) ||
-          isWithinOrEqual(target, syncRoot)) {
-        throw new Error("known-synchronized-location");
-      }
-    }
+  if (isKnownSynchronizedLocation(root, target)) {
+    throw new Error("known-synchronized-location");
   }
   await assertNoLinks(root);
   await assertNoLinks(target);

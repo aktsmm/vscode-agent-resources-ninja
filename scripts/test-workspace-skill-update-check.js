@@ -23,7 +23,7 @@ require.extensions[".ts"] = (module_, filename) => {
     fileName: filename,
   }).outputText, filename);
 };
-const { findChangedWorkspaceSkills, isDocumentInsideDirectory } = require(path.join(repo, "src", "workspaceSkillUpdateCheck.ts"));
+const { findChangedWorkspaceSkills, isDocumentInsideDirectory, describeWorkspaceUpdateCheck } = require(path.join(repo, "src", "workspaceSkillUpdateCheck.ts"));
 const { RevisionPathMissingError } = require(path.join(repo, "src", "resourceRevision.ts"));
 const { GitHubResponseError } = require(path.join(repo, "src", "githubResponse.ts"));
 Module._load = originalLoad;
@@ -144,6 +144,89 @@ async function main() {
     const summary = await findChangedWorkspaceSkills([workspace], deps);
     assert.equal(summary.complete, false);
     assert.equal(requests.length, 0);
+  }
+  {
+    // Local-only skills are not "unverified"; real unverified ones stay counted separately.
+    const { deps } = dependencies([
+      skill("same", "1"),
+      skill("local", "1", { source: "local", remotePath: undefined, sourceRevision: undefined }),
+      skill("nometa", "1", { source: "local", remotePath: undefined, sourceRevision: undefined }),
+      skill("conflict", "1", { source: "local" }),
+      skill("disabled", "1", { reinstallDisabled: true }),
+      skill("legacy", "1", { sourceRevision: undefined }),
+      skill("gone", "3"),
+    ]);
+    const summary = await findChangedWorkspaceSkills([workspace], deps);
+    assert.equal(summary.localOnly, 2);
+    assert.equal(summary.unverified, 4);
+    assert.equal(summary.upToDate, 1);
+    assert.equal(summary.complete, true);
+  }
+  {
+    // A depth-limit-only scan is structural: it neither lowers `complete` nor hides the fact.
+    const only = { metas: [skill("same", "1")], complete: false, errors: ["depth-limit", "depth-limit"], errorCount: 2 };
+    const limited = await findChangedWorkspaceSkills([workspace], dependencies([], { scan: async () => only }).deps);
+    assert.equal(limited.scanLimited, true);
+    assert.equal(limited.complete, true);
+    for (const scan of [
+      { ...only, errors: ["depth-limit", "skill-read"] },
+      { ...only, errors: ["depth-limit"], errorCount: 40 },
+      { ...only, errors: ["scan-failed"], errorCount: 1 },
+    ]) {
+      const mixed = await findChangedWorkspaceSkills([workspace], dependencies([], { scan: async () => scan }).deps);
+      assert.equal(mixed.scanLimited, false);
+      assert.equal(mixed.complete, false);
+    }
+    const ja = describeWorkspaceUpdateCheck(limited, true);
+    assert.ok(ja.scanLimited);
+    assert.equal(ja.unverifiedWarning, undefined);
+  }
+  {
+    // A depth-only scan stays recognizable when the listed codes are capped.
+    const capped = { metas: [skill("same", "1")], complete: false, errors: Array(32).fill("depth-limit"), errorCount: 40, depthLimitCount: 40 };
+    const many = await findChangedWorkspaceSkills([workspace], dependencies([], { scan: async () => capped }).deps);
+    assert.equal(many.scanLimited, true);
+    assert.equal(many.complete, true);
+    const hidden = await findChangedWorkspaceSkills([workspace], dependencies([], {
+      scan: async () => ({ ...capped, depthLimitCount: 39 }),
+    }).deps);
+    assert.equal(hidden.scanLimited, false);
+    assert.equal(hidden.complete, false);
+    // A skill that once recorded a baseline is not local-only, even with its source/path gone.
+    const lost = await findChangedWorkspaceSkills([workspace], dependencies([
+      skill("lost", "1", { source: "local", remotePath: undefined }),
+    ]).deps);
+    assert.equal(lost.localOnly, 0);
+    assert.equal(lost.unverified, 1);
+  }
+  {
+    // A changed skill in a synchronized folder is reported apart and never offered for update.
+    const blockedPath = path.join("C:", "ws", ".github", "skills", "synced");
+    const { deps } = dependencies([skill("changed", "9"), skill("synced", "9"), skill("same", "1")], {
+      isBlockedLocation: (_workspace, target) => target === path.resolve(blockedPath),
+    });
+    const summary = await findChangedWorkspaceSkills([workspace], {
+      ...deps,
+      resolve: async (target) => {
+        const name = target.remotePath.split("/")[1];
+        return { ...revision(name, name === "same" ? "1" : "2"), commitSha: sha("b") };
+      },
+    });
+    assert.deepEqual(summary.targets.map((item) => item.label), ["changed"]);
+    assert.deepEqual(summary.blockedByLocation.map((item) => item.label), ["synced"]);
+    assert.equal(summary.upToDate, 1);
+    const notices = describeWorkspaceUpdateCheck(summary, true);
+    assert.match(notices.blocked, /synced/);
+    assert.match(notices.detail, /同期フォルダ/);
+    assert.equal(notices.unverifiedWarning, undefined);
+    assert.match(describeWorkspaceUpdateCheck(summary, false).blocked, /synchronized folder/);
+    const many = { ...summary, blockedByLocation: ["a", "b", "c", "d", "e"].map((label) => ({ label })) };
+    assert.match(describeWorkspaceUpdateCheck(many, true).blocked, /a, b, c ほか 2 件/);
+  }
+  {
+    const { deps } = dependencies([skill("broken", "1")]);
+    const failed = describeWorkspaceUpdateCheck(await findChangedWorkspaceSkills([workspace], deps), true);
+    assert.ok(failed.unverifiedWarning);
   }
   {
     const dir = path.join("C:", "ws", ".github", "skills", "sample");

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.75] - 2026-12-01
+
+### Fixed
+
+- **Resource Folders Inside A Skill No Longer Trip The Scan Depth Limit / skill 内のリソースフォルダーがスキャンの深さ上限に引っかからない** - Reaching the scan depth limit (3 levels) was reported as "some skills may not have been found" even when the deep folder was only a skill's own `scripts` or `assets`. The scan now looks below the limit before reporting it: if the whole subtree can be read within a small budget and holds no `SKILL.md`, the scan counts as complete. A skill really nested too deep, an unreadable folder, or a tree beyond the budget is still reported / スキャンの深さ上限（3 階層）に達すると、深いフォルダーが skill 自身の `scripts` や `assets` だけでも「一部の skill を検出できていない可能性」と報告していました。上限の先を確認してから報告するようにし、小さな読み取り上限の範囲で部分木をすべて読めて `SKILL.md` がなければ、スキャンは完了として扱います。実際に深すぎる位置にある skill、読めないフォルダー、上限を超える大きさの部分木は、従来どおり報告します。
+
+- **A Spent Rate-Limit Resume Record Is Finally Removed / 使い切った rate limit 再開記録がやっと削除される** - When the automatic resume after a GitHub rate limit had already been tried once, the record stayed in the shared folder forever: the cleanup named the current window as its owner, but nobody had claimed the record, so it never matched. Every startup then logged "Automatic rate-limit resume is exhausted" again. The cleanup now uses the owner exactly as read from the record (an unclaimed record has none), so the record is removed once and the warning stops. The deferred sources are still refreshed by **Update Index** / GitHub のレート制限後の自動再開を 1 回使い切った記録が、共有フォルダーに残り続けていました。削除処理が「現在のウィンドウ」を所有者として指定していましたが、その記録は誰も claim していなかったため、一致せず消えませんでした。そのため起動のたびに「Automatic rate-limit resume is exhausted」が出ていました。記録から読み取った所有者（claim されていなければなし）をそのまま使うようにしたので、記録は 1 回で削除され、警告も止まります。保留された配布元は、これまでどおり **Update Index** で更新できます。
+
+- **Quieter Startup Skill Update Check / 起動時の skill 更新確認の通知を整理** - The startup check no longer counts your own skills (no upstream) as "not checkable", so the warning only appears for remote skills that really could not be compared. A changed skill inside a OneDrive, Dropbox or Google Drive folder, which the extension can never update, is no longer offered in the Update All prompt (which ended as "skipped 1"); it is listed once per check interval as a read-only notice and in the manual check result with the reason. A skill folder nested deeper than the scan limit no longer keeps the 14-day clock from advancing at every startup: the check backs off for the same interval and says that some skills may not have been found, while a network or scan failure still retries at the next startup. The manual check always runs and now shows each kind of count separately / 自作の skill（配布元なし）を「確認不能」に数えなくなり、警告は、比較できなかったリモート skill がある場合だけ出ます。OneDrive・Dropbox・Google Drive 配下にある、拡張機能からは更新できない変更済み skill は、「まとめて更新」の案内（結果は「スキップ 1 件」）に出さず、確認間隔ごとに 1 回の読み取り専用の通知として表示し、手動確認の結果にも理由つきで表示します。スキャンの深さ上限を超える階層の skill フォルダーがあっても、毎回の起動で 14 日の時計が進まない状態にならず、同じ間隔だけ再確認を控えたうえで、一部の skill を検出できていない可能性を案内します。ネットワークやスキャンの失敗は従来どおり次回の起動で再試行します。手動確認は常に実行され、件数は種類ごとに分けて表示します。
+
 ## [0.2.74] - 2026-11-27
 
 ### Changed

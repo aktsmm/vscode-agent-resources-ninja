@@ -138,10 +138,58 @@ async function main() {
     directory = join(directory, name);
     if (!f.dirs.has(directory)) f.dirs.set(directory, []);
   }
+  // Nothing below the limit: resource folders do not make the scan incomplete.
+  const empty = await scan();
+  assert.equal(empty.complete, true);
+  assert.deepEqual(empty.errors, []);
+  assert.equal(empty.depthLimitCount, undefined);
+
+  f.dirs.set(directory, [["assets", 2], [".hidden", 2], ["notes.md", 1]]);
+  f.dirs.set(join(directory, "assets"), [["logo.png", 1]]);
+  f.dirs.set(join(directory, ".hidden"), [["SKILL.md", 1]]);
+  const resourcesOnly = await scan();
+  assert.equal(resourcesOnly.complete, true, "a folder of plain files proves no skill is hidden");
+
+  f.dirs.set(join(directory, "assets"), [["deep", 2]]);
+  f.dirs.set(join(directory, "assets", "deep"), [["SKILL.md", 1]]);
   const limited = await scan();
   assert.equal(limited.complete, false);
   assert.deepEqual(limited.errors, ["depth-limit"]);
+  assert.equal(limited.depthLimitCount, 1);
   assert.deepEqual(limited.metas, await legacy());
+
+  // Running out of the probe budget or failing to read is not proof, so it is still reported.
+  const wide = Array.from({ length: 250 }, (_, i) => [`d${i}`, 2]);
+  f.dirs.set(join(directory, "assets"), wide);
+  for (const [name] of wide) f.dirs.set(join(directory, "assets", name), []);
+  assert.deepEqual((await scan()).errors, ["depth-limit"], "an exhausted budget is unknown");
+  // The boundary folder's own SKILL.md was found by its parent; it is not a hidden skill.
+  f.dirs.set(join(directory, "assets"), []);
+  f.dirs.set(directory, [["SKILL.md", 1]]);
+  assert.equal((await scan()).complete, true, "the boundary skill itself is not hidden");
+  f.dirs.set(directory, [["assets", 2]]);
+  f.dirs.set(join(directory, "assets"), []);
+  f.failures.set(`directory:${join(directory, "assets")}`, denied);
+  assert.deepEqual((await scan()).errors, ["depth-limit"], "an unreadable folder is unknown");
+  f.failures.clear();
+  f.dirs.set(directory, []);
+
+  // The budget is shared by the whole scan: three folders that each fit it on their own do not.
+  f.dirs.set(root, ["a", "b", "c"].map((name) => [name, 2]));
+  for (const name of ["a", "b", "c"]) {
+    let chain = join(root, name);
+    for (const next of ["x", "y", "z"]) {
+      f.dirs.set(chain, [[next, 2]]);
+      chain = join(chain, next);
+    }
+    const children = Array.from({ length: 80 }, (_, i) => [`d${i}`, 2]);
+    f.dirs.set(chain, children);
+    for (const [child] of children) f.dirs.set(join(chain, child), []);
+  }
+  const sharedBudget = await scan();
+  assert.equal(sharedBudget.complete, false);
+  assert.ok(sharedBudget.errors.every((error) => error === "depth-limit"));
+  f.dirs.set(root, [["one", 2], ["two", 2]]);
 
   const entries = Array.from({ length: 40 }, (_, i) => [`child${i}`, 2]);
   f.dirs.set(root, entries);
@@ -153,6 +201,7 @@ async function main() {
   assert.equal(bounded.complete, false);
   assert.equal(bounded.errorCount, 80);
   assert.equal(bounded.errors.length, 32);
+  assert.equal(bounded.depthLimitCount, undefined);
   assert.deepEqual(bounded.metas, await legacy());
   console.log("installed skill scan diagnostics: PASS");
 }
