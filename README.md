@@ -792,6 +792,8 @@ gh auth login
 ```
 
 > If GitHub CLI is installed, the token is retrieved automatically and nothing has to be configured in VS Code.
+>
+> The extension waits up to 60 seconds for `gh` to answer, which covers a PC where starting a process is slow, and reuses the result for 60 seconds. If `gh` does not answer in time, it warns once per session and skips `gh` for 2 minutes instead of waiting again on every request. After you log in or switch accounts in a terminal, run **Show GitHub Authentication Status** to pick the change up immediately.
 
 ### Option 2: Environment Variable
 

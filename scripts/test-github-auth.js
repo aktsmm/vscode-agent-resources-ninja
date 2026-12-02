@@ -1013,27 +1013,47 @@ const tests = [
     },
   },
   {
-    name: "an ordinary gh failure neither backs off nor warns, and a missing warning API is harmless",
+    name: "an ordinary gh failure is remembered briefly, neither backs off nor warns, and a missing warning API is harmless",
     run: async () => {
       const auth = loadGithubAuth();
+      let now = 7_000_000;
+      const originalNow = Date.now;
+      Date.now = () => now;
       let calls = 0;
       execHandler = (_command, _options, callback) => {
         calls += 1;
         callback(new Error("not logged in"), "", "");
       };
 
-      assert.strictEqual(await auth.getGhCliToken(), null);
-      assert.strictEqual(await auth.getGhCliToken(), null);
-      assert.strictEqual(calls, 2);
-      assert.strictEqual(await auth.isGhCliAvailable(), false);
+      try {
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(calls, 1, "a logged-out gh is not started per call");
+
+        now += 16_000;
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(calls, 2, "the answer is read again after a moment");
+
+        // Logging in from a terminal is picked up by an explicit re-check at once.
+        execHandler = (_command, _options, callback) => callback(null, "tok\n", "");
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        auth.resetGhCliTokenState();
+        assert.strictEqual(await auth.getGhCliToken(), "tok");
+      } finally {
+        Date.now = originalNow;
+      }
+
+      assert.strictEqual(await auth.isGhCliAvailable(), true);
       assert.deepStrictEqual(warningMessages, []);
 
       const originalWarning = vscodeStub.window.showWarningMessage;
       vscodeStub.window.showWarningMessage = undefined;
+      auth.resetGhCliTokenState();
       try {
         execHandler = (_command, _options, callback) =>
           callback(Object.assign(new Error("timed out"), { killed: true }), "", "");
         assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(loggerWarnings.length, 1, "the timeout was reached");
       } finally {
         vscodeStub.window.showWarningMessage = originalWarning;
       }

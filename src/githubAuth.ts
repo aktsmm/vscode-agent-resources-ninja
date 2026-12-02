@@ -208,6 +208,8 @@ const GH_CLI_TOKEN_TTL_MS = 60 * 1000;
 const GH_CLI_TIMEOUT_BACKOFF_MS = 2 * 60 * 1000;
 /** 取得直後の token が 401 になっても、gh を起動し直さない（同じ値が返るだけ） */
 const GH_CLI_REVALIDATE_MIN_AGE_MS = 10 * 1000;
+/** gh が未ログインや失敗で答えたとき、連続する呼び出しごとに起動し直さない */
+const GH_CLI_NEGATIVE_TTL_MS = 15 * 1000;
 
 type GhCliResult =
   | { ok: true; stdout: string }
@@ -218,6 +220,7 @@ let ghCliTokenCache:
   | undefined;
 let ghCliTokenInFlight: Promise<string | null> | undefined;
 let ghCliTimeoutUntil = 0;
+let ghCliNegativeUntil = 0;
 let ghCliTimeoutNotified = false;
 /** reset をまたいで走っていた取得が、古い状態を新しい状態へ持ち込まないための世代 */
 let ghCliStateEpoch = 0;
@@ -232,6 +235,7 @@ export function resetGhCliTokenState(): void {
   ghCliTokenCache = undefined;
   ghCliTokenInFlight = undefined;
   ghCliTimeoutUntil = 0;
+  ghCliNegativeUntil = 0;
 }
 
 function isExecTimeout(error: unknown): boolean {
@@ -410,6 +414,10 @@ async function waitUpTo<T>(
 async function fetchGhCliToken(epoch: number): Promise<string | null> {
   const result = await runGhCli(["auth", "token", "--hostname", "github.com"]);
   if (!result.ok || result.stdout.length === 0) {
+    // timeout は別の back-off が受け持つ。ここは「答えが無かった」場合だけ。
+    if (epoch === ghCliStateEpoch && !(!result.ok && result.timedOut)) {
+      ghCliNegativeUntil = Date.now() + GH_CLI_NEGATIVE_TTL_MS;
+    }
     return null;
   }
   if (epoch === ghCliStateEpoch) {
@@ -430,7 +438,7 @@ async function lookupGhCliToken(): Promise<string | null> {
     if (ghCliTokenCache && ghCliTokenCache.expiresAt > now) {
       return ghCliTokenCache.token;
     }
-    if (now < ghCliTimeoutUntil) {
+    if (now < ghCliTimeoutUntil || now < ghCliNegativeUntil) {
       return null;
     }
 
