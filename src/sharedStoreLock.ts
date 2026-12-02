@@ -9,13 +9,18 @@ import {
   SHARED_STORE_LOCK_RETRY_COUNT,
   SHARED_STORE_RETRY_DELAY_MS,
   SHARED_STORE_LOCK_STALE_MS,
+  SHARED_STORE_STAGING_MAX_DELETIONS,
+  SHARED_STORE_STAGING_MAX_INSPECTIONS,
+  SHARED_STORE_STAGING_MIN_AGE_MS,
+  SHARED_STORE_STAGING_PATTERN,
 } from "./sharedManifest";
 import { logger } from "./logger";
 
 // The lock is shared with the skill-only sibling extension through the same
 // `index.lock`, so the payload shape, the stale windows and the reclaim file name
 // are a cross-extension contract rather than a local detail. They are mirrored from
-// aktsmm/vscode-agent-skill-ninja v0.9.45 `src/shared-store-lock.ts`, and
+// aktsmm/vscode-agent-skill-ninja v0.9.45 `src/shared-store-lock.ts` (the staging
+// sweep follows its commit 58058c8, after that tag), and
 // `scripts/test-shared-store-contract.js` fails if this side drifts.
 
 export interface SharedStoreLockPayload {
@@ -143,7 +148,12 @@ export function configureSharedStoreLockRuntime(
 
 export function resetSharedStoreLockRuntime(): void {
   runtime = { ...DEFAULT_RUNTIME };
+  stagingSweepDone = false;
 }
+
+// Once per process: a sweep that failed (for example an unreadable directory) is not
+// retried until the next start, so a broken folder cannot add work to every lock.
+let stagingSweepDone = false;
 
 async function delay(milliseconds: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -340,6 +350,60 @@ async function publishLockFile(
   }
 }
 
+/**
+ * Removes the staging files a killed process leaves behind. Only the contract names
+ * are touched, never `index.lock` itself or a `.reclaim-` file, and every failure is
+ * ignored because an unswept file does not affect the store. Returns whether it ran.
+ */
+async function sweepStaleStagingFiles(sharedDir: string): Promise<boolean> {
+  if (stagingSweepDone) {
+    return false;
+  }
+  stagingSweepDone = true;
+
+  try {
+    const names = await fs.readdir(sharedDir);
+    const now = runtime.now();
+    let deleted = 0;
+    let inspected = 0;
+
+    for (const name of names) {
+      if (
+        deleted >= SHARED_STORE_STAGING_MAX_DELETIONS ||
+        inspected >= SHARED_STORE_STAGING_MAX_INSPECTIONS
+      ) {
+        break;
+      }
+      if (
+        name === SHARED_STORE_LOCK_FILE ||
+        name.includes(SHARED_STORE_LOCK_RECLAIM_SUFFIX) ||
+        !SHARED_STORE_STAGING_PATTERN.test(name)
+      ) {
+        continue;
+      }
+
+      inspected += 1;
+      const filePath = path.join(sharedDir, name);
+      try {
+        const stats = await fs.lstat(filePath);
+        if (
+          !stats.isFile() ||
+          now - stats.mtimeMs <= SHARED_STORE_STAGING_MIN_AGE_MS
+        ) {
+          continue;
+        }
+        await fs.rm(filePath, { force: true });
+        deleted += 1;
+      } catch {
+        // Already gone or not ours to remove: move on to the next candidate.
+      }
+    }
+  } catch {
+    // An unreadable directory is left alone.
+  }
+  return true;
+}
+
 async function releaseOwnedLock(
   lockPath: string,
   generation: string,
@@ -442,6 +506,11 @@ export async function withSharedStoreLock<T>(
     }
 
     try {
+      // A slow sweep can outlast a failed heartbeat, and the task must not start
+      // on a lock that was reclaimed meanwhile.
+      if (await sweepStaleStagingFiles(sharedDir)) {
+        await lease.assertStillOwned();
+      }
       return await task(lease);
     } finally {
       clearInterval(heartbeat);

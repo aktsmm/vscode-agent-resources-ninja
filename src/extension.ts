@@ -36,6 +36,7 @@ import {
   deleteStoredGitHubToken,
   clearStoredGitHubTokenWithFeedback,
   checkGitHubAuth,
+  resetGhCliTokenState,
   getGitHubToken,
   resolveGitHubToken,
 } from "./githubAuth";
@@ -12008,6 +12009,8 @@ ${fileUri.fsPath}`,
   const showGitHubAuthStatusCmd = vscode.commands.registerCommand(
     "resourceNinja.showGitHubAuthStatus",
     async () => {
+      // 端末での gh のログインや切り替えを、キャッシュや timeout 後の待機に邪魔されず確認する。
+      resetGhCliTokenState();
       const auth = await checkGitHubAuth();
       if (auth.authenticated) {
         await vscode.window.showInformationMessage(

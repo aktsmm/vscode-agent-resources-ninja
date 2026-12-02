@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Slow gh CLI No Longer Silently Leaves GitHub Calls Unauthenticated / gh CLI の起動が遅くても GitHub 呼び出しが黙って未認証にならない** - On a PC where starting a process takes tens of seconds, the 5-second limit on `gh auth token` always expired, so GitHub was called without a credential (60 requests per hour) and updates failed with a rate-limit error. The gh lookup now waits up to 60 seconds, shares one lookup between concurrent callers, and reuses the result for 60 seconds. After a timeout it backs off for 2 minutes instead of waiting again on every call, shows one warning per session, and no longer reports a slow gh as "not installed". A token GitHub rejects with 401 is read again, a successful account switch resets the cache, and **Show GitHub Authentication Status** always re-reads gh. A request that is already running still waits for gh no longer than 5 seconds; the lookup finishes in the background / プロセスの起動に数十秒かかる PC では、`gh auth token` の 5 秒制限が常に切れ、GitHub が資格情報なし（1 時間 60 回）で呼ばれて、更新が rate limit で失敗していました。gh の取得は最大 60 秒待ち、並行する呼び出しで 1 回の取得を共有し、結果を 60 秒再利用します。timeout 後は呼び出しごとに待ち直さず 2 分間待機し、警告を 1 セッションに 1 回だけ表示し、遅い gh を「未導入」とも案内しません。GitHub が 401 で拒否した token は再取得し、アカウント切り替えに成功するとキャッシュを捨て、**GitHub 認証状態を表示**は常に gh を読み直します。実行中のリクエストが gh を待つのは従来どおり最大 5 秒で、取得は裏で続きます。
+
+- **Leftover Shared-Folder Lock Staging Files Are Cleaned Up / 共有フォルダーに残るロックの一時ファイルを掃除する** - Processes killed while taking the shared index lock left `index.lock.<id>` and `index.lock.refresh-<id>` files in the shared `agent-ninja` folder, and nothing removed them. After the lock is acquired, once per process, files with exactly those names that are more than 24 hours old are deleted (at most 20 per run, errors ignored). `index.lock` itself, `.reclaim-` files, folders and any other name are never touched. The rule is identical to the one in Agent Skills Ninja, and the task no longer starts if the lock was lost during the cleanup / 共有ロックの取得中に終了させられたプロセスが、共有 `agent-ninja` フォルダーに `index.lock.<id>` と `index.lock.refresh-<id>` を残し、誰も削除していませんでした。ロック取得後、プロセスごとに 1 回、この名前に完全一致して 24 時間より古いファイルを削除します（1 回につき最大 20 件、エラーは無視）。`index.lock` 本体、`.reclaim-` ファイル、フォルダー、その他の名前には触れません。規則は Agent Skills Ninja と同一で、掃除中にロックを失った場合は処理を開始しません。
+
 ## [0.2.75] - 2026-12-01
 
 ### Fixed

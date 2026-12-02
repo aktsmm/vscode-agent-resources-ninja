@@ -57,6 +57,11 @@ const sharedManifestStub = {
   SHARED_STORE_LOCK_HEARTBEAT_MS: 60 * 60 * 1000,
   SHARED_STORE_LOCK_RETRY_COUNT: 3,
   SHARED_STORE_RETRY_DELAY_MS: 5,
+  // The sweep silently disables itself when these are missing, so the stub carries them.
+  SHARED_STORE_STAGING_PATTERN: /^index\.lock\.(?:refresh-)?[0-9a-f-]{36}$/,
+  SHARED_STORE_STAGING_MIN_AGE_MS: 24 * 60 * 60 * 1000,
+  SHARED_STORE_STAGING_MAX_DELETIONS: 20,
+  SHARED_STORE_STAGING_MAX_INSPECTIONS: 500,
 };
 
 const lock = requireTypeScriptModule(
@@ -108,7 +113,7 @@ test("two holders never run at the same time", async () => {
       events.push(`${name}:end`);
     });
 
-  await Promise.all([hold("first", 20), hold("second", 0)]);
+  await Promise.all([hold("first", 5), hold("second", 0)]);
 
   // Which one wins the race is not the contract; not overlapping is.
   assert.strictEqual(events.length, 4);

@@ -175,6 +175,194 @@ test("a lock written before generations existed is never mistaken for ours", asy
   fs.rmSync(lockPath, { force: true });
 });
 
+test("the staging sweep rule matches the sibling extension", () => {
+  assert.strictEqual(
+    sharedManifest.SHARED_STORE_STAGING_PATTERN.source,
+    /^index\.lock\.(?:refresh-)?[0-9a-f-]{36}$/.source,
+  );
+  assert.strictEqual(
+    sharedManifest.SHARED_STORE_STAGING_MIN_AGE_MS,
+    24 * 60 * 60 * 1000,
+  );
+  assert.strictEqual(sharedManifest.SHARED_STORE_STAGING_MAX_DELETIONS, 20);
+  assert.ok(
+    sharedManifest.SHARED_STORE_STAGING_MIN_AGE_MS >
+      sharedManifest.SHARED_STORE_LOCK_HARD_STALE_MS,
+    "a swept file must be older than any lock that could still be live",
+  );
+});
+
+const crypto = require("crypto");
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function emptySharedDir() {
+  for (const entry of fs.readdirSync(tempDir)) {
+    fs.rmSync(path.join(tempDir, entry), { force: true, recursive: true });
+  }
+}
+
+function writeStaging(name, ageMs, body = "") {
+  const target = path.join(tempDir, name);
+  fs.writeFileSync(target, body, "utf8");
+  const when = new Date(Date.now() - ageMs);
+  fs.utimesSync(target, when, when);
+  return target;
+}
+
+async function runLockOnce(instance = lock) {
+  instance.resetSharedStoreLockRuntime();
+  await instance.withSharedStoreLock("contract.test", async () => undefined);
+}
+
+test("the sweep removes old staging files, including empty ones, and nothing else", async () => {
+  emptySharedDir();
+  const oldIds = [crypto.randomUUID(), crypto.randomUUID()];
+  const youngId = crypto.randomUUID();
+  const swept = [
+    writeStaging(`index.lock.${oldIds[0]}`, DAY_MS + 60 * 1000),
+    writeStaging(`index.lock.refresh-${oldIds[1]}`, 2 * DAY_MS, ""),
+  ];
+  const kept = [
+    writeStaging(`index.lock.${youngId}`, DAY_MS - 60 * 1000),
+    writeStaging(`index.lock.refresh-${youngId}`, 1000),
+    writeStaging(`index.lock.reclaim-${oldIds[0]}`, 3 * DAY_MS),
+    writeStaging(`index.lock.${oldIds[0]}.reclaim-${oldIds[1]}`, 3 * DAY_MS),
+    writeStaging("index.lock.not-a-staging-name", 3 * DAY_MS),
+    writeStaging("index.json.tmp", 3 * DAY_MS),
+    writeStaging("sources.json", 3 * DAY_MS),
+  ];
+  const directoryWithStagingName = path.join(
+    tempDir,
+    `index.lock.${crypto.randomUUID()}`,
+  );
+  fs.mkdirSync(directoryWithStagingName);
+  const ancient = new Date(Date.now() - 5 * DAY_MS);
+  fs.utimesSync(directoryWithStagingName, ancient, ancient);
+
+  await runLockOnce();
+
+  for (const file of swept) {
+    assert.ok(!fs.existsSync(file), `${path.basename(file)} should be swept`);
+  }
+  for (const file of [...kept, directoryWithStagingName]) {
+    assert.ok(fs.existsSync(file), `${path.basename(file)} must be kept`);
+  }
+  emptySharedDir();
+});
+
+test("the sweep deletes at most the contract cap per run", async () => {
+  emptySharedDir();
+  const files = [];
+  for (let index = 0; index < 25; index += 1) {
+    files.push(writeStaging(`index.lock.${crypto.randomUUID()}`, 2 * DAY_MS));
+  }
+
+  await runLockOnce();
+
+  const remaining = files.filter((file) => fs.existsSync(file)).length;
+  assert.strictEqual(
+    remaining,
+    25 - sharedManifest.SHARED_STORE_STAGING_MAX_DELETIONS,
+  );
+  emptySharedDir();
+});
+
+test("the sweep runs once per process, not on every lock", async () => {
+  emptySharedDir();
+  await runLockOnce();
+  const late = writeStaging(`index.lock.${crypto.randomUUID()}`, 2 * DAY_MS);
+
+  await lock.withSharedStoreLock("contract.test", async () => undefined);
+  assert.ok(fs.existsSync(late), "the second lock must not sweep again");
+
+  await runLockOnce();
+  assert.ok(!fs.existsSync(late), "a new process sweeps it");
+  emptySharedDir();
+});
+
+function loadLockWithFs(fsOverrides) {
+  return requireTypeScriptModule(path.join(srcDir, "sharedStoreLock.ts"), {
+    "./sharedManifest": {
+      ...sharedManifest,
+      getAgentNinjaSharedDirectoryPath: () => tempDir,
+    },
+    "./logger": { logger: { warn: () => {} } },
+    "fs/promises": { ...require("fs/promises"), ...fsOverrides },
+  });
+}
+
+test("the sweep stops inspecting after its work bound", async () => {
+  emptySharedDir();
+  let inspected = 0;
+  const bounded = loadLockWithFs({
+    lstat: async (target) => {
+      inspected += 1;
+      return require("fs/promises").lstat(target);
+    },
+  });
+  const total = sharedManifest.SHARED_STORE_STAGING_MAX_INSPECTIONS + 40;
+  for (let index = 0; index < total; index += 1) {
+    writeStaging(`index.lock.${crypto.randomUUID()}`, 1000);
+  }
+
+  await runLockOnce(bounded);
+
+  assert.strictEqual(
+    inspected,
+    sharedManifest.SHARED_STORE_STAGING_MAX_INSPECTIONS,
+  );
+  emptySharedDir();
+});
+
+test("a sweep that cannot list the folder does not stop the task", async () => {
+  emptySharedDir();
+  const unreadable = loadLockWithFs({
+    readdir: async () => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    },
+  });
+  let ran = false;
+  unreadable.resetSharedStoreLockRuntime();
+  await unreadable.withSharedStoreLock("contract.test", async () => {
+    ran = true;
+  });
+  assert.ok(ran);
+  emptySharedDir();
+});
+
+test("a lock lost during the sweep never starts the task", async () => {
+  emptySharedDir();
+  const losing = loadLockWithFs({
+    readdir: async (target) => {
+      fs.writeFileSync(
+        path.join(tempDir, "index.lock"),
+        JSON.stringify({
+          pid: 1,
+          acquiredAt: new Date().toISOString(),
+          extensionId: "someone.else",
+          generation: "taken-over",
+        }),
+        "utf8",
+      );
+      return require("fs/promises").readdir(target);
+    },
+  });
+  let started = false;
+  losing.resetSharedStoreLockRuntime();
+  const failure = await losing
+    .withSharedStoreLock("contract.test", async () => {
+      started = true;
+    })
+    .catch((error) => error);
+
+  assert.strictEqual(started, false);
+  assert.strictEqual(
+    losing.describeSharedStoreLockFailure(failure),
+    "lease-lost",
+  );
+  emptySharedDir();
+});
+
 test("the shared directory resolves where both extensions look", () => {
   const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
   const originalAppData = process.env.APPDATA;

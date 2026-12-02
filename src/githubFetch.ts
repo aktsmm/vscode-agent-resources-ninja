@@ -535,7 +535,9 @@ export async function fetchGitHubWithOptionalAuthRetry(
         break;
       }
       const fallback = await resolveWithinGitHubOperation(
-        resolveGitHubTokenAfterFailure(walkToken, triedTokens),
+        resolveGitHubTokenAfterFailure(walkToken, triedTokens, {
+          rejected: response.status === 401,
+        }),
         budget,
         describeGitHubRequest(requestUrl),
       );

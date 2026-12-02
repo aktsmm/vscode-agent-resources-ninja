@@ -72,8 +72,8 @@ const {
   "./githubCredentialBlocklist": githubCredentialBlocklistModule,
   "./logger": { logger: loggerSpy },
   "./githubAuth": {
-    resolveGitHubTokenAfterFailure: async (failedToken) =>
-      resolveFallback(failedToken),
+    resolveGitHubTokenAfterFailure: async (failedToken, _tried, options) =>
+      resolveFallback(failedToken, options),
   },
 });
 const {
@@ -364,6 +364,31 @@ const {
     } finally {
       resolveFallback = async () => undefined;
     }
+  });
+
+  await test("tells the credential fallback whether the token was rejected (401) or just denied the resource", async () => {
+    const seen = [];
+    for (const status of [401, 403, 404]) {
+      resolveFallback = async (_failedToken, options) => {
+        seen.push([status, options]);
+        return undefined;
+      };
+      global.fetch = async () => response(status, "nope");
+      try {
+        await fetchGitHubWithOptionalAuthRetry(
+          "https://api.github.com/repos/octo/private",
+          { accept: "application/json", token: "secret-token" },
+        );
+      } finally {
+        resolveFallback = async () => undefined;
+      }
+    }
+
+    assert.deepStrictEqual(seen, [
+      [401, { rejected: true }],
+      [403, { rejected: false }],
+      [404, { rejected: false }],
+    ]);
   });
 
   await test("preserves HEAD across private and credential retries", async () => {

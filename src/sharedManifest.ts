@@ -76,6 +76,16 @@ export const SHARED_STORE_LOCK_STALE_MS = 60 * 1000;
 // the store forever. Matched to the sibling extension so neither side starves.
 export const SHARED_STORE_LOCK_HARD_STALE_MS = 10 * 60 * 1000;
 export const SHARED_STORE_LOCK_HEARTBEAT_MS = 15 * 1000;
+// Staging files left by a process killed between writing and cleaning up. The name
+// pattern, the age and the deletion cap are a contract with the sibling extension:
+// both sides sweep with the same rule so neither starves nor deletes a live file.
+export const SHARED_STORE_STAGING_PATTERN =
+  /^index\.lock\.(?:refresh-)?[0-9a-f-]{36}$/;
+// Far above the 10 minute hard-stale window, so a live staging file is never touched.
+export const SHARED_STORE_STAGING_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+export const SHARED_STORE_STAGING_MAX_DELETIONS = 20;
+// Local choice, not part of the contract: bounds the work done while the lock is held.
+export const SHARED_STORE_STAGING_MAX_INSPECTIONS = 500;
 export const SCAN_DEDUP_WINDOW_MS = 5 * 60 * 1000;
 
 export function getAgentNinjaSharedDirectoryPath(): string {

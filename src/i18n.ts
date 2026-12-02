@@ -158,6 +158,8 @@ const jaMessages = {
     "SecretStorage または legacy 設定に GitHub トークンはありません。環境変数と gh CLI の認証は変更していません。",
   githubTokenClearFailed:
     "保存・設定済み GitHub トークンを完全に削除できませんでした。設定を確認して再試行してください。",
+  ghCliTimedOut:
+    "gh CLI の応答が 60 秒以内に返らなかったため、GitHub の認証情報を取得できませんでした。未認証のまま呼び出すと rate limit（1 時間 60 回）に達しやすくなります。しばらくしてから「GitHub 認証状態を表示」を実行するか、環境変数 GH_TOKEN を設定してください。",
   githubTokenMigrated:
     "legacy GitHub Token設定をSecretStorageへコピーしました。設定ファイルの平文コピーを削除しますか？",
   actionRemoveLegacyGitHubToken: "legacy設定のコピーを削除",
@@ -459,6 +461,8 @@ const enMessages: MessageDictionary = {
     "No GitHub token is stored in SecretStorage or the legacy setting. Environment variables and gh CLI authentication were not changed.",
   githubTokenClearFailed:
     "Could not completely remove the stored and configured GitHub token. Check your settings and try again.",
+  ghCliTimedOut:
+    "The gh CLI did not respond within 60 seconds, so no GitHub credential could be read. Calls made without one hit the rate limit (60 per hour) quickly. Try again later with 'Show GitHub Authentication Status', or set the GH_TOKEN environment variable.",
   githubTokenMigrated:
     "Copied the legacy GitHub Token setting into SecretStorage. Remove the plaintext setting copy?",
   actionRemoveLegacyGitHubToken: "Remove Legacy Setting Copy",
@@ -832,6 +836,7 @@ export const messages = {
   githubTokenCleared: () => localize("githubTokenCleared"),
   githubTokenNotStored: () => localize("githubTokenNotStored"),
   githubTokenClearFailed: () => localize("githubTokenClearFailed"),
+  ghCliTimedOut: () => localize("ghCliTimedOut"),
   githubTokenMigrated: () => localize("githubTokenMigrated"),
   actionRemoveLegacyGitHubToken: () =>
     localize("actionRemoveLegacyGitHubToken"),

@@ -68,6 +68,7 @@ let execHandler = null;
 const execCalls = [];
 let informationMessages = [];
 let errorMessages = [];
+let warningMessages = [];
 
 // `gh auth token` is invoked via `await import("child_process")`, which resolves
 // after the Module._load stub is restored. Monkeypatch the real singleton's
@@ -97,6 +98,9 @@ const vscodeStub = {
     },
     showErrorMessage: async (message) => {
       errorMessages.push(message);
+    },
+    showWarningMessage: async (message) => {
+      warningMessages.push(message);
     },
   },
   workspace: {
@@ -137,7 +141,13 @@ const i18nStub = {
     githubTokenCleared: () => "token cleared",
     githubTokenNotStored: () => "token not stored",
     githubTokenClearFailed: () => "token clear failed",
+    ghCliTimedOut: () => "gh timed out",
   },
+};
+
+const loggerWarnings = [];
+const loggerStub = {
+  logger: { warn: (message) => loggerWarnings.push(message) },
 };
 
 const githubResponse = requireTypeScriptModule(
@@ -148,17 +158,23 @@ const githubCredentialBlocklist = requireTypeScriptModule(
   path.join(__dirname, "..", "src", "githubCredentialBlocklist.ts"),
 );
 
-const githubAuth = requireTypeScriptModule(
-  path.join(__dirname, "..", "src", "githubAuth.ts"),
-  {
-    vscode: vscodeStub,
-    "./i18n": i18nStub,
-    "./githubResponse": githubResponse,
-    "./githubCredentialBlocklist": githubCredentialBlocklist,
-  },
-);
+// Each instance owns its gh CLI cache, back-off and warning state.
+function loadGithubAuth() {
+  const instance = requireTypeScriptModule(
+    path.join(__dirname, "..", "src", "githubAuth.ts"),
+    {
+      vscode: vscodeStub,
+      "./i18n": i18nStub,
+      "./logger": loggerStub,
+      "./githubResponse": githubResponse,
+      "./githubCredentialBlocklist": githubCredentialBlocklist,
+    },
+  );
+  instance.initializeGitHubAuth({ secrets: secretStorage });
+  return instance;
+}
 
-githubAuth.initializeGitHubAuth({ secrets: secretStorage });
+const githubAuth = loadGithubAuth();
 
 // --- Test helpers -----------------------------------------------------------
 
@@ -170,7 +186,10 @@ function resetState() {
   execCalls.length = 0;
   informationMessages = [];
   errorMessages = [];
+  warningMessages = [];
+  loggerWarnings.length = 0;
   secretDeleteError = undefined;
+  githubAuth.resetGhCliTokenState();
   delete process.env.GITHUB_TOKEN;
   delete process.env.GH_TOKEN;
 }
@@ -413,7 +432,7 @@ const tests = [
         "--hostname",
         "github.com",
       ]);
-      assert.strictEqual(execCalls[0].options.timeout, 5000);
+      assert.strictEqual(execCalls[0].options.timeout, 60000);
       assert.strictEqual(execCalls[0].options.windowsHide, true);
       assert.strictEqual(
         Object.keys(execCalls[0].options.env).some((key) =>
@@ -429,7 +448,7 @@ const tests = [
       process.env.GH_TOKEN = "must-not-reach-child";
       execHandler = (command, options, callback) => {
         assert.strictEqual(command, "gh --version");
-        assert.strictEqual(options.timeout, 5000);
+        assert.strictEqual(options.timeout, 60000);
         assert.strictEqual(options.windowsHide, true);
         assert.strictEqual(
           Object.keys(options.env).some(
@@ -594,7 +613,7 @@ const tests = [
         ],
       );
       for (const call of execCalls) {
-        assert.strictEqual(call.options.timeout, 5000);
+        assert.strictEqual(call.options.timeout, 60000);
         assert.strictEqual(call.options.windowsHide, true);
         assert.strictEqual(
           Object.keys(call.options.env).some((key) =>
@@ -888,6 +907,294 @@ const tests = [
       } finally {
         secretStorage.store = originalStore;
       }
+    },
+  },
+  {
+    name: "gh CLI active-user token is cached, shared by concurrent callers, and expires",
+    run: async () => {
+      const auth = loadGithubAuth();
+      let now = 1_000_000;
+      const originalNow = Date.now;
+      Date.now = () => now;
+      let calls = 0;
+      execHandler = (_command, _options, callback) => {
+        calls += 1;
+        setImmediate(() => callback(null, `tok-${calls}\n`, ""));
+      };
+
+      try {
+        const [first, second] = await Promise.all([
+          auth.getGhCliToken(),
+          auth.getGhCliToken(),
+        ]);
+        assert.deepStrictEqual([first, second], ["tok-1", "tok-1"]);
+        assert.strictEqual(calls, 1, "concurrent lookups share one process");
+
+        now += 59_000;
+        assert.strictEqual(await auth.getGhCliToken(), "tok-1");
+        assert.strictEqual(calls, 1, "a value inside the TTL is reused");
+
+        now += 2_000;
+        assert.strictEqual(await auth.getGhCliToken(), "tok-2");
+        assert.strictEqual(calls, 2, "an expired value is read again");
+      } finally {
+        Date.now = originalNow;
+      }
+    },
+  },
+  {
+    name: "gh CLI lookup for a named account is never cached or served from the cache",
+    run: async () => {
+      const auth = loadGithubAuth();
+      let calls = 0;
+      execHandler = (command, _options, callback) => {
+        calls += 1;
+        callback(
+          null,
+          command.includes("--user other") ? "other-tok\n" : "active-tok\n",
+          "",
+        );
+      };
+
+      assert.strictEqual(await auth.getGhCliToken(), "active-tok");
+      assert.strictEqual(await auth.getGhCliTokenForUser("other"), "other-tok");
+      assert.strictEqual(await auth.getGhCliTokenForUser("other"), "other-tok");
+      assert.strictEqual(calls, 3, "the named lookups bypass the cache");
+      assert.strictEqual(await auth.getGhCliToken(), "active-tok");
+      assert.strictEqual(calls, 3, "the active-user cache is not overwritten");
+    },
+  },
+  {
+    name: "a gh CLI timeout backs off, warns once per session, and is not mistaken for a missing gh",
+    run: async () => {
+      const auth = loadGithubAuth();
+      let now = 5_000_000;
+      const originalNow = Date.now;
+      Date.now = () => now;
+      let calls = 0;
+      execHandler = (_command, _options, callback) => {
+        calls += 1;
+        callback(
+          Object.assign(new Error("timed out"), {
+            killed: true,
+            signal: "SIGTERM",
+          }),
+          "",
+          "",
+        );
+      };
+
+      try {
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(calls, 1);
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(await auth.getGhCliTokenForUser("other"), null);
+        assert.strictEqual(
+          await auth.isGhCliAvailable(),
+          true,
+          "a slow gh is installed, so no install guidance",
+        );
+        assert.strictEqual(calls, 1, "no process is started during the back-off");
+        assert.deepStrictEqual(warningMessages, ["gh timed out"]);
+        assert.strictEqual(loggerWarnings.length, 1);
+
+        now += 2 * 60 * 1000 + 1;
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(calls, 2, "the back-off ends after two minutes");
+        assert.strictEqual(warningMessages.length, 1, "one warning per session");
+
+        auth.resetGhCliTokenState();
+        assert.strictEqual(await auth.getGhCliToken(), null);
+        assert.strictEqual(calls, 3, "an explicit re-check skips the back-off");
+        assert.strictEqual(warningMessages.length, 1, "a reset does not re-warn");
+      } finally {
+        Date.now = originalNow;
+      }
+    },
+  },
+  {
+    name: "an ordinary gh failure neither backs off nor warns, and a missing warning API is harmless",
+    run: async () => {
+      const auth = loadGithubAuth();
+      let calls = 0;
+      execHandler = (_command, _options, callback) => {
+        calls += 1;
+        callback(new Error("not logged in"), "", "");
+      };
+
+      assert.strictEqual(await auth.getGhCliToken(), null);
+      assert.strictEqual(await auth.getGhCliToken(), null);
+      assert.strictEqual(calls, 2);
+      assert.strictEqual(await auth.isGhCliAvailable(), false);
+      assert.deepStrictEqual(warningMessages, []);
+
+      const originalWarning = vscodeStub.window.showWarningMessage;
+      vscodeStub.window.showWarningMessage = undefined;
+      try {
+        execHandler = (_command, _options, callback) =>
+          callback(Object.assign(new Error("timed out"), { killed: true }), "", "");
+        assert.strictEqual(await auth.getGhCliToken(), null);
+      } finally {
+        vscodeStub.window.showWarningMessage = originalWarning;
+      }
+    },
+  },
+  {
+    name: "only a 401 rejection of a settled gh token forces a new lookup",
+    run: async () => {
+      const auth = loadGithubAuth();
+      let now = 9_000_000;
+      const originalNow = Date.now;
+      Date.now = () => now;
+      let calls = 0;
+      execHandler = (_command, _options, callback) => {
+        calls += 1;
+        callback(null, calls === 1 ? "old-tok\n" : "new-tok\n", "");
+      };
+
+      try {
+        assert.strictEqual(await auth.getGhCliToken(), "old-tok");
+
+        now += 30_000;
+        assert.strictEqual(
+          await auth.resolveGitHubTokenAfterFailure("old-tok"),
+          undefined,
+          "a 403/404 keeps the cache, so the same token is simply exhausted",
+        );
+        assert.strictEqual(calls, 1);
+
+        const recovered = await auth.resolveGitHubTokenAfterFailure(
+          "old-tok",
+          undefined,
+          { rejected: true },
+        );
+        assert.deepStrictEqual(recovered, { token: "new-tok", source: "gh-cli" });
+        assert.strictEqual(calls, 2, "a 401 re-reads gh and finds the switched account");
+
+        // The value just read is too fresh to be re-read for the same rejection.
+        now += 1_000;
+        await auth.resolveGitHubTokenAfterFailure("new-tok", undefined, {
+          rejected: true,
+        });
+        assert.strictEqual(calls, 2);
+      } finally {
+        Date.now = originalNow;
+      }
+    },
+  },
+  {
+    name: "a successful account switch drops the cache, a failed one keeps it",
+    run: async () => {
+      const auth = loadGithubAuth();
+      let calls = 0;
+      let switchFails = true;
+      execHandler = (command, _options, callback) => {
+        if (command.includes("auth switch")) {
+          callback(switchFails ? new Error("no such account") : null, "", "");
+          return;
+        }
+        calls += 1;
+        callback(null, calls === 1 ? "first\n" : "second\n", "");
+      };
+
+      assert.strictEqual(await auth.getGhCliToken(), "first");
+      assert.strictEqual(await auth.switchGhCliAccount("x"), false);
+      assert.strictEqual(await auth.getGhCliToken(), "first");
+      assert.strictEqual(calls, 1);
+
+      switchFails = false;
+      assert.strictEqual(await auth.switchGhCliAccount("x"), true);
+      assert.strictEqual(await auth.getGhCliToken(), "second");
+      assert.strictEqual(calls, 2);
+    },
+  },
+  {
+    name: "a lookup that started before a reset never hands its token to a caller",
+    run: async () => {
+      const auth = loadGithubAuth();
+      const pending = [];
+      execHandler = (_command, _options, callback) => {
+        pending.push(callback);
+      };
+
+      const waiting = auth.getGhCliToken();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.strictEqual(pending.length, 1);
+
+      auth.resetGhCliTokenState();
+      pending[0](null, "previous-account\n", "");
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.strictEqual(pending.length, 2, "the caller retries after the reset");
+      pending[1](null, "current-account\n", "");
+
+      assert.strictEqual(await waiting, "current-account");
+      execHandler = () => assert.fail("the current value must be cached");
+      assert.strictEqual(await auth.getGhCliToken(), "current-account");
+    },
+  },
+  {
+    name: "a stale lookup's timeout does not start a back-off after a reset",
+    run: async () => {
+      const auth = loadGithubAuth();
+      const pending = [];
+      execHandler = (_command, _options, callback) => {
+        pending.push(callback);
+      };
+
+      const waiting = auth.getGhCliToken();
+      await new Promise((resolve) => setImmediate(resolve));
+      auth.resetGhCliTokenState();
+      pending[0](Object.assign(new Error("timed out"), { killed: true }), "", "");
+      await new Promise((resolve) => setImmediate(resolve));
+      pending[1](null, "fresh\n", "");
+
+      assert.strictEqual(await waiting, "fresh");
+      assert.deepStrictEqual(warningMessages, []);
+    },
+  },
+  {
+    name: "the mid-request credential fallback waits for gh only as long as the HTTP timeout, and the lookup finishes in the background",
+    run: async () => {
+      const auth = loadGithubAuth();
+      const pending = [];
+      execHandler = (_command, _options, callback) => {
+        pending.push(callback);
+      };
+      const delays = [];
+      const realSetTimeout = global.setTimeout;
+      global.setTimeout = (callback, ms, ...rest) => {
+        delays.push(ms);
+        return realSetTimeout(callback, 0, ...rest);
+      };
+
+      try {
+        assert.strictEqual(
+          await auth.resolveGitHubTokenAfterFailure("failed-tok"),
+          undefined,
+        );
+      } finally {
+        global.setTimeout = realSetTimeout;
+      }
+      assert.ok(delays.includes(5000), "the wait is bounded by the 5 s HTTP limit");
+      assert.strictEqual(pending.length, 1);
+
+      pending[0](null, "late-tok\n", "");
+      await new Promise((resolve) => setImmediate(resolve));
+      execHandler = () => assert.fail("the finished lookup must be reused");
+      assert.strictEqual(await auth.getGhCliToken(), "late-tok");
+    },
+  },
+  {
+    name: "the explicit authentication status command re-reads gh instead of the cache",
+    run: async () => {
+      const source = fs.readFileSync(
+        path.join(__dirname, "..", "src", "extension.ts"),
+        "utf8",
+      );
+      assert.match(
+        source,
+        /"resourceNinja\.showGitHubAuthStatus",\s*async \(\) => \{[^}]*?resetGhCliTokenState\(\);\s*const auth = await checkGitHubAuth\(\);/,
+      );
     },
   },
 ];

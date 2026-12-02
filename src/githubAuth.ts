@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { messages } from "./i18n";
 import { resetGitHubCredentialBlocklist } from "./githubCredentialBlocklist";
+import { logger } from "./logger";
 import {
   createGitHubResponseError,
   GitHubFailureKind,
@@ -14,6 +15,8 @@ const GITHUB_TOKEN_SOURCE_COUNT = 4;
 
 export interface ResolveGitHubTokenOptions {
   excludeSources?: readonly GitHubTokenSource[];
+  /** gh の応答を待つ上限。未指定なら取得が終わるまで待つ */
+  ghCliMaxWaitMs?: number;
 }
 
 /** SecretStorage に保存する GitHub トークンのキー */
@@ -194,32 +197,113 @@ export function createGhCliChildEnv(
   );
 }
 
-async function executeGhCli(
+/**
+ * gh を起動するプロセスは、負荷の高い PC では数十秒かかることがある。
+ * HTTP の確認（GITHUB_AUTH_TIMEOUT_MS）とは別の待ち時間にする。
+ */
+const GH_CLI_TIMEOUT_MS = 60_000;
+/** gh の認証が端末側で切り替わっても、この時間内に追従する */
+const GH_CLI_TOKEN_TTL_MS = 60 * 1000;
+/** gh が timeout した直後に、同じ待ちを呼び出しごとに繰り返さない */
+const GH_CLI_TIMEOUT_BACKOFF_MS = 2 * 60 * 1000;
+/** 取得直後の token が 401 になっても、gh を起動し直さない（同じ値が返るだけ） */
+const GH_CLI_REVALIDATE_MIN_AGE_MS = 10 * 1000;
+
+type GhCliResult =
+  | { ok: true; stdout: string }
+  | { ok: false; timedOut: boolean };
+
+let ghCliTokenCache:
+  | { token: string; fetchedAt: number; expiresAt: number }
+  | undefined;
+let ghCliTokenInFlight: Promise<string | null> | undefined;
+let ghCliTimeoutUntil = 0;
+let ghCliTimeoutNotified = false;
+/** reset をまたいで走っていた取得が、古い状態を新しい状態へ持ち込まないための世代 */
+let ghCliStateEpoch = 0;
+
+/**
+ * gh のログイン状態が変わった直後や、ユーザーが認証を確認し直すときに、
+ * キャッシュ・取得中の結果・timeout 後の待機を捨てる。通知済みの記録は残す
+ * （警告は 1 セッションに 1 回）。
+ */
+export function resetGhCliTokenState(): void {
+  ghCliStateEpoch += 1;
+  ghCliTokenCache = undefined;
+  ghCliTokenInFlight = undefined;
+  ghCliTimeoutUntil = 0;
+}
+
+function isExecTimeout(error: unknown): boolean {
+  return (
+    !!error &&
+    typeof error === "object" &&
+    (error as { killed?: unknown }).killed === true
+  );
+}
+
+function notifyGhCliTimeoutOnce(): void {
+  if (ghCliTimeoutNotified) {
+    return;
+  }
+  ghCliTimeoutNotified = true;
+  logger.warn(
+    "[Resource Ninja] The gh CLI did not respond in time; GitHub requests continue without its credential until it answers.",
+  );
+  try {
+    void Promise.resolve(
+      vscode.window.showWarningMessage(messages.ghCliTimedOut()),
+    ).catch(() => undefined);
+  } catch {
+    // 通知できなくても認証の流れは止めない。
+  }
+}
+
+async function runGhCli(
   args: readonly string[],
-): Promise<string | undefined> {
+  options: { honorBackoff?: boolean } = {},
+): Promise<GhCliResult> {
+  if ((options.honorBackoff ?? true) && Date.now() < ghCliTimeoutUntil) {
+    return { ok: false, timedOut: true };
+  }
+  const epoch = ghCliStateEpoch;
   try {
     const { execFile } = await import("child_process");
-    return await new Promise<string>((resolve, reject) => {
+    const stdout = await new Promise<string>((resolve, reject) => {
       execFile(
         "gh",
         [...args],
         {
-          timeout: GITHUB_AUTH_TIMEOUT_MS,
+          timeout: GH_CLI_TIMEOUT_MS,
           windowsHide: true,
           env: createGhCliChildEnv(process.env),
         },
-        (error: Error | null, stdout: string) => {
+        (error: Error | null, output: string) => {
           if (error) {
             reject(error);
           } else {
-            resolve(stdout.trim());
+            resolve(output.trim());
           }
         },
       );
     });
-  } catch {
-    return undefined;
+    return { ok: true, stdout };
+  } catch (error) {
+    const timedOut = isExecTimeout(error);
+    if (timedOut && epoch === ghCliStateEpoch) {
+      ghCliTimeoutUntil = Date.now() + GH_CLI_TIMEOUT_BACKOFF_MS;
+      notifyGhCliTimeoutOnce();
+    }
+    return { ok: false, timedOut };
   }
+}
+
+async function executeGhCli(
+  args: readonly string[],
+  options: { honorBackoff?: boolean } = {},
+): Promise<string | undefined> {
+  const result = await runGhCli(args, options);
+  return result.ok ? result.stdout : undefined;
 }
 
 function parseGhCliAuthStatusEntry(
@@ -286,21 +370,114 @@ export async function getGhCliAuthStatus(): Promise<
 export async function getGhCliTokenForUser(
   user?: string,
 ): Promise<string | null> {
-  const args = ["auth", "token", "--hostname", "github.com"];
-  if (user?.trim()) {
-    args.push("--user", user.trim());
+  if (!user?.trim()) {
+    return getGhCliToken();
   }
-  const token = await executeGhCli(args);
+
+  // 別アカウントの候補確認は都度 gh に問い合わせる。active user のキャッシュとは混ぜない。
+  const token = await executeGhCli([
+    "auth",
+    "token",
+    "--hostname",
+    "github.com",
+    "--user",
+    user.trim(),
+  ]);
   return token && token.length > 0 ? token : null;
 }
 
-/** gh CLI から active user のトークンを取得する。 */
-export async function getGhCliToken(): Promise<string | null> {
-  return getGhCliTokenForUser();
+async function waitUpTo<T>(
+  promise: Promise<T>,
+  maxWaitMs: number | undefined,
+  fallback: T,
+): Promise<T> {
+  if (maxWaitMs === undefined) {
+    return promise;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), maxWaitMs);
+  });
+  try {
+    return await Promise.race([promise, bound]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function fetchGhCliToken(epoch: number): Promise<string | null> {
+  const result = await runGhCli(["auth", "token", "--hostname", "github.com"]);
+  if (!result.ok || result.stdout.length === 0) {
+    return null;
+  }
+  if (epoch === ghCliStateEpoch) {
+    const now = Date.now();
+    ghCliTokenCache = {
+      token: result.stdout,
+      fetchedAt: now,
+      expiresAt: now + GH_CLI_TOKEN_TTL_MS,
+    };
+  }
+  return result.stdout;
+}
+
+async function lookupGhCliToken(): Promise<string | null> {
+  // reset をまたいだ取得結果は呼び出し元へ返さず、新しい状態でやり直す。
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const now = Date.now();
+    if (ghCliTokenCache && ghCliTokenCache.expiresAt > now) {
+      return ghCliTokenCache.token;
+    }
+    if (now < ghCliTimeoutUntil) {
+      return null;
+    }
+
+    const epoch = ghCliStateEpoch;
+    if (!ghCliTokenInFlight) {
+      const lookup: Promise<string | null> = fetchGhCliToken(epoch).finally(
+        () => {
+          if (ghCliTokenInFlight === lookup) {
+            ghCliTokenInFlight = undefined;
+          }
+        },
+      );
+      ghCliTokenInFlight = lookup;
+    }
+    const token = await ghCliTokenInFlight;
+    if (epoch === ghCliStateEpoch) {
+      return token;
+    }
+  }
+  return null;
+}
+
+/**
+ * gh CLI から active user のトークンを取得する。成功値は短時間だけ使い回し、
+ * 並行呼び出しは 1 回の取得にまとめる。`maxWaitMs` は待つ側だけを区切り、
+ * 取得自体は続けて後続の呼び出しに使える。
+ */
+export async function getGhCliToken(
+  maxWaitMs?: number,
+): Promise<string | null> {
+  return waitUpTo(lookupGhCliToken(), maxWaitMs, null);
+}
+
+/** 401 で拒否された gh のトークンだけを捨てる。取得直後の値は同じ結果になるので残す。 */
+function invalidateRejectedGhCliToken(failedToken: string): void {
+  if (
+    ghCliTokenCache?.token === failedToken &&
+    Date.now() - ghCliTokenCache.fetchedAt >= GH_CLI_REVALIDATE_MIN_AGE_MS
+  ) {
+    ghCliTokenCache = undefined;
+  }
 }
 
 export async function isGhCliAvailable(): Promise<boolean> {
-  return (await executeGhCli(["--version"])) !== undefined;
+  const result = await runGhCli(["--version"]);
+  // timeout は gh が見つかったうえで遅いだけなので、未導入として案内しない。
+  return result.ok || result.timedOut;
 }
 
 export async function isGitHubTokenValid(token: string): Promise<boolean> {
@@ -312,16 +489,16 @@ export async function isGitHubTokenValid(token: string): Promise<boolean> {
 }
 
 export async function switchGhCliAccount(account: string): Promise<boolean> {
-  return (
-    (await executeGhCli([
-      "auth",
-      "switch",
-      "--hostname",
-      "github.com",
-      "--user",
-      account,
-    ])) !== undefined
-  );
+  // 利用者が選んだ操作なので、直前の timeout による待機では止めない。
+  const switched =
+    (await executeGhCli(
+      ["auth", "switch", "--hostname", "github.com", "--user", account],
+      { honorBackoff: false },
+    )) !== undefined;
+  if (switched) {
+    resetGhCliTokenState();
+  }
+  return switched;
 }
 
 export async function verifyActiveGhCliAccount(
@@ -396,7 +573,7 @@ export async function resolveGitHubToken(
   }
 
   if (!excludedSources.has("gh-cli")) {
-    const ghCliToken = await getGhCliToken();
+    const ghCliToken = await getGhCliToken(options.ghCliMaxWaitMs);
     if (ghCliToken) {
       return { token: ghCliToken, source: "gh-cli" };
     }
@@ -410,21 +587,35 @@ export async function resolveGitHubToken(
   return { token: undefined, source: "none" };
 }
 
+export interface ResolveGitHubTokenAfterFailureOptions {
+  /** 失敗が 401（資格情報の拒否）だったとき true。gh のキャッシュ済み値を捨てて取り直す */
+  rejected?: boolean;
+}
+
 /**
  * 失敗したトークンの出所に関係なく、未試行のトークンを全ソースから探す。
  * `alreadyTried` を渡すと、同じ値へ往復するのを防げる。
+ * リクエストの途中で呼ばれるため、gh の応答は GITHUB_AUTH_TIMEOUT_MS までしか待たない
+ * （取得は裏で続き、後続の呼び出しが使える）。
  */
 export async function resolveGitHubTokenAfterFailure(
   failedToken: string,
   alreadyTried?: Iterable<string>,
+  options: ResolveGitHubTokenAfterFailureOptions = {},
 ): Promise<{ token: string; source: GitHubTokenSource } | undefined> {
   const triedTokens = new Set<string>(alreadyTried ?? []);
   triedTokens.add(failedToken);
+  if (options.rejected) {
+    invalidateRejectedGhCliToken(failedToken);
+  }
 
   const excludeSources: GitHubTokenSource[] = [];
   // ソース数は有限なので、除外を積み上げれば必ず "none" で停止する。
   while (excludeSources.length < GITHUB_TOKEN_SOURCE_COUNT) {
-    const candidate = await resolveGitHubToken({ excludeSources });
+    const candidate = await resolveGitHubToken({
+      excludeSources,
+      ghCliMaxWaitMs: GITHUB_AUTH_TIMEOUT_MS,
+    });
     if (!candidate.token || candidate.source === "none") {
       return undefined;
     }
@@ -473,7 +664,9 @@ export async function checkGitHubAuth(): Promise<{
         };
       }
 
-      const fallback = await resolveGitHubTokenAfterFailure(token);
+      const fallback = await resolveGitHubTokenAfterFailure(token, undefined, {
+        rejected: true,
+      });
       if (fallback) {
         const fallbackResponse = await validateGitHubToken(fallback.token);
         if (fallbackResponse.ok) {
