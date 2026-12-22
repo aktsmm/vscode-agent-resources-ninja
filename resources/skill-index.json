@@ -71,6 +71,12 @@
       "date": "2026-11-12"
     },
     {
+      "source": "microsoft-azure-skills",
+      "from": "skills/python-appservice-deploy",
+      "to": "skills/azure-appservice-deploy",
+      "date": "2026-12-09"
+    },
+    {
       "source": "github-awesome-copilot",
       "from": "instructions/java-11-to-java-17-upgrade.instructions.md",
       "to": "skills/java-upgrade",
@@ -437,6 +443,7 @@
         "azure-aigateway",
         "azure-app-onboard",
         "azure-app-onboard-prereq",
+        "azure-appservice-deploy",
         "azure-cloud-migrate",
         "azure-compliance",
         "azure-compute",
@@ -474,6 +481,7 @@
         "azure-aigateway",
         "azure-app-onboard",
         "azure-app-onboard-prereq",
+        "azure-appservice-deploy",
         "azure-cloud-migrate",
         "azure-compliance",
         "azure-compute",
@@ -3484,6 +3492,21 @@
       "categories": [],
       "description": "Expert knowledge for Azure Application Network development including decision making, and configuration. Use when enabling App Network logs, Azure Monitor metrics, AKS/App Gateway versioning, or upgrade compatibility, and other Azure Application Network related development tasks. Not for Azure Virtual Network (use azure-virtual-network), Azure Virtual Network Manager (use azure-virtual-network-manager), Azure Networking (use azure-networking), Azure Application Gateway (use azure-application-gateway).",
       "description_ja": "",
+      "pluginRoot": ".",
+      "pluginManifestPath": "plugin.json",
+      "pluginManifestKind": "plugin"
+    },
+    {
+      "kind": "skill",
+      "name": "azure-appservice-deploy",
+      "source": "microsoft-azure-skills",
+      "path": "skills/azure-appservice-deploy",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Code-only deploy to Linux Azure App Service: Python, Node.js, .NET, Java, PHP. WHEN: Flask, Django, FastAPI, Express, ASP.NET Core, Spring Boot, Laravel, Symfony. DO NOT USE FOR: Bicep, Terraform, IaC.",
+      "description_ja": "",
+      "license": "MIT",
+      "author": "Microsoft",
       "pluginRoot": ".",
       "pluginManifestPath": "plugin.json",
       "pluginManifestKind": "plugin"
