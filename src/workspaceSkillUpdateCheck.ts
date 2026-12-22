@@ -45,6 +45,8 @@ export interface WorkspaceUpdateCheckDependencies {
   /** Rejection only: true when a later update can never be applied at this location. */
   isBlockedLocation?(workspaceFsPath: string, targetFsPath: string): boolean;
   isRateLimit(error: unknown): boolean;
+  /** True when the check should stop instead of spending the last of the quota. */
+  isQuotaLow?(): boolean;
   isCancelled(): boolean;
   log(message: string, error?: unknown): void;
 }
@@ -170,6 +172,11 @@ export async function findChangedWorkspaceSkills(
 
     for (const meta of scan.metas) {
       if (summary.rateLimited || deps.isCancelled()) {
+        summary.complete = false;
+        break;
+      }
+      if (deps.isQuotaLow?.()) {
+        summary.rateLimited = true;
         summary.complete = false;
         break;
       }

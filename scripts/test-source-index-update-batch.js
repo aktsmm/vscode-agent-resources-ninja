@@ -300,6 +300,25 @@ const {
     );
   });
 
+  await test("a low quota stops the batch before the next request", async () => {
+    const calls = [];
+    const result = await runSourceIndexUpdateBatch(
+      ["first", "second", "third"],
+      [],
+      async (value, entry) => {
+        calls.push(entry);
+        return value;
+      },
+      () =>
+        calls.length === 1
+          ? new githubResponseModule.GitHubResponseError("rate-limit", 403, "low")
+          : undefined,
+    );
+    assert.deepStrictEqual(calls, ["first"]);
+    assert.deepStrictEqual(result.failures.map((f) => f.entry), ["second"]);
+    assert.deepStrictEqual(result.skipped, ["third"]);
+  });
+
   console.log("Source index update batch tests passed");
 })().catch((error) => {
   console.error(error);

@@ -19,6 +19,8 @@ export async function runSourceIndexUpdateBatch<TEntry, TValue>(
   entries: TEntry[],
   initialValue: TValue,
   update: (value: TValue, entry: TEntry) => Promise<TValue>,
+  /** A rate-limit error here stops before the next request spends the quota. */
+  stopBefore?: () => unknown,
 ): Promise<SourceIndexUpdateBatchResult<TEntry, TValue>> {
   let value = initialValue;
   const succeeded: TEntry[] = [];
@@ -28,6 +30,10 @@ export async function runSourceIndexUpdateBatch<TEntry, TValue>(
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
     try {
+      const stop = stopBefore?.();
+      if (stop) {
+        throw stop;
+      }
       value = await update(value, entry);
       succeeded.push(entry);
     } catch (error) {

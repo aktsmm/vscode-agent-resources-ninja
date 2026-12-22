@@ -132,6 +132,7 @@ import {
   updateIndexFromSources,
   updateIndexFromSourcesWithResult,
   updateIndexFromSingleSource,
+  getQuotaStopError,
   addSource,
   removeSource,
   searchGitHub,
@@ -305,10 +306,8 @@ import {
   type InstalledUpstreamOptions,
 } from "./installedUpstream";
 import type { UpstreamStatus } from "./upstreamMoves";
-import {
-  encodeGitHubPathForUrl,
-  encodeGitRefForPath,
-} from "./gitHubRefSafety";
+import { encodeGitHubPathForUrl, encodeGitRefForPath } from "./gitHubRefSafety";
+import { getLowGitHubQuota, resetGitHubQuota } from "./githubFetch";
 import { readStoredIdSet } from "./retiredSources";
 import {
   collectStaleSources,
@@ -2507,6 +2506,7 @@ export async function activate(
                   },
                   { forceScan: true },
                 ),
+              getQuotaStopError,
             ),
           ),
       );
@@ -2767,9 +2767,18 @@ export async function activate(
   }
 
   function getBatchRateLimitSuffix(processed: number, requested: number): string {
-    return isJapanese()
-      ? ` GitHub のレート制限により停止しました（${processed} 件処理、${requested - processed} 件未着手）。このバッチでは再試行しません。`
-      : ` Stopped because GitHub rate-limited the batch (${processed} processed, ${requested - processed} not started). No further retries will be made in this batch.`;
+    const resetAt = getLowGitHubQuota()?.resetAt;
+    const reset = resetAt
+      ? ` (${messages.githubRateLimitResetAt(
+          formatSourceIndexResetAt(resetAt, isJapanese() ? "ja" : "en"),
+        )})`
+      : "";
+    return (
+      (isJapanese()
+        ? ` GitHub のレート制限により停止しました（${processed} 件処理、${requested - processed} 件未着手）。このバッチでは再試行しません。`
+        : ` Stopped because GitHub rate-limited the batch (${processed} processed, ${requested - processed} not started). No further retries will be made in this batch.`) +
+      reset
+    );
   }
 
   function showStaleResourceGroupMessage(): void {
@@ -2926,6 +2935,8 @@ export async function activate(
       await gitignoreInventory.synchronize();
     }
     if (e.affectsConfiguration("resourceNinja.githubToken")) {
+      // A different credential has its own quota.
+      resetGitHubQuota();
       // 旧設定のトークンが変更されたら SecretStorage を同期（セッション中の編集を反映）
       try {
         await syncConfiguredGitHubToken();
@@ -3935,6 +3946,10 @@ export async function activate(
               cancelled = true;
               break;
             }
+            if (getLowGitHubQuota()) {
+              rateLimited = true;
+              break;
+            }
             progress.report({
               message: `${resource.name} (${completed + 1}/${included.length})`,
               increment: 100 / included.length,
@@ -4609,6 +4624,7 @@ export async function activate(
 
     let completed = 0;
     let cancelled = false;
+    let quotaStop: { resetAt?: string } | undefined;
     let installedSkills = 0;
     const failedResources: string[] = [];
     const harnessNotices = new Set<string>();
@@ -4625,6 +4641,11 @@ export async function activate(
       async (progress, token) => {
         for (const skill of toInstall) {
           if (token.isCancellationRequested) {
+            cancelled = true;
+            break;
+          }
+          quotaStop = getLowGitHubQuota();
+          if (quotaStop) {
             cancelled = true;
             break;
           }
@@ -4686,9 +4707,11 @@ export async function activate(
     for (const notice of harnessNotices) {
       vscode.window.showWarningMessage(notice);
     }
-    const cancelSuffix = cancelled
-      ? getBatchCancellationSuffix(completed, toInstall.length)
-      : "";
+    const cancelSuffix = quotaStop
+      ? getBatchRateLimitSuffix(completed, toInstall.length)
+      : cancelled
+        ? getBatchCancellationSuffix(completed, toInstall.length)
+        : "";
     if (failed > 0) {
       const failedSummary = `${failedResources.slice(0, 3).join(", ")}${failed > 3 ? "..." : ""}`;
       vscode.window.showWarningMessage(
@@ -8226,6 +8249,7 @@ export async function activate(
       shareStartupReads ? sharedStartupRevisionReader : undefined,
     );
     let legacyIndex: Promise<SkillIndex> | undefined;
+    let upstreamOptions: Promise<InstalledUpstreamOptions> | undefined;
     return findChangedWorkspaceSkills(workspaces, {
       scan: getInstalledSkillsWithMetaResult,
       resolve: resolver,
@@ -8238,7 +8262,14 @@ export async function activate(
           () => (legacyIndex ??= loadSkillIndex(context, { readOnly: true })),
         ),
       isRateLimit: isRateLimitError,
+      isQuotaLow: () => !!getLowGitHubQuota(),
       isBlockedLocation: isKnownSynchronizedLocation,
+      findReassignment: async (meta) =>
+        findSkillReassignment(
+          await (legacyIndex ??= loadSkillIndex(context, { readOnly: true })),
+          meta,
+          await (upstreamOptions ??= createUpstreamOptions()),
+        ),
       isCancelled: () => signal?.aborted === true,
       log: (message, error) =>
         logger.warn(message, error instanceof Error ? error.name : ""),
@@ -8608,6 +8639,10 @@ export async function activate(
           for (const meta of targets) {
             if (token.isCancellationRequested) {
               cancelled = true;
+              break;
+            }
+            if (getLowGitHubQuota()) {
+              rateLimited = true;
               break;
             }
             progress.report({
@@ -9444,6 +9479,10 @@ export async function activate(
               cancelled = true;
               break;
             }
+            if (getLowGitHubQuota()) {
+              rateLimited = true;
+              break;
+            }
             progress.report({
               message: `${child.skill?.name || child.label} (${completed + 1}/${targets.length})`,
               increment: 100 / targets.length,
@@ -9810,6 +9849,7 @@ export async function activate(
       let completed = 0;
       let failed = 0;
       let cancelled = false;
+      let quotaStop: { resetAt?: string } | undefined;
       let installedSkills = 0;
       const failedResources: string[] = [];
       const bundleHarnessNotices = new Set<string>();
@@ -9832,6 +9872,11 @@ export async function activate(
         async (progress, token) => {
           for (const selectedItem of selectedItems) {
             if (token.isCancellationRequested) {
+              cancelled = true;
+              break;
+            }
+            quotaStop = getLowGitHubQuota();
+            if (quotaStop) {
               cancelled = true;
               break;
             }
@@ -9909,18 +9954,23 @@ export async function activate(
           ? "このソースのインデックスを更新"
           : "Update This Source Index";
         const failedSummary = failedResources.slice(0, 3).join(", ");
+        const stopSuffix = quotaStop
+          ? getBatchRateLimitSuffix(completed, selectedItems.length)
+          : cancelled
+            ? getBatchCancellationSuffix(completed, selectedItems.length)
+            : "";
         const choice = await vscode.window.showWarningMessage(
           isJapanese()
             ? `${bundle.name}: ${completed - failed}/${
                 completed
               } 個インストール完了（${failed} 個失敗: ${failedSummary}${
                 failedResources.length > 3 ? "..." : ""
-              }）${cancelled ? getBatchCancellationSuffix(completed, selectedItems.length) : ""}。原因は出力ログで確認してください。`
+              }）${stopSuffix}。原因は出力ログで確認してください。`
             : `${bundle.name}: ${completed - failed}/${
                 completed
               } installed (${failed} failed: ${failedSummary}${
                 failedResources.length > 3 ? "..." : ""
-              })${cancelled ? getBatchCancellationSuffix(completed, selectedItems.length) : ""}. Check the output log for the cause.`,
+              })${stopSuffix}. Check the output log for the cause.`,
           updateSource,
         );
         if (choice === updateSource) {
@@ -9950,7 +10000,11 @@ export async function activate(
         vscode.window.showWarningMessage(
           `${bundle.name}: ${completed}/${completed} ${
             isJapanese() ? "件インストール完了" : "installed"
-          }${getBatchCancellationSuffix(completed, selectedItems.length)}`,
+          }${
+            quotaStop
+              ? getBatchRateLimitSuffix(completed, selectedItems.length)
+              : getBatchCancellationSuffix(completed, selectedItems.length)
+          }`,
         );
       } else {
         const skippedSummary = missingResources.length
@@ -10292,6 +10346,10 @@ export async function activate(
           for (const item of targets) {
             if (token.isCancellationRequested) {
               cancelled = true;
+              break;
+            }
+            if (getLowGitHubQuota()) {
+              rateLimited = true;
               break;
             }
             progress.report({
@@ -12518,6 +12576,7 @@ ${fileUri.fsPath}`,
     "resourceNinja.showGitHubAuthStatus",
     async () => {
       // 端末での gh のログインや切り替えを、キャッシュや timeout 後の待機に邪魔されず確認する。
+      resetGitHubQuota();
       resetGhCliTokenState();
       const auth = await checkGitHubAuth();
       if (auth.authenticated) {

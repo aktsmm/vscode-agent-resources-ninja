@@ -80,6 +80,7 @@ import { resetGitHubCredentialBlocklist } from "./githubCredentialBlocklist";
 import {
   fetchGitHubWithOptionalAuthRetry,
   fetchGitHubWithTimeout,
+  getLowGitHubQuota,
   GITHUB_REQUEST_TIMEOUT_MS,
 } from "./githubFetch";
 import {
@@ -111,6 +112,19 @@ import {
 } from "./skillInvocationMode";
 
 const FETCH_CONCURRENCY = 8;
+
+/** The error a bulk update raises instead of spending the last of the API quota. */
+export function getQuotaStopError(): GitHubResponseError | undefined {
+  const low = getLowGitHubQuota();
+  return low
+    ? new GitHubResponseError(
+        "rate-limit",
+        403,
+        "GitHub API quota is nearly exhausted; stopped before using the rest.",
+        low.resetAt,
+      )
+    : undefined;
+}
 
 function assertMutableIndexShape(
   currentIndex: SkillIndex,
@@ -2193,6 +2207,10 @@ export async function updateIndexFromSourcesWithResult(
       }
 
       // ソースに設定されたブランチを使用
+      const quotaStop = getQuotaStopError();
+      if (quotaStop) {
+        throw quotaStop;
+      }
       const result = await scanRepositoryForSkills(
         source.url,
         token,

@@ -317,6 +317,27 @@ async function test(name, fn) {
     ]);
   });
 
+  await test("install: a hook or unresolved target warns before confirmation", async () => {
+    resources.push({
+      name: "guard",
+      kind: "hook",
+      source: "acme/public",
+      path: "hooks/guard/hooks.json",
+      description: "",
+    });
+    const message = async (input) =>
+      (await tools.resourceNinja_install.prepareInvocation({ input }, {}))
+        .confirmationMessages.message;
+    assert.match(await message({ resourceName: "guard" }), /hooks\.json/);
+    assert.match(await message({ resourceName: "nope" }), /hooks\.json/);
+    assert.doesNotMatch(await message({ resourceName: "solo-helper" }), /hooks\.json/);
+    const addSource = await tools.resourceNinja_addSource.prepareInvocation(
+      { input: { repoUrl: "o/r" } },
+      {},
+    );
+    assert.match(addSource.confirmationMessages.message, /o\/r/);
+  });
+
   if (failures > 0) {
     console.error(`${failures} test(s) failed`);
     process.exit(1);

@@ -31,6 +31,71 @@ const GITHUB_RETRY_BASE_DELAY_MS = 500;
 /** ソース数と同じだけ試せば、未試行トークンは必ず尽きる。 */
 const GITHUB_TOKEN_FALLBACK_MAX_ATTEMPTS = 4;
 
+const QUOTA_OBSERVATION_TTL_MS = 5 * 60 * 1000;
+
+/** REST quota last reported for the credential in use. */
+let observedQuota:
+  | { remaining: number; limit: number; resetAt?: number; at: number }
+  | undefined;
+
+/** A changed credential has its own quota, so the old reading is dropped. */
+export function resetGitHubQuota(): void {
+  observedQuota = undefined;
+}
+
+export function recordGitHubQuota(
+  url: string,
+  response: Pick<Response, "headers">,
+  now: number = Date.now(),
+): void {
+  // Search has a separate, much smaller window that bulk work does not use.
+  if (
+    !url.startsWith("https://api.github.com/") ||
+    url.startsWith("https://api.github.com/search/")
+  ) {
+    return;
+  }
+  const read = (name: string): number | undefined => {
+    const raw = response.headers?.get?.(name);
+    const value = raw === null || raw === undefined ? NaN : Number(raw);
+    return Number.isFinite(value) ? value : undefined;
+  };
+  const remaining = read("x-ratelimit-remaining");
+  const limit = read("x-ratelimit-limit");
+  if (remaining === undefined || limit === undefined) {
+    return;
+  }
+  const reset = read("x-ratelimit-reset");
+  observedQuota = {
+    remaining,
+    limit,
+    resetAt: reset ? reset * 1000 : undefined,
+    at: now,
+  };
+}
+
+/**
+ * Set when the quota is nearly spent, so bulk work stops and leaves the rest to
+ * other tools. While stopped no new response updates the reading, so an old one
+ * expires and lets the next request through.
+ */
+export function getLowGitHubQuota(
+  now: number = Date.now(),
+): { resetAt?: string } | undefined {
+  const quota = observedQuota;
+  if (
+    !quota ||
+    now - quota.at > QUOTA_OBSERVATION_TTL_MS ||
+    (quota.resetAt !== undefined && quota.resetAt <= now) ||
+    quota.remaining > Math.max(10, Math.floor(quota.limit * 0.01))
+  ) {
+    return undefined;
+  }
+  return quota.resetAt === undefined
+    ? {}
+    : { resetAt: new Date(quota.resetAt).toISOString() };
+}
+
 export async function fetchGitHubWithTimeout(
   url: string,
   init?: RequestInit,
@@ -59,7 +124,9 @@ export async function fetchGitHubWithTimeout(
   }, timeoutMs);
 
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    recordGitHubQuota(url, response);
+    return response;
   } catch (error) {
     if (timedOut) {
       const timeoutError = new Error(

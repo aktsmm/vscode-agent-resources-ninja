@@ -279,6 +279,26 @@ async function main() {
     assert.deepEqual(result.map((item) => item.reason), ["rate-limit", "rate-limit"]);
     assert.equal(calls.filter((entry) => entry[0] === "prepare").length, 1);
   }
+  {
+    // A reassigned skill is never replaced in bulk, and only after confirmation in single mode.
+    const reassigned = { ...a, reassignedTo: "skills/renamed" };
+    const bulk = fixture();
+    bulk.ui.confirmReassigned = async () => true;
+    const bulkResult = await presentWorkspaceSkillUpdates([reassigned], bulk.ui, "bulk");
+    assert.deepEqual(bulkResult.map((item) => item.reason), ["reassigned"]);
+    assert.ok(!bulk.calls.some((entry) => entry[0] === "prepare"));
+
+    const declined = fixture();
+    declined.ui.confirmReassigned = async () => false;
+    const declinedResult = await presentWorkspaceSkillUpdates([reassigned], declined.ui, "single");
+    assert.deepEqual(declinedResult.map((item) => item.reason), ["reassigned"]);
+    assert.ok(!declined.calls.some((entry) => entry[0] === "prepare"));
+
+    const accepted = fixture();
+    accepted.ui.confirmReassigned = async () => true;
+    const acceptedResult = await presentWorkspaceSkillUpdates([reassigned], accepted.ui, "single");
+    assert.deepEqual(acceptedResult.map((item) => item.status), ["updated"]);
+  }
   console.log("PASS workspace skill update UI controller");
 }
 
