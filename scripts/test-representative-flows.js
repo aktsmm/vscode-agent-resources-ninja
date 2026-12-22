@@ -415,15 +415,20 @@ test("reinstall updates only affected known sources when index entries are missi
   assert.match(extensionSource, /function getSourceRefreshSummary\(/);
   assert.match(
     extensionSource,
-    /refreshIndexForKnownSources\([\s\S]*\[resource\.source\],[\s\S]*resource\.name/,
+    /refreshIndexForRecovery\(\s*index,\s*\[resource\.source\],\s*resource\.name/,
   );
   assert.match(
     extensionSource,
-    /refreshIndexForKnownSources\([\s\S]*\[source\],[\s\S]*skill\.name/,
+    /refreshIndexForRecovery\(index, \[source\], skill\.name\)/,
   );
   assert.match(
     extensionSource,
-    /const missingSources = collectMissingIndexedInstalledSkillSources\([\s\S]*refreshIndexForKnownSources\(index, missingSources\)/,
+    /const sourceIds = updatable\.map\(\(meta\) => meta\.source\);[\s\S]*refreshIndexForRecovery\(index, sourceIds\)/,
+  );
+  assert.match(
+    extensionSource,
+    /async function refreshIndexForRecovery\([\s\S]*?refreshIndexForKnownSources\(index, sourceIds, reasonLabel\)/,
+    "a failed recovery refresh is reported instead of aborting the reinstall",
   );
   assert.match(
     extensionSource,

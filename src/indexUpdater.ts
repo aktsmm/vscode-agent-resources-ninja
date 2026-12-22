@@ -13,6 +13,7 @@ import {
   getResourceKind,
   normalizeGitHubRepoUrl,
   saveSkillIndex,
+  loadSkillIndex,
 } from "./skillIndex";
 import {
   AGENT_PLUGINS_MANIFEST_KIND,
@@ -1996,11 +1997,16 @@ export async function updateSingleSource(
       newIndex.bundles = [...otherBundles, ...reconciled.bundles];
     }
 
-    await saveSkillIndex(context, newIndex);
-    await updateSharedScanMetadata(context, newIndex, [sourceId], indexedAt);
+    const savedIndex = applyScannedSources(
+      await readLatestIndex(context, currentIndex),
+      newIndex,
+      [sourceId],
+    );
+    await saveSkillIndex(context, savedIndex);
+    await updateSharedScanMetadata(context, savedIndex, [sourceId], indexedAt);
 
     return {
-      index: newIndex,
+      index: savedIndex,
       addedSkills: updatedSkills.length - oldSkillCount,
       removedSkills:
         oldSkillCount > updatedSkills.length
@@ -2031,6 +2037,56 @@ export function hasForeignScanner(
     typeof source.foreignScanner === "string" &&
     source.foreignScanner.length > 0
   );
+}
+
+/**
+ * A scan takes long enough for another window or the sibling extension to save
+ * changes, so results are applied onto the latest stored index, not onto the
+ * caller's copy.
+ */
+async function readLatestIndex(
+  context: vscode.ExtensionContext,
+  fallback: SkillIndex,
+): Promise<SkillIndex> {
+  try {
+    return (await loadSkillIndex(context, { readOnly: true })) ?? fallback;
+  } catch (error) {
+    logger.warn(
+      "[Resource Ninja] Could not re-read the latest index before saving; using the in-memory copy.",
+      error,
+    );
+    return fallback;
+  }
+}
+
+/** Replaces the scanned sources in `latest`; a source removed meanwhile stays removed. */
+function applyScannedSources(
+  latest: SkillIndex,
+  scanned: SkillIndex,
+  sourceIds: readonly string[],
+): SkillIndex {
+  const latestIds = new Set(latest.sources.map((source) => source.id));
+  const ids = new Set(sourceIds.filter((id) => latestIds.has(id)));
+  if (ids.size === 0) {
+    return latest;
+  }
+  const scannedSources = new Map(scanned.sources.map((s) => [s.id, s]));
+  const bundles = [
+    ...(latest.bundles || []).filter((b) => !ids.has(b.source)),
+    ...(scanned.bundles || []).filter((b) => ids.has(b.source)),
+  ];
+  return {
+    ...latest,
+    lastScannedAt: scanned.lastScannedAt ?? latest.lastScannedAt,
+    sources: latest.sources.map((source) =>
+      ids.has(source.id) ? (scannedSources.get(source.id) ?? source) : source,
+    ),
+    skills: [
+      ...latest.skills.filter((s) => !ids.has(s.source)),
+      ...scanned.skills.filter((s) => ids.has(s.source)),
+    ],
+    bundles: bundles.length > 0 ? bundles : latest.bundles,
+  };
 }
 
 export async function updateIndexFromSources(
@@ -2246,15 +2302,20 @@ export async function updateIndexFromSourcesWithResult(
   };
 
   // 保存
-  await saveSkillIndex(context, updatedIndex);
+  const savedIndex = applyScannedSources(
+    await readLatestIndex(context, currentIndex),
+    updatedIndex,
+    scannedSourceIds,
+  );
+  await saveSkillIndex(context, savedIndex);
   await updateSharedScanMetadata(
     context,
-    updatedIndex,
+    savedIndex,
     scannedSourceIds,
     indexedAt,
   );
 
-  return { index: updatedIndex, succeeded, failures, skipped };
+  return { index: savedIndex, succeeded, failures, skipped };
 }
 
 /**
@@ -2372,14 +2433,19 @@ export async function updateIndexFromSingleSource(
           s.id === sourceId ? mergeScannedSource(s, result.source) : s,
         ),
       };
-      await saveSkillIndex(context, guardedIndex);
+      const savedIndex = applyScannedSources(
+        await readLatestIndex(context, currentIndex),
+        guardedIndex,
+        [sourceId],
+      );
+      await saveSkillIndex(context, savedIndex);
       await updateSharedScanMetadata(
         context,
-        guardedIndex,
+        savedIndex,
         [sourceId],
         guardedAt,
       );
-      emptyError.indexAfterFailure = guardedIndex;
+      emptyError.indexAfterFailure = savedIndex;
     }
     throw emptyError;
   }
@@ -2409,10 +2475,15 @@ export async function updateIndexFromSingleSource(
   };
 
   // 保存
-  await saveSkillIndex(context, updatedIndex);
-  await updateSharedScanMetadata(context, updatedIndex, [sourceId], indexedAt);
+  const savedIndex = applyScannedSources(
+    await readLatestIndex(context, currentIndex),
+    updatedIndex,
+    [sourceId],
+  );
+  await saveSkillIndex(context, savedIndex);
+  await updateSharedScanMetadata(context, savedIndex, [sourceId], indexedAt);
 
-  return updatedIndex;
+  return savedIndex;
 }
 
 /**
@@ -2454,14 +2525,15 @@ export async function addSource(
   }
 
   // 既存のソースをチェック
-  const existingSourceIndex = currentIndex.sources.findIndex(
+  const latestIndex = await readLatestIndex(context, currentIndex);
+  const existingSourceIndex = latestIndex.sources.findIndex(
     (s) => s.id === result.source.id,
   );
   if (
     existingSourceIndex >= 0 &&
-    hasForeignScanner(currentIndex.sources[existingSourceIndex])
+    hasForeignScanner(latestIndex.sources[existingSourceIndex])
   ) {
-    return { index: currentIndex, addedSkills: 0 };
+    return { index: latestIndex, addedSkills: 0 };
   }
 
   let updatedSources: Source[];
@@ -2476,10 +2548,10 @@ export async function addSource(
 
   if (existingSourceIndex >= 0) {
     // 既存ソースを更新（curation 設定は保持する）
-    updatedSources = [...currentIndex.sources];
+    updatedSources = [...latestIndex.sources];
     updatedSources[existingSourceIndex] = {
       ...mergeScannedSource(
-        currentIndex.sources[existingSourceIndex],
+        latestIndex.sources[existingSourceIndex],
         result.source,
       ),
       lastIndexedAt: indexedAt,
@@ -2487,31 +2559,33 @@ export async function addSource(
     };
   } else {
     // 新規ソースを追加
-    updatedSources = [...currentIndex.sources, indexedSource];
+    updatedSources = [...latestIndex.sources, indexedSource];
   }
 
   // 既存のスキルを除外して新しいスキルを追加
-  const existingSkills = currentIndex.skills.filter(
+  const existingSkills = latestIndex.skills.filter(
     (s) => s.source !== result.source.id,
   );
   const updatedSkills = [...existingSkills, ...result.skills];
 
   // Bundlesもマージ
-  const existingBundles = (currentIndex.bundles || []).filter(
+  const existingBundles = (latestIndex.bundles || []).filter(
     (b) => b.source !== result.source.id,
   );
   const updatedBundles = [...existingBundles, ...(result.bundles || [])];
 
   const updatedIndex: SkillIndex = {
-    ...currentIndex,
+    ...latestIndex,
     lastScannedAt: indexedAt,
     sources: updatedSources,
     skills: updatedSkills,
-    bundles: updatedBundles.length > 0 ? updatedBundles : currentIndex.bundles,
+    bundles: updatedBundles.length > 0 ? updatedBundles : latestIndex.bundles,
   };
 
   // 保存
-  await saveSkillIndex(context, updatedIndex);
+  await saveSkillIndex(context, updatedIndex, {
+    addedSourceIds: [result.source.id],
+  });
   await updateSharedScanMetadata(
     context,
     updatedIndex,
@@ -2531,38 +2605,43 @@ export async function removeSource(
   sourceId: string,
 ): Promise<{ index: SkillIndex; removedSkills: number }> {
   assertMutableIndexShape(currentIndex, `remove source ${sourceId}`);
+  const latestIndex = await readLatestIndex(context, currentIndex);
   // ソースを検索
-  const sourceToRemove = currentIndex.sources.find((s) => s.id === sourceId);
+  const sourceToRemove =
+    latestIndex.sources.find((s) => s.id === sourceId) ??
+    currentIndex.sources.find((s) => s.id === sourceId);
   if (!sourceToRemove) {
     throw new Error(`Source not found: ${sourceId}`);
   }
 
   // そのソースに属するスキル数をカウント
-  const skillsToRemove = currentIndex.skills.filter(
+  const skillsToRemove = latestIndex.skills.filter(
     (s) => s.source === sourceId,
   );
   const removedSkills = skillsToRemove.length;
 
   // ソースとスキルを除外
-  const updatedSources = currentIndex.sources.filter((s) => s.id !== sourceId);
-  const updatedSkills = currentIndex.skills.filter(
+  const updatedSources = latestIndex.sources.filter((s) => s.id !== sourceId);
+  const updatedSkills = latestIndex.skills.filter(
     (s) => s.source !== sourceId,
   );
 
   // Bundlesも除外
-  const updatedBundles = (currentIndex.bundles || []).filter(
+  const updatedBundles = (latestIndex.bundles || []).filter(
     (b) => b.source !== sourceId,
   );
 
   const updatedIndex: SkillIndex = {
-    ...currentIndex,
+    ...latestIndex,
     sources: updatedSources,
     skills: updatedSkills,
     bundles: updatedBundles.length > 0 ? updatedBundles : undefined,
   };
 
   // 保存
-  await saveSkillIndex(context, updatedIndex);
+  await saveSkillIndex(context, updatedIndex, {
+    removedSourceIds: [sourceId],
+  });
 
   return { index: updatedIndex, removedSkills };
 }

@@ -1144,6 +1144,10 @@ async function main() {
       SOURCE_FILTER.length > 0,
       getLocalDateString(),
     ),
+    ...(index.retiredSources
+      ? { retiredSources: index.retiredSources }
+      : {}),
+    ...(index.redirects ? { redirects: index.redirects } : {}),
     sources: index.sources,
     categories: index.categories,
     bundles: synchronizeSourceBundles(index.bundles, uniqueSkills),

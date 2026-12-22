@@ -815,21 +815,21 @@ test("bundled official product presets use filtered resource roots", () => {
 
   const pluginSourceExpectations = {
     "aws-agent-plugins": {
-      total: 54,
-      skills: 34,
-      plugins: 9,
+      total: 51,
+      skills: 33,
+      plugins: 8,
       hooks: 3,
-      mcp: 8,
+      mcp: 7,
     },
-    "elastic-agent-skills": { total: 71, skills: 66, plugins: 5 },
-    "anthropic-claude-code": {
-      total: 42,
-      skills: 10,
-      agents: 15,
-      plugins: 12,
-      hooks: 5,
-    },
+    "elastic-agent-skills": { total: 21, skills: 16, plugins: 5 },
   };
+
+  // anthropics/claude-code removed its plugins (moved to claude-plugins-official).
+  assert.ok(
+    bundledIndex.retiredSources.some(
+      (source) => source.id === "anthropic-claude-code",
+    ),
+  );
 
   for (const [sourceId, expected] of Object.entries(pluginSourceExpectations)) {
     const resources = bundledIndex.skills.filter(

@@ -1282,7 +1282,9 @@ test("resource install and scan roots are configurable per scope and kind", () =
   assert.match(userResourceScannerSource, /builtInOnly/);
   assert.doesNotMatch(userResourceScannerSource, /import \* as path/);
   assert.doesNotMatch(userResourceScannerSource, /Buffer\.from/);
-  assert.match(userResourceScannerSource, /openTextDocument/);
+  // Scanned files are read directly; opening a document per file does not scale.
+  assert.match(userResourceScannerSource, /vscode\.workspace\.fs\.readFile/);
+  assert.doesNotMatch(userResourceScannerSource, /openTextDocument/);
 });
 
 test("settings order keeps install and destination paths first", () => {
@@ -1926,7 +1928,7 @@ test("startup stale update flow avoids duplicate missing-index prompts", () => {
   assert.match(extensionSource, /startupIndexMaintenanceStarted/);
   assert.match(extensionSource, /STALE_SOURCE_PROMPT_DATE_KEY/);
   assert.match(extensionSource, /resourceNinja\.staleSourceLastPromptDate/);
-  assert.match(extensionSource, /collectMissingIndexedInstalledSkills/);
+  assert.match(extensionSource, /notifyMissingInstalledResources/);
   assert.match(extensionSource, /collectStaleSources/);
   assert.match(
     extensionSource,
@@ -2191,6 +2193,7 @@ test("every scripts/test-*.js is either executed or explicitly declared as a net
   // deliberate edit here, and removing one must shrink this list.
   const JUSTIFIED_NETWORK_TESTS = [
     "test-azure-skills-source.js",
+    "test-bundled-paths-upstream.js",
     "test-copilot-plugins-upstream.js",
     "test-microsoft-install-e2e.js",
   ];
@@ -3077,7 +3080,6 @@ test("preset source path filters are wired through scripts and runtime", () => {
 
   for (const sourceId of [
     "google-gemini-cli",
-    "anthropic-claude-code",
     "aws-agent-plugins",
     "elastic-agent-skills",
     "cline-official",

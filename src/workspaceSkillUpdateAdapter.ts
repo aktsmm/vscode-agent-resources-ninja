@@ -55,6 +55,10 @@ function reasonText(reason: string | undefined, ja: boolean): string {
       return ja ? "比較基準がありません" : "No usable baseline";
     case "cancelled":
       return ja ? "キャンセルされました" : "Cancelled";
+    case "reassigned":
+      return ja
+        ? "配布元で改名されたか、同じ場所が別の内容になっているため保留しました"
+        : "Held: upstream renamed it or the same path now holds something else";
     case "not-approved":
       return ja ? "更新が承認されませんでした" : "Update not approved";
     case "rate-limit":
@@ -215,6 +219,22 @@ export function createWorkspaceSkillUpdateAdapter(
       return choice === bulk ? "bulk" : choice === details ? "details" : undefined;
     },
     confirmBulk: async () => true,
+    confirmReassigned: async (target) => {
+      const ja = isJapanese();
+      const confirm = ja ? "それでも更新する" : "Update Anyway";
+      return (await vscode.window.showWarningMessage(
+        ja
+          ? `${text(target.label)} は配布元で ${text(target.reassignedTo)} に変わっています`
+          : `${text(target.label)} moved upstream to ${text(target.reassignedTo)}`,
+        {
+          modal: true,
+          detail: ja
+            ? "更新すると、同じ場所にある別の内容で置き換わる可能性があります。新しい名前で入れ直すことをおすすめします。"
+            : "Updating could replace it with different content now at the same path. Installing it under the new name is recommended.",
+        },
+        confirm,
+      )) === confirm;
+    },
     chooseTarget: async (targets) => {
       const ja = isJapanese();
       const items = targets.map((target) => ({
@@ -285,9 +305,15 @@ export function createWorkspaceSkillUpdateAdapter(
       const retryAction = ja ? `失敗分を再試行 (${retryCount})` : `Retry Failed (${retryCount})`;
       const actions = retryCount ? [action, retryAction] : [action];
       const firstProblem = outcomes.find((entry) => entry.status === "failed" || entry.status === "recovery-required");
-      const summary = ja
+      const held = outcomes.filter((entry) => entry.reason === "reassigned").length;
+      const heldNote = held
+        ? ja
+          ? `（改名・置き換えのため保留 ${held} 件）`
+          : ` (${held} held: renamed or replaced upstream)`
+        : "";
+      const summary = (ja
         ? `更新 ${updated} 件、スキップ ${skipped} 件、失敗・要復旧 ${failed} 件${firstProblem ? `: ${reasonText(firstProblem.reason, ja)}` : ""}`
-        : `Updated ${updated}, skipped ${skipped}, failed/recovery ${failed}${firstProblem ? `: ${reasonText(firstProblem.reason, ja)}` : ""}`;
+        : `Updated ${updated}, skipped ${skipped}, failed/recovery ${failed}${firstProblem ? `: ${reasonText(firstProblem.reason, ja)}` : ""}`) + heldNote;
       const choice = failed
         ? await vscode.window.showWarningMessage(summary, ...actions)
         : await vscode.window.showInformationMessage(summary, ...actions);

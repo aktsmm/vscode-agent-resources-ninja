@@ -582,6 +582,58 @@ type InstallToolInput = {
  * スキルインストールツール
  */
 class SkillInstallTool implements vscode.LanguageModelTool<InstallToolInput> {
+  async prepareInvocation(
+    options: vscode.LanguageModelToolInvocationPrepareOptions<InstallToolInput>,
+  ): Promise<vscode.PreparedToolInvocation> {
+    const selector = readResourceSelector(options.input);
+    const requested = selector.name || selector.path || "resource";
+    let skill: Skill | undefined;
+    try {
+      skill = findIndexedResourceCandidates(
+        getIndexResources(await getSkillIndex()),
+        selector,
+      ).match;
+    } catch (error) {
+      logger.warn("[Resource Ninja] Could not resolve the install target:", error);
+    }
+    const name = skill?.name || requested;
+    const origin = skill ? ` (${skill.source}: ${skill.path})` : "";
+    const overwrite =
+      options.input.overwrite === true
+        ? localizeMcpText(
+            " Existing files will be replaced.",
+            " 既存のファイルは置き換えられます。",
+          )
+        : "";
+    // An unresolved target may turn out to be a hook, so it gets the same warning.
+    const hookWarning =
+      !skill || getResourceKind(skill) === "hook"
+        ? localizeMcpText(
+            "\n\n⚠️ Hooks are registered in hooks.json and then run commands on this machine during agent actions without asking again. Approve only a hook you trust.",
+            "\n\n⚠️ hook は hooks.json に登録され、以後エージェントの操作に合わせて確認なしにこの PC でコマンドを実行します。信頼できる hook だけを許可してください。",
+          )
+        : "";
+    return {
+      invocationMessage: localizeMcpText(
+        `Installing "${name}"`,
+        `「${name}」をインストール中`,
+      ),
+      confirmationMessages: {
+        title: localizeMcpText(
+          "Install agent resource?",
+          "エージェントリソースをインストールしますか？",
+        ),
+        message:
+          localizeMcpText(
+            `Install "${name}"${origin} into the workspace.`,
+            `「${name}」${origin} をワークスペースへインストールします。`,
+          ) +
+          overwrite +
+          hookWarning,
+      },
+    };
+  }
+
   async invoke(
     options: vscode.LanguageModelToolInvocationOptions<InstallToolInput>,
     _token: vscode.CancellationToken,
@@ -1540,6 +1592,30 @@ ${githubAuthTroubleshootingText()}`,
  * ソース追加ツール
  */
 class AddSourceTool implements vscode.LanguageModelTool<{ repoUrl: string }> {
+  prepareInvocation(
+    options: vscode.LanguageModelToolInvocationPrepareOptions<{
+      repoUrl: string;
+    }>,
+  ): vscode.PreparedToolInvocation {
+    const repoUrl = toSelectorText(options.input.repoUrl) || "repository";
+    return {
+      invocationMessage: localizeMcpText(
+        `Adding source "${repoUrl}"`,
+        `source「${repoUrl}」を追加中`,
+      ),
+      confirmationMessages: {
+        title: localizeMcpText(
+          "Add a source repository?",
+          "source リポジトリを追加しますか？",
+        ),
+        message: localizeMcpText(
+          `Resources from "${repoUrl}" will be indexed and can be installed. They may include instructions and hooks that steer the agent or run commands, so add only repositories you trust.`,
+          `「${repoUrl}」のリソースをインデックスに追加し、インストールできるようにします。エージェントの振る舞いを変える指示や、コマンドを実行する hook が含まれることがあるため、信頼できるリポジトリだけを追加してください。`,
+        ),
+      },
+    };
+  }
+
   async invoke(
     options: vscode.LanguageModelToolInvocationOptions<{ repoUrl: string }>,
     _token: vscode.CancellationToken,

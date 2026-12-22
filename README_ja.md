@@ -170,7 +170,6 @@ ext install yamapan.agent-resources-ninja
 | [elastic/agent-skills](https://github.com/elastic/agent-skills)                                                               | Official  | Elastic 公式 Agent Skills                                                  |
 | [google-gemini/gemini-cli](https://github.com/google-gemini/gemini-cli)                                                       | Official  | Gemini CLI 公式 skills                                                     |
 | [google/skills](https://github.com/google/skills)                                                                             | Official  | Google Cloud / Google プロダクト向けの Google 公式 Agent Skills            |
-| [anthropics/claude-code](https://github.com/anthropics/claude-code)                                                           | Official  | Claude Code 公式プラグイン skills                                          |
 | [cline/cline](https://github.com/cline/cline)                                                                                 | Official  | Cline リポジトリの skills                                                  |
 | [ComposioHQ/awesome-claude-skills](https://github.com/ComposioHQ/awesome-claude-skills)                                       | Curated   | Claude Skills キュレーションリスト                                         |
 | [Code-and-Sorts/awesome-copilot-agents](https://github.com/Code-and-Sorts/awesome-copilot-agents)                             | Curated   | Copilot agents、instructions、prompts、skills                              |

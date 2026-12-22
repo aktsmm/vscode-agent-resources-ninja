@@ -38,6 +38,10 @@ export interface WorkspaceUpdateCheckDependencies {
   resolveMissingBaseline?(
     meta: InstalledSkillScanResult["metas"][number],
   ): Promise<SourceRevision | undefined>;
+  /** The new name or path when upstream renamed or replaced the installed skill. */
+  findReassignment?(
+    meta: InstalledSkillScanResult["metas"][number],
+  ): Promise<string | undefined>;
   /** Rejection only: true when a later update can never be applied at this location. */
   isBlockedLocation?(workspaceFsPath: string, targetFsPath: string): boolean;
   isRateLimit(error: unknown): boolean;
@@ -53,7 +57,8 @@ export interface WorkspaceUpdateCheckSummary {
   localOnly: number;
   /** Changed upstream, but the location can never be updated by the extension (synchronized folder). */
   blockedByLocation: WorkspaceUpdateTarget[];
-  /** The scan stopped at its depth limit, so a nested skill may not have been found. */
+  /** Upstream path gone: removed or renamed, so no update can be offered. */
+  missingUpstream?: InstalledSkillScanResult["metas"];
   scanLimited: boolean;
   upToDate: number;
   /** False when a scan or request failed, so the 14-day clock must not advance. */
@@ -230,10 +235,12 @@ export async function findChangedWorkspaceSkills(
         }
         const status = baseline ? classifyRevision(baseline, current) : "changed";
         if (status === "changed") {
+          const reassignedTo = await deps.findReassignment?.(meta);
           const candidate: WorkspaceUpdateTarget = {
             workspace,
             target: vscode.Uri.file(target),
             label: typeof meta.name === "string" && meta.name ? meta.name : path.basename(target),
+            ...(reassignedTo ? { reassignedTo } : {}),
             ...(baseline
               ? {}
               : { initialRevision: current, sourceId: meta.source }),
@@ -255,6 +262,7 @@ export async function findChangedWorkspaceSkills(
         }
         if (error instanceof RevisionPathMissingError) {
           summary.unverified++;
+          (summary.missingUpstream ??= []).push(meta);
         } else if (deps.isRateLimit(error)) {
           summary.rateLimited = true;
           summary.complete = false;

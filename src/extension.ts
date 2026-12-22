@@ -290,6 +290,27 @@ function describeSharedSourcesManifestStatus(
   return `${result.manifest.sources.length} sources${rejectedSuffix}`;
 }
 import {
+  addNoticedMissing,
+  describeUnresolvedResource,
+  isUnresolvableStatus,
+  MAX_MISSING_CHECKS_PER_STARTUP,
+  NOTICED_MISSING_RESOURCES_KEY,
+  selectUnnoticedMissing,
+} from "./missingResourceNotices";
+import {
+  findReassignment,
+  getInstalledUpstreamStatus,
+  locateInstalledResource,
+  type InstalledUpstreamMeta,
+  type InstalledUpstreamOptions,
+} from "./installedUpstream";
+import type { UpstreamStatus } from "./upstreamMoves";
+import {
+  encodeGitHubPathForUrl,
+  encodeGitRefForPath,
+} from "./gitHubRefSafety";
+import { readStoredIdSet } from "./retiredSources";
+import {
   collectStaleSources,
   selectStaleSourcesForStartup,
 } from "./sourceFreshness";
@@ -425,6 +446,8 @@ const EXTENSION_VERSION =
     ?.version || "0.0.0";
 const STALE_SOURCE_PROMPT_DATE_KEY = "resourceNinja.staleSourceLastPromptDate";
 const STALE_SOURCE_CURSOR_KEY = "resourceNinja.staleSourceUpdateCursor";
+/** Sources an approved or automatic update left for later startups. */
+const STALE_SOURCE_PENDING_KEY = "resourceNinja.staleSourceUpdatePending";
 const MAX_SOURCE_UNAVAILABLE_NOTICES = 3;
 const CURSOR_PLUGIN_RECEIPTS_KEY = "resourceNinja.cursorPluginReceipts";
 // 絞り込み・並べ替えの保存先。Installed と User-Global は「local」を共有する
@@ -560,16 +583,6 @@ function findIndexedSkillForInstalledMeta(
   return skill;
 }
 
-function collectMissingIndexedInstalledSkills(
-  index: SkillIndex,
-  installedMeta: SkillMeta[],
-): string[] {
-  return installedMeta
-    .filter((meta) => isIndexTrackedInstalledSkill(meta))
-    .filter((meta) => !findIndexedSkillForInstalledMeta(index, meta))
-    .map((meta) => meta.name);
-}
-
 function isKnownIndexedSourceId(
   sourceId: string | undefined,
 ): sourceId is string {
@@ -678,21 +691,6 @@ async function formatUnauthenticatedRateLimitHint(): Promise<string> {
   return isJapanese()
     ? "未認証は 60 リクエスト/時間、GitHub トークンを設定すると 5,000 リクエスト/時間になります。"
     : "Unauthenticated requests get 60/hour; a GitHub token raises it to 5,000/hour.";
-}
-
-function collectMissingIndexedInstalledSkillSources(
-  index: SkillIndex,
-  installedMeta: SkillMeta[],
-): string[] {
-  return Array.from(
-    new Set(
-      installedMeta
-        .filter((meta) => isIndexTrackedInstalledSkill(meta))
-        .filter((meta) => !findIndexedSkillForInstalledMeta(index, meta))
-        .map((meta) => meta.source)
-        .filter(isKnownIndexedSourceId),
-    ),
-  );
 }
 
 function describeHarnessDeferral(error: HarnessInstructionDeferredError): string {
@@ -1504,13 +1502,15 @@ export async function activate(
     failures: readonly { entry: Source; error: unknown }[],
     skipped: readonly Source[],
     previousAttempts = 0,
+    origin: RateLimitResumeRecord["origin"] = "manual",
   ): Promise<RateLimitResumeRecord | undefined> => {
-    const record = planRateLimitResume(failures, skipped, {
+    const planned = planRateLimitResume(failures, skipped, {
       previousAttempts,
     });
-    if (!record) {
+    if (!planned) {
       return undefined;
     }
+    const record: RateLimitResumeRecord = { ...planned, origin };
 
     await saveRateLimitResumeRecord(record);
     logger.warn(
@@ -1533,6 +1533,24 @@ export async function activate(
       });
       logger.warn(
         "[Source Index] Automatic rate-limit resume is exhausted; run Update Index manually to finish the remaining sources.",
+      );
+      return;
+    }
+
+    // An automatic (stale) update never resumes once the user turned those off.
+    if (
+      pending &&
+      pending.origin !== "manual" &&
+      getConfiguredStaleSourceIndexUpdateMode(
+        vscode.workspace.getConfiguration("resourceNinja"),
+      ) === "never"
+    ) {
+      await clearRateLimitResumeRecord({
+        createdAt: pending.createdAt,
+        claimedBy: pending.claimedBy,
+      });
+      logger.info(
+        "[Source Index] Dropped the deferred stale update: stale updates are set to never.",
       );
       return;
     }
@@ -1608,10 +1626,15 @@ export async function activate(
             result.failures,
             result.skipped,
             claimed.attempts + 1,
+            claimed.origin,
           );
           logger.warn(
             "[Source Index] The resume hit the rate limit again; no further automatic retry will be scheduled.",
           );
+          // A resumed stale update stays silent; the user never started it.
+          if (claimed.origin !== "manual") {
+            return;
+          }
           const detailAction = messages.actionShowDetails();
           const choice = await vscode.window.showWarningMessage(
             formatRateLimitResumeOutcome("rate-limited-again", 0),
@@ -1630,7 +1653,7 @@ export async function activate(
         logger.info(
           `[Source Index] Resume completed: ${result.succeeded.length} succeeded, ${result.failures.length} failed.`,
         );
-        if (result.succeeded.length > 0) {
+        if (result.succeeded.length > 0 && claimed.origin === "manual") {
           void vscode.window.showInformationMessage(
             formatRateLimitResumeOutcome("recovered", result.succeeded.length),
           );
@@ -1772,9 +1795,21 @@ export async function activate(
     sourceIds: Array<string | undefined>,
     reasonLabel?: string,
   ): Promise<SkillIndex> {
-    const knownSourceIds = Array.from(
+    const requestedIds = Array.from(
       new Set(sourceIds.filter(isKnownIndexedSourceId)),
     );
+    const registeredIds = new Set(index.sources.map((source) => source.id));
+    const knownSourceIds = requestedIds.filter((id) => registeredIds.has(id));
+    const unregistered = requestedIds.filter((id) => !registeredIds.has(id));
+    if (unregistered.length > 0) {
+      logger.warn(
+        `[Resource Ninja] Skipped refreshing unregistered source(s): ${unregistered.join(", ")}`,
+      );
+      // Only unknown sources were asked for; refreshing everything cannot find them.
+      if (knownSourceIds.length === 0) {
+        return index;
+      }
+    }
 
     if (knownSourceIds.length === 0) {
       return vscode.window.withProgress(
@@ -1823,18 +1858,389 @@ export async function activate(
             message: `${getSourceDisplayName(nextIndex, sourceId)} (${completed + 1}/${knownSourceIds.length})`,
             increment: 100 / knownSourceIds.length,
           });
-          nextIndex = await updateIndexFromSingleSource(
-            context,
-            nextIndex,
-            sourceId,
-            progress,
-            { forceScan: true },
-          );
+          try {
+            nextIndex = await updateIndexFromSingleSource(
+              context,
+              nextIndex,
+              sourceId,
+              progress,
+              { forceScan: true },
+            );
+          } catch (error) {
+            logger.warn(
+              `[Resource Ninja] Failed to refresh source ${sourceId}:`,
+              error,
+            );
+          }
           completed++;
         }
         return nextIndex;
       },
     );
+  }
+
+  /** Hooks run commands on their own once installed, so say so before writing them. */
+  async function confirmHookInstall(skills: Skill[]): Promise<boolean> {
+    const hooks = skills.filter((skill) => getResourceKind(skill) === "hook");
+    if (hooks.length === 0) {
+      return true;
+    }
+    const ja = isJapanese();
+    const confirm = ja ? "hook をインストール" : "Install Hook";
+    const names = hooks
+      .slice(0, 5)
+      .map((hook) => `${hook.name} (${hook.source})`)
+      .join("\n");
+    return (
+      (await vscode.window.showWarningMessage(
+        ja
+          ? `hook はコマンドを自動で実行します（${hooks.length} 件）`
+          : `Hooks run commands automatically (${hooks.length})`,
+        {
+          modal: true,
+          detail: ja
+            ? `${names}\n\nインストールすると hooks.json に登録され、エージェントの操作に合わせて確認なしにこの PC でコマンドが実行されます。内容を確認し、信頼できる配布元の hook だけをインストールしてください。`
+            : `${names}\n\nInstalling registers them in hooks.json, after which their commands run on this machine during agent actions without asking again. Review the contents and install hooks only from sources you trust.`,
+        },
+        confirm,
+      )) === confirm
+    );
+  }
+
+  async function createUpstreamOptions(): Promise<InstalledUpstreamOptions> {
+    const token = await getGitHubToken();
+    return {
+      token,
+      redirectCache: new Map(),
+      resolveBranch: (source, remotePath) =>
+        getSourceBranch(source, token, remotePath, true),
+    };
+  }
+
+  /** A failed index refresh must not abort the reinstall that asked for it. */
+  async function refreshIndexForRecovery(
+    index: SkillIndex,
+    sourceIds: Array<string | undefined>,
+    reasonLabel?: string,
+  ): Promise<SkillIndex> {
+    try {
+      return await refreshIndexForKnownSources(index, sourceIds, reasonLabel);
+    } catch (error) {
+      logger.warn("[Resource Ninja] Index refresh failed:", error);
+      void vscode.window.showWarningMessage(
+        isJapanese()
+          ? `インデックスを更新できませんでした: ${formatSourceUpdateFailureReason(error)}`
+          : `Could not update the index: ${formatSourceUpdateFailureReason(error)}`,
+      );
+      return index;
+    }
+  }
+
+  /** States what an index update cannot fix and proposes, never applies, a replacement. */
+  async function showUnresolvableResources(
+    index: SkillIndex,
+    entries: Array<{
+      meta: InstalledUpstreamMeta;
+      status: UpstreamStatus | "unregistered";
+    }>,
+    options: InstalledUpstreamOptions,
+  ): Promise<void> {
+    const ja = isJapanese();
+    const described = entries.map(({ meta, status }) =>
+      describeUnresolvedResource(meta.name, status, ja),
+    );
+    let replacementUrl: string | undefined;
+    let commitUrl: string | undefined;
+    for (const [position, { meta, status }] of entries.entries()) {
+      const commit =
+        typeof status === "object" && "commitUrl" in status
+          ? status.commitUrl
+          : undefined;
+      commitUrl ??= commit;
+      logger.info(
+        `[Resource Ninja] ${described[position]}${commit ? ` ${commit}` : ""}`,
+      );
+      if (
+        !replacementUrl &&
+        typeof status === "object" &&
+        status.kind === "renamed"
+      ) {
+        const location = await locateInstalledResource(index, meta, options);
+        if (location) {
+          replacementUrl = `https://github.com/${location.owner}/${location.repo}/tree/${encodeGitRefForPath(location.ref)}/${encodeGitHubPathForUrl(status.to)}`;
+        }
+      }
+    }
+
+    const detailAction = messages.actionShowDetails();
+    const replacementAction = ja ? "新しい場所を開く" : "Open Replacement";
+    const commitAction = ja ? "コミットを開く" : "Open Commit";
+    const listed = `${described.slice(0, 3).join(", ")}${described.length > 3 ? "..." : ""}`;
+    const action = await vscode.window.showWarningMessage(
+      ja
+        ? `インデックスを更新しても解決しないリソースがあります: ${listed}`
+        : `Updating the index cannot resolve: ${listed}`,
+      detailAction,
+      ...(replacementUrl ? [replacementAction] : []),
+      ...(commitUrl ? [commitAction] : []),
+    );
+    if (action === detailAction) {
+      logger.show(true);
+    } else if (action === replacementAction && replacementUrl) {
+      await vscode.env.openExternal(vscode.Uri.parse(replacementUrl));
+    } else if (action === commitAction && commitUrl) {
+      await vscode.env.openExternal(vscode.Uri.parse(commitUrl));
+    }
+  }
+
+  /** Splits missing items into those an index update may fix and those it cannot. */
+  async function classifyMissingResources<T extends InstalledUpstreamMeta>(
+    index: SkillIndex,
+    metas: T[],
+    options: InstalledUpstreamOptions,
+  ): Promise<{
+    updatable: T[];
+    unresolvable: Array<{ meta: T; status: UpstreamStatus | "unregistered" }>;
+  }> {
+    const updatable: T[] = [];
+    const unresolvable: Array<{
+      meta: T;
+      status: UpstreamStatus | "unregistered";
+    }> = [];
+    for (const meta of metas) {
+      const status = await getInstalledUpstreamStatus(index, meta, options);
+      if (status === "unregistered" || isUnresolvableStatus(status)) {
+        unresolvable.push({ meta, status });
+      } else {
+        updatable.push(meta);
+      }
+    }
+    return { updatable, unresolvable };
+  }
+
+  /** The new name or path when upstream renamed or replaced this installed skill. */
+  async function findSkillReassignment(
+    index: SkillIndex,
+    meta: InstalledUpstreamMeta,
+    options: InstalledUpstreamOptions,
+  ): Promise<string | undefined> {
+    const remotePath = normalizeInstalledRemotePath(meta.remotePath);
+    const indexed = getIndexResources(index).find(
+      (skill: Skill) =>
+        getResourceKind(skill) === "skill" &&
+        skill.source === meta.source &&
+        normalizeInstalledRemotePath(skill.path) === remotePath,
+    );
+    return findReassignment(index, meta, indexed?.name, options);
+  }
+
+  /** Reinstalling a reassigned item would replace it, so the user decides. */
+  async function confirmReassignedReinstall(
+    entries: Array<{ name: string; reassignedTo: string }>,
+  ): Promise<boolean> {
+    const ja = isJapanese();
+    const confirm = ja ? "それでも再インストール" : "Reinstall Anyway";
+    const listed = entries
+      .slice(0, 5)
+      .map((entry) => `${entry.name} → ${entry.reassignedTo}`)
+      .join("\n");
+    const more = entries.length > 5 ? "\n..." : "";
+    return (
+      (await vscode.window.showWarningMessage(
+        ja
+          ? `${entries.length} 件は配布元で改名されたか、同じ場所が別の内容になっています`
+          : `${entries.length} item(s) were renamed or replaced upstream`,
+        {
+          modal: true,
+          detail: ja
+            ? `${listed}${more}\n\n再インストールすると別の内容に置き換わる可能性があります。キャンセルするとこれらは保留します。`
+            : `${listed}${more}\n\nReinstalling could replace them with different content. Cancel keeps them as they are.`,
+        },
+        confirm,
+      )) === confirm
+    );
+  }
+
+  /**
+   * Shared by the batch reinstall paths: offers one index update for items an
+   * update can resolve, and returns the items to leave alone.
+   */
+  async function prepareBatchReinstall<T>(
+    items: readonly T[],
+    getMeta: (item: T) => InstalledUpstreamMeta,
+    findInIndex: (index: SkillIndex, item: T) => Skill | undefined,
+    interactive: boolean,
+  ): Promise<{ index: SkillIndex; held: Set<T> }> {
+    let index = await loadSkillIndex(context);
+    const options = await createUpstreamOptions();
+    const isRemote = (item: T): boolean => {
+      const meta = getMeta(item);
+      return (
+        isKnownIndexedSourceId(meta.source) &&
+        !!normalizeInstalledRemotePath(meta.remotePath)
+      );
+    };
+    const missing = items.filter(
+      (item) => isRemote(item) && !findInIndex(index, item),
+    );
+    if (missing.length > 0 && interactive) {
+      const metas = missing.slice(0, MAX_MISSING_CHECKS_PER_STARTUP).map(getMeta);
+      const { updatable, unresolvable } = await classifyMissingResources(
+        index,
+        metas,
+        options,
+      );
+      if (unresolvable.length > 0) {
+        void showUnresolvableResources(index, unresolvable, options);
+      }
+      if (updatable.length > 0) {
+        const sourceIds = updatable.map((meta) => meta.source);
+        const names = updatable.map((meta) => meta.name);
+        const listed = `${names.slice(0, 3).join(", ")}${names.length > 3 ? "..." : ""}`;
+        const sourceSummary = getSourceRefreshSummary(index, sourceIds);
+        const decision = await decideIndexRefreshRecovery({
+          suppressRecoveryPrompt: false,
+          message: isJapanese()
+            ? `${names.length} 個のリソースがインデックスに見つかりません（${listed}）。${sourceSummary} を更新しますか？`
+            : `${names.length} resource(s) not found in index (${listed}). Update ${sourceSummary} now?`,
+          refreshLabel: isJapanese() ? "更新する" : "Update",
+          declineLabel: isJapanese() ? "スキップ" : "Skip",
+          showPrompt: (message, ...choices) =>
+            vscode.window.showWarningMessage(message, ...choices),
+        });
+        if (decision === "refresh") {
+          index = await refreshIndexForRecovery(index, sourceIds);
+        }
+      }
+    }
+
+    const reassigned: Array<{ item: T; name: string; reassignedTo: string }> =
+      [];
+    for (const item of items.filter(isRemote)) {
+      const meta = getMeta(item);
+      const indexed = findInIndex(index, item);
+      const reassignedTo = await findReassignment(
+        index,
+        meta,
+        indexed && getResourceKind(indexed) === "skill"
+          ? indexed.name
+          : undefined,
+        options,
+      );
+      if (reassignedTo) {
+        reassigned.push({ item, name: meta.name, reassignedTo });
+      }
+    }
+    const held = new Set<T>();
+    if (
+      reassigned.length > 0 &&
+      !(interactive && (await confirmReassignedReinstall(reassigned)))
+    ) {
+      reassigned.forEach((entry) => held.add(entry.item));
+      logger.info(
+        `[Resource Ninja] Held reassigned resources: ${reassigned.map((entry) => `${entry.name} -> ${entry.reassignedTo}`).join(", ")}`,
+      );
+      void vscode.window.showInformationMessage(
+        isJapanese()
+          ? `改名・置き換えのため ${held.size} 件を保留しました: ${reassigned.map((entry) => entry.name).join(", ")}`
+          : `Held ${held.size} renamed or replaced item(s): ${reassigned.map((entry) => entry.name).join(", ")}`,
+      );
+    }
+    return { index, held };
+  }
+
+  /** Records items before they are shown, so no later window repeats them. */
+  async function takeUnnoticedMissing<T extends InstalledUpstreamMeta>(
+    metas: T[],
+  ): Promise<T[]> {
+    const stored = context.globalState.get(NOTICED_MISSING_RESOURCES_KEY);
+    const unnoticed = selectUnnoticedMissing(metas, stored).slice(
+      0,
+      MAX_MISSING_CHECKS_PER_STARTUP,
+    );
+    if (unnoticed.length > 0) {
+      await context.globalState.update(
+        NOTICED_MISSING_RESOURCES_KEY,
+        addNoticedMissing(stored, unnoticed),
+      );
+    }
+    return unnoticed;
+  }
+
+  /** Warns about each installed skill missing from the index once, ever. */
+  async function notifyMissingInstalledResources(
+    index: SkillIndex,
+    installedMeta: SkillMeta[],
+  ): Promise<void> {
+    const unnoticed = await takeUnnoticedMissing(
+      installedMeta.filter(
+        (meta) =>
+          isIndexTrackedInstalledSkill(meta) &&
+          !findIndexedSkillForInstalledMeta(index, meta),
+      ),
+    );
+    if (unnoticed.length === 0) {
+      return;
+    }
+    const options = await createUpstreamOptions();
+    const { updatable, unresolvable } = await classifyMissingResources(
+      index,
+      unnoticed,
+      options,
+    );
+    if (unresolvable.length > 0) {
+      void showUnresolvableResources(index, unresolvable, options).catch(
+        (error) =>
+          logger.warn(
+            "[Resource Ninja] Failed to show missing resources:",
+            error,
+          ),
+      );
+    }
+    if (updatable.length === 0) {
+      return;
+    }
+
+    const names = updatable.map((meta) => meta.name);
+    const listed = `${names.slice(0, 3).join(", ")}${names.length > 3 ? "..." : ""}`;
+    const updateIndexAction = isJapanese()
+      ? "インデックスを更新"
+      : "Update Index";
+    const action = await vscode.window.showWarningMessage(
+      isJapanese()
+        ? `⚠️ ${names.length} 個のスキルがインデックスに見つかりません: ${listed}`
+        : `⚠️ ${names.length} skill(s) not found in index: ${listed}`,
+      updateIndexAction,
+    );
+    if (action !== updateIndexAction) {
+      return;
+    }
+    const refreshed = await runExclusiveSourceUpdate(() =>
+      refreshIndexForRecovery(
+        skillIndex ?? index,
+        updatable.map((meta) => meta.source),
+        isJapanese()
+          ? "見つからないインストール済みリソース"
+          : "missing installed resources",
+      ),
+    );
+    if (!refreshed) {
+      void vscode.window.showInformationMessage(formatSourceUpdateBusyNotice());
+      return;
+    }
+    skillIndex = refreshed;
+    browseProvider.refresh();
+    const stillMissing = updatable.filter(
+      (meta) => !findIndexedSkillForInstalledMeta(refreshed, meta),
+    );
+    if (stillMissing.length > 0) {
+      const missingNames = stillMissing.map((meta) => meta.name).join(", ");
+      void vscode.window.showInformationMessage(
+        isJapanese()
+          ? `更新後もインデックスにありません。上流で削除・改名された可能性があります: ${missingNames}`
+          : `Still not in the index after updating; they may have been removed or renamed upstream: ${missingNames}`,
+      );
+    }
   }
 
   let startupIndexMaintenanceStarted = false;
@@ -1938,54 +2344,20 @@ export async function activate(
         const installedMeta = await getInstalledSkillsWithMeta(
           workspaceFolder.uri,
         );
-        const missingSkills = collectMissingIndexedInstalledSkills(
-          index,
-          installedMeta,
+        // Not awaited: an unanswered notification must not hold back index upkeep.
+        void notifyMissingInstalledResources(index, installedMeta).catch(
+          (error) =>
+            logger.warn(
+              "[Resource Ninja] Failed to check installed resources against the index:",
+              error,
+            ),
         );
-
-        if (missingSkills.length > 0) {
-          const message = isJapanese()
-            ? `⚠️ ${
-                missingSkills.length
-              } 個のスキルがインデックスに見つかりません: ${missingSkills
-                .slice(0, 3)
-                .join(", ")}${missingSkills.length > 3 ? "..." : ""}`
-            : `⚠️ ${
-                missingSkills.length
-              } skill(s) not found in index: ${missingSkills
-                .slice(0, 3)
-                .join(", ")}${missingSkills.length > 3 ? "..." : ""}`;
-
-          const updateIndexAction = isJapanese()
-            ? "インデックスを更新"
-            : "Update Index";
-          const action = await vscode.window.showWarningMessage(
-            message,
-            updateIndexAction,
-            isJapanese() ? "無視" : "Ignore",
-          );
-
-          if (action === updateIndexAction) {
-            const sourceIds = collectMissingIndexedInstalledSkillSources(
-              index,
-              installedMeta,
-            );
-            skillIndex = await refreshIndexForKnownSources(
-              index,
-              sourceIds,
-              isJapanese()
-                ? "見つからないインストール済みリソース"
-                : "missing installed resources",
-            );
-            browseProvider.refresh();
-          }
-          return;
-        }
       }
 
       const config = vscode.workspace.getConfiguration("resourceNinja");
       const staleUpdateMode = getConfiguredStaleSourceIndexUpdateMode(config);
       if (staleUpdateMode === "never") {
+        await context.globalState.update(STALE_SOURCE_PENDING_KEY, undefined);
         return;
       }
 
@@ -2025,10 +2397,22 @@ export async function activate(
           isEligibleForAutoUpdate(failureStateAtStart, source),
         );
       if (staleSources.length === 0) {
+        await context.globalState.update(STALE_SOURCE_PENDING_KEY, undefined);
         return;
       }
 
-      if (staleUpdateMode === "prompt") {
+      // The rest of an earlier approved or automatic run: finish it without
+      // asking again and without notifications.
+      const pendingIds = readStoredIdSet(
+        context.globalState.get(STALE_SOURCE_PENDING_KEY),
+      );
+      const pendingSources = staleSources.filter((source) =>
+        pendingIds.has(source.id),
+      );
+      const continuing = pendingSources.length > 0;
+      const candidates = continuing ? pendingSources : staleSources;
+
+      if (!continuing && staleUpdateMode === "prompt") {
         const today = getLocalDateString();
         if (
           context.globalState.get<string>(STALE_SOURCE_PROMPT_DATE_KEY) ===
@@ -2068,10 +2452,10 @@ export async function activate(
       }
 
       logger.info(
-        `[Source Index] [${new Date().toISOString()}] Updating ${staleSources.length} stale source(s)`,
+        `[Source Index] [${new Date().toISOString()}] Updating ${candidates.length} stale source(s)`,
       );
       const { selected, deferred, nextCursorSourceId } =
-        selectStaleSourcesForStartup(staleSources, {
+        selectStaleSourcesForStartup(candidates, {
           startAfterSourceId: context.globalState.get<string>(
             STALE_SOURCE_CURSOR_KEY,
           ),
@@ -2094,7 +2478,9 @@ export async function activate(
       }
       const batchResult = await vscode.window.withProgress(
         {
-          location: vscode.ProgressLocation.Notification,
+          location: continuing
+            ? vscode.ProgressLocation.Window
+            : vscode.ProgressLocation.Notification,
           title: messages.staleSourceIndexUpdating(),
           cancellable: false,
         },
@@ -2127,6 +2513,10 @@ export async function activate(
       if (!batchResult) {
         return;
       }
+      await context.globalState.update(
+        STALE_SOURCE_PENDING_KEY,
+        deferred.length > 0 ? deferred.map((source) => source.id) : undefined,
+      );
       const { value: nextIndex, succeeded, failures, skipped } = batchResult;
       index = nextIndex;
       skillIndex = index;
@@ -2151,7 +2541,7 @@ export async function activate(
         );
       }
       const triaged = triageSourceFailures(failureState, failures, {
-        maxNotices: MAX_SOURCE_UNAVAILABLE_NOTICES,
+        maxNotices: continuing ? 0 : MAX_SOURCE_UNAVAILABLE_NOTICES,
       });
       const transientFailures = triaged.transient;
       await writeSourceFailureState(triaged.state);
@@ -2172,6 +2562,10 @@ export async function activate(
       const notificationKind = getSourceIndexUpdateNotificationKind(
         failures.length,
       );
+      if (continuing) {
+        await scheduleRateLimitResume(failures, skipped, 0, "stale");
+        return;
+      }
       if (notificationKind === "success") {
         await vscode.window.showInformationMessage(
           messages.staleSourceIndexUpdated(succeeded.length, selected.length),
@@ -2183,7 +2577,12 @@ export async function activate(
         const actions = shouldOfferGitHubAuth(firstFailure.error)
           ? [detailAction, authAction]
           : [detailAction];
-        const resumeRecord = await scheduleRateLimitResume(failures, skipped);
+        const resumeRecord = await scheduleRateLimitResume(
+          failures,
+          skipped,
+          0,
+          "stale",
+        );
         const extraLines = resumeRecord
           ? [
               formatRateLimitResumeNotice(resumeRecord.retryNotBefore),
@@ -3066,6 +3465,22 @@ export async function activate(
         s.source === resource.source &&
         s.path === resource.remotePath,
     );
+    if (!fullSkill && !suppressRecoveryPrompt) {
+      const options = await createUpstreamOptions();
+      const { unresolvable } = await classifyMissingResources(
+        index,
+        [resource],
+        options,
+      );
+      if (unresolvable.length > 0) {
+        void showUnresolvableResources(index, unresolvable, options);
+        return createUnstartedReinstallRecord(
+          resource.name,
+          "not-found",
+          resource.kind,
+        );
+      }
+    }
     if (!fullSkill) {
       const sourceSummary = getSourceRefreshSummary(index, [resource.source]);
       const decision = await decideIndexRefreshRecovery({
@@ -3086,7 +3501,7 @@ export async function activate(
       }
 
       if (decision === "refresh") {
-        index = await refreshIndexForKnownSources(
+        index = await refreshIndexForRecovery(
           index,
           [resource.source],
           resource.name,
@@ -3153,6 +3568,23 @@ export async function activate(
           "other",
           resource.kind,
         );
+      }
+    }
+
+    if (!suppressRecoveryPrompt) {
+      const reassignedTo = await findReassignment(
+        index,
+        resource,
+        resource.kind === "skill" ? fullSkill.name : undefined,
+        await createUpstreamOptions(),
+      );
+      if (
+        reassignedTo &&
+        !(await confirmReassignedReinstall([
+          { name: resource.name, reassignedTo },
+        ]))
+      ) {
+        return undefined;
       }
     }
 
@@ -3470,6 +3902,19 @@ export async function activate(
       if (confirm !== confirmLabel) {
         return;
       }
+      const { held } = await prepareBatchReinstall(
+        remoteTargets,
+        (resource) => resource,
+        (index, resource) =>
+          getIndexResources(index).find(
+            (skill: Skill) =>
+              getResourceKind(skill) === resource.kind &&
+              skill.source === resource.source &&
+              skill.path === resource.remotePath,
+          ),
+        true,
+      );
+      const included = remoteTargets.filter((resource) => !held.has(resource));
 
       let success = 0;
       let completed = 0;
@@ -3485,14 +3930,14 @@ export async function activate(
           cancellable: true,
         },
         async (progress, token) => {
-          for (const resource of remoteTargets) {
+          for (const resource of included) {
             if (token.isCancellationRequested) {
               cancelled = true;
               break;
             }
             progress.report({
-              message: `${resource.name} (${completed + 1}/${remoteTargets.length})`,
-              increment: 100 / remoteTargets.length,
+              message: `${resource.name} (${completed + 1}/${included.length})`,
+              increment: 100 / included.length,
             });
             const record = await reinstallUserResource(
               new UserResourceTreeItem(
@@ -3535,12 +3980,13 @@ export async function activate(
 
       if (cancelled || rateLimited) {
         records.push(
-          ...remoteTargets
+          ...included
             .slice(completed)
             .map((resource) =>
               createUnstartedReinstallRecord<InstallSkillResult>(
                 resource.name,
                 rateLimited ? "rate-limit" : "cancelled",
+                resource.kind,
               ),
             ),
         );
@@ -3562,21 +4008,21 @@ export async function activate(
       browseProvider.refresh();
       workspaceProvider.refresh();
       if (failedResources.length > 0 || cancelled || rateLimited) {
-        const total = cancelled ? completed : remoteTargets.length;
+        const total = cancelled ? completed : included.length;
         showReinstallBatchFailure(
           `${getBatchFailureMessage(
             groupLabel,
             success,
             total,
             failedResources,
-          )}${cancelled ? getBatchCancellationSuffix(completed, remoteTargets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, remoteTargets.length) : ""}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, included.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, included.length) : ""}`,
           finalRecords,
         );
       } else {
         vscode.window.showInformationMessage(
           isJapanese()
-            ? `${groupLabel} の ${success}/${remoteTargets.length} 個を再インストールしました`
-            : `Reinstalled ${success}/${remoteTargets.length} resources in ${groupLabel}`,
+            ? `${groupLabel} の ${success}/${included.length} 個を再インストールしました`
+            : `Reinstalled ${success}/${included.length} resources in ${groupLabel}`,
         );
       }
     },
@@ -4123,6 +4569,9 @@ export async function activate(
       return;
     }
     const toInstall = resolved.map(({ skill }) => skill);
+    if (!(await confirmHookInstall(toInstall))) {
+      return;
+    }
 
     const kindCounts = toInstall.reduce((counts, skill) => {
       const kind = getResourceKind(skill);
@@ -7095,6 +7544,9 @@ export async function activate(
     if (!mcpInstallOptions) {
       return false;
     }
+    if (!(await confirmHookInstall([skill]))) {
+      return false;
+    }
 
     let installResult: Awaited<ReturnType<typeof installSkill>> | undefined;
     try {
@@ -8129,54 +8581,13 @@ export async function activate(
         }
       }
 
-      let index = await loadSkillIndex(context);
-
-      // インデックスに見つからないスキルがあるかチェック
-      const missingSkills = collectMissingIndexedInstalledSkills(
-        index,
+      const { index, held } = await prepareBatchReinstall(
         installedMeta,
+        (meta) => meta,
+        findIndexedSkillForInstalledMeta,
+        options.suppressRecoveryPrompt !== true,
       );
-      const missingSources = collectMissingIndexedInstalledSkillSources(
-        index,
-        installedMeta,
-      );
-
-      // 見つからないスキルがある場合、インデックス更新を提案
-      if (missingSkills.length > 0) {
-        const sourceSummary = getSourceRefreshSummary(index, missingSources);
-        const decision = await decideIndexRefreshRecovery({
-          suppressRecoveryPrompt: options.suppressRecoveryPrompt === true,
-          message: isJapanese()
-            ? `${
-                missingSkills.length
-              } 個のスキルがインデックスに見つかりません（${missingSkills
-                .slice(0, 3)
-                .join(", ")}${
-                missingSkills.length > 3 ? "..." : ""
-              }）。${sourceSummary} を更新しますか？`
-            : `${
-                missingSkills.length
-              } skill(s) not found in index (${missingSkills
-                .slice(0, 3)
-                .join(", ")}${
-                missingSkills.length > 3 ? "..." : ""
-              }). Update ${sourceSummary} now?`,
-          refreshLabel: isJapanese() ? "更新する" : "Update",
-          declineLabel: isJapanese() ? "スキップ" : "Skip",
-          showPrompt: (message, ...items) =>
-            vscode.window.showWarningMessage(message, ...items),
-        });
-
-        if (decision === "skipped") {
-          logger.warn(
-            `[Resource Ninja] ${missingSkills.length} skill(s) not found in index; skipped the refresh prompt because an automatic caller is waiting`,
-          );
-        }
-
-        if (decision === "refresh") {
-          index = await refreshIndexForKnownSources(index, missingSources);
-        }
-      }
+      const targets = installedMeta.filter((meta) => !held.has(meta));
 
       let success = 0;
       let completed = 0;
@@ -8194,16 +8605,14 @@ export async function activate(
           cancellable: true,
         },
         async (progress, token) => {
-          for (const meta of installedMeta) {
+          for (const meta of targets) {
             if (token.isCancellationRequested) {
               cancelled = true;
               break;
             }
             progress.report({
-              message: `${meta.name} (${completed + 1}/${
-                installedMeta.length
-              })`,
-              increment: 100 / installedMeta.length,
+              message: `${meta.name} (${completed + 1}/${targets.length})`,
+              increment: 100 / targets.length,
             });
 
             // スキル情報を取得
@@ -8257,6 +8666,7 @@ export async function activate(
                 createUnstartedReinstallRecord<InstallSkillResult>(
                   meta.name,
                   "not-found",
+                  "skill",
                 ),
               );
             }
@@ -8271,13 +8681,14 @@ export async function activate(
 
       if (cancelled || rateLimited) {
         records.push(
-          ...installedMeta
+          ...targets
             .slice(completed)
             .filter((meta) => !isLocalInstalledSkillMeta(meta))
             .map((meta) =>
               createUnstartedReinstallRecord<InstallSkillResult>(
                 meta.name,
                 rateLimited ? "rate-limit" : "cancelled",
+                "skill",
               ),
             ),
         );
@@ -8305,15 +8716,14 @@ export async function activate(
       installedProvider.refresh();
       browseProvider.refresh();
       if (failedSkills.length > 0 || cancelled || rateLimited) {
-        const total =
-          (cancelled ? completed : installedMeta.length) - localOnly;
+        const total = (cancelled ? completed : targets.length) - localOnly;
         showReinstallBatchFailure(
           `${getBatchFailureMessage(
             isJapanese() ? "スキル再インストール" : "Skill reinstall",
             success,
             total,
             failedSkills,
-          )}${cancelled ? getBatchCancellationSuffix(completed, installedMeta.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, installedMeta.length) : ""}${getReinstallTrashRecoverySuffix(failedSkills.length)}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallTrashRecoverySuffix(failedSkills.length)}`,
           finalRecords,
         );
         return false;
@@ -8394,6 +8804,11 @@ export async function activate(
       );
       return;
     }
+    const reassignedTo = await findSkillReassignment(
+      await loadSkillIndex(context, { readOnly: true }),
+      meta,
+      await createUpstreamOptions(),
+    );
     const outcomes = await presentWorkspaceUpdates(
       [
         {
@@ -8401,6 +8816,7 @@ export async function activate(
           target: vscode.Uri.file(path.dirname(skillFile)),
           label: name,
           repair: true,
+          ...(reassignedTo ? { reassignedTo } : {}),
           ...(initialRevision
             ? { initialRevision, sourceId: meta.source }
             : {}),
@@ -8539,6 +8955,7 @@ export async function activate(
       return undefined;
     }
 
+    let installedSkillMeta: SkillMeta | undefined;
     if (resourceKind === "skill") {
       const installedMeta = await getInstalledSkillsWithMeta(wsFolder.uri);
       const meta =
@@ -8579,6 +8996,7 @@ export async function activate(
         await reinstallWorkspaceSkillInPlace(skill.name, meta, wsFolder);
         return undefined;
       }
+      installedSkillMeta = meta;
       if (meta) {
         source = meta.source;
         remotePath = meta.remotePath || remotePath;
@@ -8619,6 +9037,25 @@ export async function activate(
         s.source === source &&
         s.path === remotePath,
     );
+    const upstreamMeta: InstalledUpstreamMeta = {
+      name: skill.name,
+      source,
+      remotePath,
+      installedAt: installedSkillMeta?.installedAt,
+      sourceRevision: installedSkillMeta?.sourceRevision,
+    };
+    if (!fullSkill && !suppressRecoveryPrompt) {
+      const options = await createUpstreamOptions();
+      const { unresolvable } = await classifyMissingResources(
+        index,
+        [upstreamMeta],
+        options,
+      );
+      if (unresolvable.length > 0) {
+        void showUnresolvableResources(index, unresolvable, options);
+        return undefined;
+      }
+    }
     // インデックスに見つからない場合は自動で更新を試みる
     if (!fullSkill) {
       const sourceSummary = getSourceRefreshSummary(index, [source]);
@@ -8640,7 +9077,7 @@ export async function activate(
       }
 
       if (decision === "refresh") {
-        index = await refreshIndexForKnownSources(index, [source], skill.name);
+        index = await refreshIndexForRecovery(index, [source], skill.name);
         resources = getIndexResources(index);
 
         fullSkill = resources.find(
@@ -8659,6 +9096,23 @@ export async function activate(
               : `${skill.name} not found in index. Please check source repositories.`,
           );
         }
+        return undefined;
+      }
+    }
+
+    if (!suppressRecoveryPrompt) {
+      const reassignedTo = await findReassignment(
+        index,
+        upstreamMeta,
+        resourceKind === "skill" ? fullSkill.name : undefined,
+        await createUpstreamOptions(),
+      );
+      if (
+        reassignedTo &&
+        !(await confirmReassignedReinstall([
+          { name: skill.name, reassignedTo },
+        ]))
+      ) {
         return undefined;
       }
     }
@@ -8933,6 +9387,42 @@ export async function activate(
       if (confirm !== confirmLabel) {
         return;
       }
+      const groupInstalledMeta = await getInstalledSkillsWithMeta(wsFolder.uri);
+      const toUpstreamMeta = (child: SkillTreeItem): InstalledUpstreamMeta => {
+        const childSkill = child.skill as
+          | (Skill & Partial<LocalSkill>)
+          | undefined;
+        const remotePath = childSkill?.remotePath || childSkill?.path;
+        const installed = groupInstalledMeta.find(
+          (meta) =>
+            meta.source === childSkill?.source &&
+            normalizeInstalledRemotePath(meta.remotePath) ===
+              normalizeInstalledRemotePath(remotePath),
+        );
+        return {
+          name: childSkill?.name || String(child.label),
+          source: childSkill?.source,
+          remotePath,
+          installedAt: installed?.installedAt,
+          sourceRevision: installed?.sourceRevision,
+        };
+      };
+      const { held } = await prepareBatchReinstall(
+        remoteInstalledItems,
+        toUpstreamMeta,
+        (index, child) => {
+          const meta = toUpstreamMeta(child);
+          return getIndexResources(index).find(
+            (skill: Skill) =>
+              child.skill !== undefined &&
+              getResourceKind(skill) === getResourceKind(child.skill) &&
+              skill.source === meta.source &&
+              skill.path === meta.remotePath,
+          );
+        },
+        true,
+      );
+      const targets = remoteInstalledItems.filter((child) => !held.has(child));
 
       let success = 0;
       let completed = 0;
@@ -8949,14 +9439,14 @@ export async function activate(
           cancellable: true,
         },
         async (progress, token) => {
-          for (const child of remoteInstalledItems) {
+          for (const child of targets) {
             if (token.isCancellationRequested) {
               cancelled = true;
               break;
             }
             progress.report({
-              message: `${child.skill?.name || child.label} (${completed + 1}/${remoteInstalledItems.length})`,
-              increment: 100 / remoteInstalledItems.length,
+              message: `${child.skill?.name || child.label} (${completed + 1}/${targets.length})`,
+              increment: 100 / targets.length,
             });
             const record = await reinstallResource(child, {
               suppressSuccessMessage: true,
@@ -8987,12 +9477,13 @@ export async function activate(
 
       if (cancelled || rateLimited) {
         records.push(
-          ...remoteInstalledItems
+          ...targets
             .slice(completed)
             .map((child) =>
               createUnstartedReinstallRecord<InstallSkillResult>(
                 String(child.skill?.name || child.label),
                 rateLimited ? "rate-limit" : "cancelled",
+                child.skill ? getResourceKind(child.skill) : undefined,
               ),
             ),
         );
@@ -9013,21 +9504,21 @@ export async function activate(
       workspaceProvider.refresh();
       browseProvider.refresh();
       if (failedResources.length > 0 || cancelled || rateLimited) {
-        const total = cancelled ? completed : remoteInstalledItems.length;
+        const total = cancelled ? completed : targets.length;
         showReinstallBatchFailure(
           `${getBatchFailureMessage(
             kindLabel,
             success,
             total,
             failedResources,
-          )}${cancelled ? getBatchCancellationSuffix(completed, remoteInstalledItems.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, remoteInstalledItems.length) : ""}${getReinstallTrashRecoverySuffix(failedResources.length)}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallTrashRecoverySuffix(failedResources.length)}`,
           finalRecords,
         );
       } else {
         vscode.window.showInformationMessage(
           isJapanese()
-            ? `${kindLabel} グループの ${remoteInstalledItems.length} 個のリソースを再インストールしました`
-            : `Reinstalled ${remoteInstalledItems.length} resource(s) in ${kindLabel}`,
+            ? `${kindLabel} グループの ${targets.length} 個のリソースを再インストールしました`
+            : `Reinstalled ${targets.length} resource(s) in ${kindLabel}`,
         );
       }
     },
@@ -9254,6 +9745,11 @@ export async function activate(
         installTarget,
       );
       if (!selectedItems) {
+        return;
+      }
+      if (
+        !(await confirmHookInstall(selectedItems.map(({ skill }) => skill)))
+      ) {
         return;
       }
       const destinationNotice =
@@ -9770,6 +10266,13 @@ export async function activate(
       if (!selected || selected.length === 0) {
         return;
       }
+      const { index: recoveredIndex, held } = await prepareBatchReinstall(
+        [...selected],
+        (item) => item.meta,
+        (current, item) => findIndexedSkillForInstalledMeta(current, item.meta),
+        true,
+      );
+      const targets = selected.filter((item) => !held.has(item));
 
       let success = 0;
       let completed = 0;
@@ -9786,17 +10289,20 @@ export async function activate(
           cancellable: true,
         },
         async (progress, token) => {
-          for (const item of selected) {
+          for (const item of targets) {
             if (token.isCancellationRequested) {
               cancelled = true;
               break;
             }
             progress.report({
-              message: `${item.label} (${completed + 1}/${selected.length})`,
-              increment: 100 / selected.length,
+              message: `${item.label} (${completed + 1}/${targets.length})`,
+              increment: 100 / targets.length,
             });
 
-            const skill = findIndexedSkillForInstalledMeta(index, item.meta);
+            const skill = findIndexedSkillForInstalledMeta(
+              recoveredIndex,
+              item.meta,
+            );
 
             if (skill) {
               const task: ReinstallTask<InstallSkillResult> = {
@@ -9839,6 +10345,7 @@ export async function activate(
                 createUnstartedReinstallRecord<InstallSkillResult>(
                   item.meta.name,
                   "not-found",
+                  "skill",
                 ),
               );
             }
@@ -9853,12 +10360,13 @@ export async function activate(
 
       if (cancelled || rateLimited) {
         records.push(
-          ...selected
+          ...targets
             .slice(completed)
             .map((item) =>
               createUnstartedReinstallRecord<InstallSkillResult>(
                 item.meta.name,
                 rateLimited ? "rate-limit" : "cancelled",
+                "skill",
               ),
             ),
         );
@@ -9884,14 +10392,14 @@ export async function activate(
       workspaceProvider.refresh();
       browseProvider.refresh();
       if (failedSkills.length > 0 || cancelled || rateLimited) {
-        const total = cancelled ? completed : selected.length;
+        const total = cancelled ? completed : targets.length;
         showReinstallBatchFailure(
           `${getBatchFailureMessage(
             isJapanese() ? "スキル再インストール" : "Skill reinstall",
             success,
             total,
             failedSkills,
-          )}${cancelled ? getBatchCancellationSuffix(completed, selected.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, selected.length) : ""}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}`,
           finalRecords,
         );
       } else {

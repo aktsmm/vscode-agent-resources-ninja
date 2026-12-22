@@ -42,3 +42,18 @@ export function getRetiredSourceIds(
       .filter(Boolean),
   );
 }
+
+/**
+ * Source ids removed by the user or by the sibling extension through the shared
+ * manifest. Bundled presets must not bring them back, and a stale view must not
+ * write them to the shared file again.
+ */
+export const REMOVED_SOURCE_IDS_KEY = "resourceNinja.removedSourceIds";
+
+export function readStoredIdSet(value: unknown): Set<string> {
+  return new Set(
+    (Array.isArray(value) ? value : []).filter(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    ),
+  );
+}

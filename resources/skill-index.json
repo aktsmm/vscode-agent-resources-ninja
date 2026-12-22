@@ -1,9 +1,80 @@
 {
-  "version": "1.33.0",
+  "version": "1.34.0",
   "lastUpdated": "2026-11-19",
   "retiredSources": [
     {
       "id": "openai-codex"
+    },
+    {
+      "id": "anthropic-claude-code"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "powerpoint-planning",
+      "to": "deck-plan",
+      "date": "2026-12-04"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "repurpose-deck-from-reference",
+      "to": "deck-brand",
+      "date": "2026-12-04"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "explainer-video-generic",
+      "to": "video-explainer",
+      "date": "2026-12-04"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "context-to-video",
+      "to": "video-context",
+      "date": "2026-12-04"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "release-hype-video",
+      "to": "video-hype",
+      "date": "2026-12-04"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "azure-advisor-report",
+      "to": "azure-brief-report",
+      "date": "2026-12-08"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "project-workspace",
+      "to": "poc-workspace",
+      "date": "2026-12-14"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "customer-workspace",
+      "to": "project-workspace",
+      "date": "2026-12-14"
+    },
+    {
+      "source": "github-awesome-copilot",
+      "from": "instructions/java-11-to-java-17-upgrade.instructions.md",
+      "to": "skills/java-upgrade",
+      "date": "2026-10-15"
+    },
+    {
+      "source": "github-awesome-copilot",
+      "from": "instructions/java-17-to-java-21-upgrade.instructions.md",
+      "to": "skills/java-upgrade",
+      "date": "2026-10-15"
+    },
+    {
+      "source": "github-awesome-copilot",
+      "from": "instructions/java-21-to-java-25-upgrade.instructions.md",
+      "to": "skills/java-upgrade",
+      "date": "2026-10-15"
     }
   ],
   "sources": [
@@ -176,15 +247,6 @@
       "includePaths": ["skills/"],
       "description": "Official Google Agent Skills for Google Cloud and Google products",
       "description_ja": "Google Cloud と Google プロダクト向けの Google 公式 Agent Skills"
-    },
-    {
-      "id": "anthropic-claude-code",
-      "name": "Anthropic Claude Code Plugins (Official)",
-      "url": "https://github.com/anthropics/claude-code",
-      "type": "official",
-      "includePaths": ["plugins/"],
-      "description": "Official Claude Code plugin skills",
-      "description_ja": "Anthropic Claude Code 公式プラグイン skills"
     },
     {
       "id": "cline-official",
@@ -389,8 +451,7 @@
         "entra-app-registration",
         "finetuning",
         "microsoft-foundry",
-        "preset",
-        "python-appservice-deploy"
+        "preset"
       ],
       "installOrder": [
         "airunway-aks-setup",
@@ -427,8 +488,7 @@
         "entra-app-registration",
         "finetuning",
         "microsoft-foundry",
-        "preset",
-        "python-appservice-deploy"
+        "preset"
       ]
     },
     {
@@ -441,7 +501,6 @@
       "description_ja": "AWS 公式 Agent Plugins の安全な skill-only バンドル。インデックス済み skills のみをインストールし、hooks、MCP 設定、実行系 plugin セットアップは自動有効化しません。",
       "skills": [
         "amazon-location-service",
-        "amplify-workflow",
         "api-gateway",
         "aws-architecture-diagram",
         "aws-lambda",
@@ -477,7 +536,6 @@
       ],
       "installOrder": [
         "amazon-location-service",
-        "amplify-workflow",
         "api-gateway",
         "aws-architecture-diagram",
         "aws-lambda",
@@ -521,74 +579,24 @@
       "description": "Safe skill-only bundle for official Elastic Agent Skills. Installs indexed skills only; hooks, MCP configuration, and executable plugin setup are not enabled automatically.",
       "description_ja": "Elastic 公式 Agent Skills の安全な skill-only バンドル。インデックス済み skills のみをインストールし、hooks、MCP 設定、実行系 plugin セットアップは自動有効化しません。",
       "skills": [
-        "cloud-access-management",
-        "cloud-create-project",
-        "cloud-manage-project",
-        "cloud-network-security",
-        "cloud-setup",
-        "elasticsearch-audit",
-        "elasticsearch-authn",
-        "elasticsearch-authz",
         "elasticsearch-esql",
-        "elasticsearch-file-ingest",
         "elasticsearch-onboarding",
-        "elasticsearch-security-troubleshooting",
-        "kibana-agent-builder",
         "kibana-alerting-rules",
-        "kibana-audit",
-        "kibana-connectors",
         "kibana-dashboards",
-        "kibana-streams",
-        "kibana-vega",
-        "observability-edot-dotnet-instrument",
-        "observability-edot-dotnet-migrate",
-        "observability-edot-java-instrument",
-        "observability-edot-java-migrate",
-        "observability-edot-python-instrument",
-        "observability-edot-python-migrate",
         "observability-llm-obs",
-        "observability-logs-search",
-        "observability-manage-slos",
-        "observability-service-health",
         "security-alert-triage",
         "security-case-management",
-        "security-detection-rule-management",
-        "security-generate-security-sample-data"
+        "security-detection-rule-management"
       ],
       "installOrder": [
-        "cloud-access-management",
-        "cloud-create-project",
-        "cloud-manage-project",
-        "cloud-network-security",
-        "cloud-setup",
-        "elasticsearch-audit",
-        "elasticsearch-authn",
-        "elasticsearch-authz",
         "elasticsearch-esql",
-        "elasticsearch-file-ingest",
         "elasticsearch-onboarding",
-        "elasticsearch-security-troubleshooting",
-        "kibana-agent-builder",
         "kibana-alerting-rules",
-        "kibana-audit",
-        "kibana-connectors",
         "kibana-dashboards",
-        "kibana-streams",
-        "kibana-vega",
-        "observability-edot-dotnet-instrument",
-        "observability-edot-dotnet-migrate",
-        "observability-edot-java-instrument",
-        "observability-edot-java-migrate",
-        "observability-edot-python-instrument",
-        "observability-edot-python-migrate",
         "observability-llm-obs",
-        "observability-logs-search",
-        "observability-manage-slos",
-        "observability-service-health",
         "security-alert-triage",
         "security-case-management",
-        "security-detection-rule-management",
-        "security-generate-security-sample-data"
+        "security-detection-rule-management"
       ]
     }
   ],
@@ -1009,17 +1017,6 @@
       "description_ja": ""
     },
     {
-      "kind": "skill",
-      "name": "Agent Development",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/skills/agent-development",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user asks to \"create an agent\", \"add an agent\", \"write a subagent\", \"agent frontmatter\", \"when to use description\", \"agent examples\", \"agent tools\", \"agent colors\", \"autonomous agent\", or needs guidance on agent structure, system prompts, triggering conditions, or agent development best practices for Claude Code plugins.",
-      "description_ja": "",
-      "version": "0.1.0"
-    },
-    {
       "kind": "agent",
       "name": "Agent Governance Reviewer",
       "source": "github-awesome-copilot",
@@ -1045,15 +1042,6 @@
       "pluginRoot": "agent-compatibility",
       "pluginManifestPath": "agent-compatibility/.cursor-plugin/plugin.json",
       "pluginManifestKind": "cursor-plugin"
-    },
-    {
-      "kind": "agent",
-      "name": "agent-creator",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/agents/agent-creator.md",
-      "categories": ["agents"],
-      "description": "Use this agent when the user asks to \"create an agent\", \"generate an agent\", \"build a new agent\", \"make me an agent that...\", or describes agent functionality they need. Trigger when user wants to create autonomous agents for plugins. Examples:",
-      "description_ja": ""
     },
     {
       "kind": "skill",
@@ -1231,44 +1219,6 @@
       "pluginRoot": ".",
       "pluginManifestPath": ".github/plugin/marketplace.json",
       "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "plugin",
-      "name": "agent-sdk-dev",
-      "source": "anthropic-claude-code",
-      "path": "plugins/agent-sdk-dev",
-      "categories": ["plugins"],
-      "description": "Claude Agent SDK Development Plugin",
-      "description_ja": "",
-      "author": "Ashwin Bhat <ashwin@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/agent-sdk-dev",
-      "pluginManifestPath": "plugins/agent-sdk-dev/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "agent",
-      "name": "agent-sdk-verifier-py",
-      "source": "anthropic-claude-code",
-      "path": "plugins/agent-sdk-dev/agents/agent-sdk-verifier-py.md",
-      "categories": ["agents"],
-      "description": "Use this agent to verify that a Python Agent SDK application is properly configured, follows SDK best practices and documentation recommendations, and is ready for deployment or testing. This agent should be invoked after a Python Agent SDK app has been created or modified.",
-      "description_ja": "",
-      "pluginRoot": "plugins/agent-sdk-dev",
-      "pluginManifestPath": "plugins/agent-sdk-dev/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "agent",
-      "name": "agent-sdk-verifier-ts",
-      "source": "anthropic-claude-code",
-      "path": "plugins/agent-sdk-dev/agents/agent-sdk-verifier-ts.md",
-      "categories": ["agents"],
-      "description": "Use this agent to verify that a TypeScript Agent SDK application is properly configured, follows SDK best practices and documentation recommendations, and is ready for deployment or testing. This agent should be invoked after a TypeScript Agent SDK app has been created or modified.",
-      "description_ja": "",
-      "pluginRoot": "plugins/agent-sdk-dev",
-      "pluginManifestPath": "plugins/agent-sdk-dev/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "kind": "skill",
@@ -1485,70 +1435,6 @@
       "pluginManifestKind": "codex-plugin"
     },
     {
-      "kind": "agent",
-      "name": "ai-team-dev",
-      "source": "github-awesome-copilot",
-      "path": "agents/ai-team-dev.agent.md",
-      "categories": ["agents"],
-      "description": "AI development team (Nova, Sage, Milo). Use when implementing features, fixing bugs, writing tests, improving user experience, or preparing a pull request across the project''s actual stack.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "plugin",
-      "name": "ai-team-orchestration",
-      "source": "github-awesome-copilot",
-      "path": "plugins/ai-team-orchestration",
-      "categories": ["plugins"],
-      "description": "Run a lightweight, role-separated AI development team with flexible tools, developer-selected models, proportionate planning, and optional QA.",
-      "description_ja": "",
-      "license": "MIT",
-      "author": "Denis Evdokimov",
-      "version": "2.0.0",
-      "pluginRoot": "plugins/ai-team-orchestration",
-      "pluginManifestPath": "plugins/ai-team-orchestration/plugin.json",
-      "pluginManifestKind": "agent-plugins"
-    },
-    {
-      "kind": "skill",
-      "name": "ai-team-orchestration",
-      "source": "github-awesome-copilot",
-      "path": "skills/ai-team-orchestration",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Bootstrap and run a lightweight multi-agent development team. Use when starting or adopting a project, planning work, coordinating implementation and optional QA, brainstorming with distinct perspectives, or preserving context across sessions.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "agent",
-      "name": "ai-team-producer",
-      "source": "github-awesome-copilot",
-      "path": "agents/ai-team-producer.agent.md",
-      "categories": ["agents"],
-      "description": "AI team producer (Remy). Use when planning work, clarifying scope, coordinating Dev and optional QA, triaging issues, maintaining project context, or preparing and merging pull requests. Never writes application code.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "agent",
-      "name": "ai-team-qa",
-      "source": "github-awesome-copilot",
-      "path": "agents/ai-team-qa.agent.md",
-      "categories": ["agents"],
-      "description": "Optional AI QA engineer (Ivy). Use when testing behavior, running automated or exploratory checks, filing reproducible bugs, verifying fixes, or providing release confidence for changes that warrant dedicated QA.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
       "kind": "skill",
       "name": "airunway-aks-setup",
       "source": "microsoft-azure-skills",
@@ -1729,19 +1615,6 @@
       "categories": [],
       "description": "Automate Amcards tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "amplify-workflow",
-      "source": "aws-agent-plugins",
-      "path": "plugins/aws-amplify/skills/amplify-workflow",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Build and deploy full-stack web and mobile apps with AWS Amplify Gen2",
-      "description_ja": "",
-      "pluginRoot": "plugins/aws-amplify",
-      "pluginManifestPath": "plugins/aws-amplify/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
     },
     {
       "kind": "agent",
@@ -1959,17 +1832,6 @@
       "categories": [],
       "description": "Automate Apiflash tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "Apify",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Apify",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Scrapes social platforms, business data, and e-commerce via Apify actors — Instagram, LinkedIn, TikTok, YouTube, Facebook, Google Maps, Amazon, and web crawls — filtering in code. USE WHEN scrape Instagram, scrape LinkedIn, scrape TikTok, scrape YouTube, scrape Facebook, Google Maps leads, Amazon reviews, business intelligence, multi-platform social listening, competitive analysis, lead generation, social monitoring, Apify actors, web crawl, extract contacts. NOT FOR X/Twitter account operations like posting, threads, or bookmarks (those need a dedicated X API client), 4-tier progressive scraping with proxy escalation (use BrightData), or real-Chrome bot bypass and computer use (use Interceptor).",
-      "description_ja": "",
-      "version": "1.1.22"
     },
     {
       "name": "Apify Automation",
@@ -2763,18 +2625,6 @@
       "pluginManifestKind": "codex-plugin"
     },
     {
-      "kind": "skill",
-      "name": "autoresearch-goal",
-      "source": "oh-my-codex",
-      "path": "plugins/oh-my-codex/skills/autoresearch-goal",
-      "categories": [],
-      "description": "Durable professor-critic research workflow over Codex goal mode without reviving deprecated omx autoresearch",
-      "description_ja": "",
-      "pluginRoot": "plugins/oh-my-codex",
-      "pluginManifestPath": "plugins/oh-my-codex/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
-    },
-    {
       "kind": "agent",
       "name": "AVM Owner Triage",
       "source": "github-awesome-copilot",
@@ -2802,7 +2652,7 @@
       "kind": "mcp",
       "name": "awesome-copilot",
       "source": "github-awesome-copilot",
-      "path": "plugins/awesome-copilot/.mcp.json",
+      "path": "plugins/awesome-copilot/mcp.json",
       "categories": ["mcp"],
       "description": "MCP configuration for awesome-copilot",
       "description_ja": "",
@@ -3009,18 +2859,6 @@
       "description_ja": "",
       "pluginRoot": "plugins/amazon-location-service",
       "pluginManifestPath": "plugins/amazon-location-service/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
-    },
-    {
-      "kind": "mcp",
-      "name": "aws-mcp",
-      "source": "aws-agent-plugins",
-      "path": "plugins/aws-amplify/.mcp.json",
-      "categories": ["mcp"],
-      "description": "MCP configuration for aws-mcp",
-      "description_ja": "",
-      "pluginRoot": "plugins/aws-amplify",
-      "pluginManifestPath": "plugins/aws-amplify/.codex-plugin/plugin.json",
       "pluginManifestKind": "codex-plugin"
     },
     {
@@ -3486,18 +3324,6 @@
       "invocation": "auto",
       "categories": [],
       "description": "Expert knowledge for Azure Analysis Services development including troubleshooting. Use when resolving server connectivity, firewall/VNet, DNS, client connection, or network error issues, and other Azure Analysis Services related development tasks. Not for Azure Synapse Analytics (use azure-synapse-analytics), Azure SQL Database (use azure-sql-database), Azure SQL Managed Instance (use azure-sql-managed-instance), SQL Server on Azure Virtual Machines (use azure-sql-virtual-machines).",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": "plugin.json",
-      "pluginManifestKind": "plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "azure-anomaly-detector",
-      "source": "microsoftdocs-agent-skills",
-      "path": "skills/azure-anomaly-detector",
-      "categories": [],
-      "description": "Expert knowledge for Azure AI Anomaly Detector development including troubleshooting, best practices, limits & quotas, configuration, and deployment. Use when tuning Docker-based Anomaly Detector, ACI or IoT Edge deployments, univariate/multivariate APIs, or service limits, and other Azure AI Anomaly Detector related development tasks. Not for Azure AI Metrics Advisor (use azure-metrics-advisor), Azure Monitor (use azure-monitor), Azure Machine Learning (use azure-machine-learning).",
       "description_ja": "",
       "pluginRoot": ".",
       "pluginManifestPath": "plugin.json",
@@ -7057,15 +6883,6 @@
     },
     {
       "kind": "skill",
-      "name": "bigquery-slot-cost-optimizer",
-      "source": "google-skills",
-      "path": "skills/cloud/bigquery-slot-cost-optimizer",
-      "categories": [],
-      "description": "Analyzes Google Cloud BigQuery slot consumption, query costs, and execution bottlenecks using INFORMATION_SCHEMA. Use when diagnosing slow BigQuery queries, slot starvation, high on-demand query costs, unpartitioned table scans, or join performance issues. Don't use for generic BigQuery administration (use bigquery-basics), BigQuery ML (use bigquery-ai-ml), or DataFrame operations (use bigquery-bigframes).",
-      "description_ja": ""
-    },
-    {
-      "kind": "skill",
       "name": "bigquery-troubleshooting",
       "source": "google-skills",
       "path": "skills/cloud/bigquery-troubleshooting",
@@ -7092,17 +6909,6 @@
       "categories": [],
       "description": "Automate Bitquery tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "BitterPillEngineering",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/BitterPillEngineering",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Audits any AI instruction set for over-prompting using the core test — would a smarter model make this rule unnecessary? Applies Five Questions to every rule (Claude already does this? Contradiction? Redundant? One-off fix? Vague?) then classifies as CUT/RESOLVE/MERGE/EVALUATE/SHARPEN/MOVE/KEEP. Workflows: Audit (full system, token savings), QuickCheck (single file). Principle: less scaffolding = better output. USE WHEN BPE, bitter pill, audit setup, over-prompting, trim instructions, dead weight, simplify setup, clean up CLAUDE.md. NOT FOR attacking logical flaws in ideas (use RedTeam).",
-      "description_ja": "",
-      "version": "1.0.10"
     },
     {
       "name": "bitwarden-automation",
@@ -7477,17 +7283,6 @@
       "categories": [],
       "description": "Automate Brex Staging tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "BrightData",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/BrightData",
-      "invocation": "auto",
-      "categories": [],
-      "description": "4-tier progressive web scraping that auto-escalates WebFetch to curl to Interceptor to Bright Data proxy for bot detection and CAPTCHAs, with single-URL and multi-page crawl modes, output as markdown. USE WHEN Bright Data, scrape URL, web scraping, bot detection, crawl site, CAPTCHA, can't access, site blocking, extract page content, scrape whole site, spider domain, convert URL to markdown, getting blocked. NOT FOR simple public content (use WebFetch directly), social platform scraping with named actors (use Apify), or real-Chrome bot bypass with logged-in sessions and zero CDP fingerprint (use Interceptor).",
-      "description_ja": "",
-      "version": "1.2.20"
     },
     {
       "name": "brightdata-automation",
@@ -8769,33 +8564,6 @@
       "description_ja": ""
     },
     {
-      "kind": "plugin",
-      "name": "claude-opus-4-5-migration",
-      "source": "anthropic-claude-code",
-      "path": "plugins/claude-opus-4-5-migration",
-      "categories": ["plugins"],
-      "description": "Migrate your code and prompts from Sonnet 4.x and Opus 4.1 to Opus 4.5.",
-      "description_ja": "",
-      "author": "William Hu <whu@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/claude-opus-4-5-migration",
-      "pluginManifestPath": "plugins/claude-opus-4-5-migration/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "claude-opus-4-5-migration",
-      "source": "anthropic-claude-code",
-      "path": "plugins/claude-opus-4-5-migration/skills/claude-opus-4-5-migration",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Migrate prompts and code from Claude Sonnet 4.0, Sonnet 4.5, or Opus 4.1 to Opus 4.5. Use when the user wants to update their codebase, prompts, or API calls to use Opus 4.5. Handles model string updates and prompt adjustments for known Opus 4.5 behavioral differences. Does NOT migrate Haiku 4.5.",
-      "description_ja": "",
-      "pluginRoot": "plugins/claude-opus-4-5-migration",
-      "pluginManifestPath": "plugins/claude-opus-4-5-migration/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "kind": "instruction",
       "name": "CLAUDE.md",
       "source": "compound-engineering",
@@ -8935,29 +8703,6 @@
     },
     {
       "kind": "skill",
-      "name": "cloud-access-management",
-      "source": "elastic-agent-skills",
-      "path": "plugins/cloud/skills/access-management",
-      "categories": [],
-      "description": "Manage Elastic Cloud organization access: invite users, assign roles to Serverless projects, and create or revoke Cloud API keys. Use when granting, modifying, or auditing user access.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/cloud",
-      "pluginManifestPath": "plugins/cloud/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "cloud-access-management",
-      "source": "elastic-agent-skills",
-      "path": "skills/cloud/access-management",
-      "categories": [],
-      "description": "Manage Elastic Cloud organization access: invite users, assign roles to Serverless projects, and create or revoke Cloud API keys. Use when granting, modifying, or auditing user access.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "cloud-build-basics",
       "source": "google-skills",
       "path": "skills/cloud/cloud-build-basics",
@@ -8965,29 +8710,6 @@
       "categories": [],
       "description": "Teaches the fundamentals of Cloud Build on Google Cloud. Covers core concepts, API enablement, console navigation to the Build History page, and the end-to-end workflow for creating and manually running a basic build trigger. Do not use for managing private pools or complex pipeline architectures.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "cloud-create-project",
-      "source": "elastic-agent-skills",
-      "path": "plugins/cloud/skills/create-project",
-      "categories": [],
-      "description": "Creates Elastic Cloud Serverless projects (Elasticsearch, Observability, or Security) via the REST API, saves credentials to file, and bootstraps a scoped Elasticsearch API key. Use when creating a new serverless project, provisioning a search or observability environment, or spinning up a new Elastic Cloud project.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/cloud",
-      "pluginManifestPath": "plugins/cloud/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "cloud-create-project",
-      "source": "elastic-agent-skills",
-      "path": "skills/cloud/create-project",
-      "categories": [],
-      "description": "Creates Elastic Cloud Serverless projects (Elasticsearch, Observability, or Security) via the REST API, saves credentials to file, and bootstraps a scoped Elasticsearch API key. Use when creating a new serverless project, provisioning a search or observability environment, or spinning up a new Elastic Cloud project.",
-      "description_ja": "",
-      "author": "elastic"
     },
     {
       "kind": "skill",
@@ -9044,29 +8766,6 @@
     },
     {
       "kind": "skill",
-      "name": "cloud-manage-project",
-      "source": "elastic-agent-skills",
-      "path": "plugins/cloud/skills/manage-project",
-      "categories": [],
-      "description": "Manages existing Elastic Cloud Serverless projects: list, get, update, delete, reset credentials, resume, and load saved credentials. Connects to existing projects by resolving endpoints and acquiring scoped Elasticsearch API keys. Use when performing day-2 operations on serverless projects, connecting to an existing project, loading or resetting project credentials, or looking up project details.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/cloud",
-      "pluginManifestPath": "plugins/cloud/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "cloud-manage-project",
-      "source": "elastic-agent-skills",
-      "path": "skills/cloud/manage-project",
-      "categories": [],
-      "description": "Manages existing Elastic Cloud Serverless projects: list, get, update, delete, reset credentials, resume, and load saved credentials. Connects to existing projects by resolving endpoints and acquiring scoped Elasticsearch API keys. Use when performing day-2 operations on serverless projects, connecting to an existing project, loading or resetting project credentials, or looking up project details.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "cloud-monitoring-chart-generation",
       "source": "google-skills",
       "path": "skills/cloud/cloud-monitoring-chart-generation",
@@ -9107,29 +8806,6 @@
     },
     {
       "kind": "skill",
-      "name": "cloud-network-security",
-      "source": "elastic-agent-skills",
-      "path": "plugins/cloud/skills/network-security",
-      "categories": [],
-      "description": "Manage Serverless network security (traffic filters): create, update, and delete IP filters and AWS PrivateLink VPC filters. Use when restricting network access or configuring private connectivity.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/cloud",
-      "pluginManifestPath": "plugins/cloud/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "cloud-network-security",
-      "source": "elastic-agent-skills",
-      "path": "skills/cloud/network-security",
-      "categories": [],
-      "description": "Manage Serverless network security (traffic filters): create, update, and delete IP filters and AWS PrivateLink VPC filters. Use when restricting network access or configuring private connectivity.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "cloud-run-alert-configuration",
       "source": "google-skills",
       "path": "skills/cloud/cloud-run-alert-configuration",
@@ -9147,29 +8823,6 @@
       "categories": [],
       "description": "Manages Cloud Run services, jobs, and worker pools. Use when you need to deploy applications responding to HTTP requests (services), run event-triggered or scheduled tasks (jobs), or handle always-on pull-based background processing (worker pools).",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "cloud-setup",
-      "source": "elastic-agent-skills",
-      "path": "plugins/cloud/skills/setup",
-      "categories": [],
-      "description": "Configures Elastic Cloud authentication and environment defaults. Use when setting up EC_API_KEY, configuring Cloud API access, or when another cloud skill requires credentials.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/cloud",
-      "pluginManifestPath": "plugins/cloud/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "cloud-setup",
-      "source": "elastic-agent-skills",
-      "path": "skills/cloud/setup",
-      "categories": [],
-      "description": "Configures Elastic Cloud authentication and environment defaults. Use when setting up EC_API_KEY, configuring Cloud API access, or when another cloud skill requires credentials.",
-      "description_ja": "",
-      "author": "elastic"
     },
     {
       "kind": "skill",
@@ -9309,17 +8962,6 @@
       "pluginManifestKind": "agent-plugins"
     },
     {
-      "kind": "skill",
-      "name": "CMUX",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/CMUX",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Drives cmux as an agent cockpit to boot, race, and monitor visible agent teams. Mac-only. USE WHEN cmux, agent cockpit, boot an agent team, orchestrate agents, three-tier orchestration, agent race, needle-in-haystack hotfix, agent fleet, 2x2 fleet, watch/monitor my agents, scale compute to scale impact, send a prompt to a running agent, multiplexer, terminal cockpit, orchestrator lead worker. NOT FOR one-shot in-harness subagents with no terminal to watch (use Agent/Workflow), the Pulse dashboard itself (cmux feeds it, use Pulse), browser deploy-verification (use Interceptor), or Linux/Windows (cmux is Mac-only — use tmux).",
-      "description_ja": "",
-      "version": "1.0.5"
-    },
-    {
       "name": "coassemble-automation",
       "source": "composio-awesome",
       "path": "composio-skills/coassemble-automation",
@@ -9338,18 +8980,6 @@
       "description_ja": ""
     },
     {
-      "kind": "agent",
-      "name": "code-architect",
-      "source": "anthropic-claude-code",
-      "path": "plugins/feature-dev/agents/code-architect.md",
-      "categories": ["agents"],
-      "description": "Designs feature architectures by analyzing existing codebase patterns and conventions, then providing comprehensive implementation blueprints with specific files to create/modify, component designs, data flows, and build sequences",
-      "description_ja": "",
-      "pluginRoot": "plugins/feature-dev",
-      "pluginManifestPath": "plugins/feature-dev/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "kind": "skill",
       "name": "code-exemplars-blueprint-generator",
       "source": "github-awesome-copilot",
@@ -9363,18 +8993,6 @@
       "pluginManifestKind": "marketplace"
     },
     {
-      "kind": "agent",
-      "name": "code-explorer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/feature-dev/agents/code-explorer.md",
-      "categories": ["agents"],
-      "description": "Deeply analyzes existing codebase features by tracing execution paths, mapping architecture layers, understanding patterns and abstractions, and documenting dependencies to inform new development",
-      "description_ja": "",
-      "pluginRoot": "plugins/feature-dev",
-      "pluginManifestPath": "plugins/feature-dev/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "kind": "skill",
       "name": "code-review",
       "source": "oh-my-codex",
@@ -9386,20 +9004,6 @@
       "pluginRoot": "plugins/oh-my-codex",
       "pluginManifestPath": "plugins/oh-my-codex/.codex-plugin/plugin.json",
       "pluginManifestKind": "codex-plugin"
-    },
-    {
-      "kind": "plugin",
-      "name": "code-review",
-      "source": "anthropic-claude-code",
-      "path": "plugins/code-review",
-      "categories": ["plugins"],
-      "description": "Automated code review for pull requests using multiple specialized agents with confidence-based scoring",
-      "description_ja": "",
-      "author": "Boris Cherny <boris@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/code-review",
-      "pluginManifestPath": "plugins/code-review/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "kind": "instruction",
@@ -9426,30 +9030,6 @@
       "pluginManifestKind": "claude-plugin"
     },
     {
-      "kind": "agent",
-      "name": "code-reviewer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/feature-dev/agents/code-reviewer.md",
-      "categories": ["agents"],
-      "description": "Reviews code for bugs, logic errors, security vulnerabilities, code quality issues, and adherence to project conventions, using confidence-based filtering to report only high-priority issues that truly matter",
-      "description_ja": "",
-      "pluginRoot": "plugins/feature-dev",
-      "pluginManifestPath": "plugins/feature-dev/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "agent",
-      "name": "code-reviewer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/pr-review-toolkit/agents/code-reviewer.md",
-      "categories": ["agents"],
-      "description": "Use this agent when you need to review code for adherence to project guidelines, style guides, and best practices. This agent should be used proactively after writing or modifying code, especially before committing changes or creating pull requests. It will check for style violations, potential issues, and ensure code follows the established patterns in CLAUDE.md. Also the agent needs to know which files to focus on for the review. In most cases this will recently completed work which is unstaged in git (can be retrieved by doing a git diff). However there can be cases where this is different, make sure to specify this as the agent input when calling the agent. \\n\\nExamples:\\n<example>\\nContext: The user has just implemented a new feature with several TypeScript files.\\nuser: \"I've added the new authentication feature. Can you check if everything looks good?\"\\nassistant: \"I'll use the Task tool to launch the code-reviewer agent to review your recent changes.\"\\n<commentary>\\nSince the user has completed a feature and wants validation, use the code-reviewer agent to ensure the code meets project standards.\\n</commentary>\\n</example>\\n<example>\\nContext: The assistant has just written a new utility function.\\nuser: \"Please create a function to validate email addresses\"\\nassistant: \"Here's the email validation function:\"\\n<function call omitted for brevity>\\nassistant: \"Now I'll use the Task tool to launch the code-reviewer agent to review this implementation.\"\\n<commentary>\\nProactively use the code-reviewer agent after writing new code to catch issues early.\\n</commentary>\\n</example>\\n<example>\\nContext: The user is about to create a PR.\\nuser: \"I think I'm ready to create a PR for this feature\"\\nassistant: \"Before creating the PR, I'll use the Task tool to launch the code-reviewer agent to ensure all code meets our standards.\"\\n<commentary>\\nProactively review code before PR creation to avoid review comments and iterations.\\n</commentary>\\n</example>",
-      "description_ja": "",
-      "pluginRoot": "plugins/pr-review-toolkit",
-      "pluginManifestPath": "plugins/pr-review-toolkit/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "kind": "skill",
       "name": "code-reviewer",
       "source": "google-gemini-cli",
@@ -9469,18 +9049,6 @@
       "description_ja": "",
       "pluginRoot": "plugins/prp-core",
       "pluginManifestPath": "plugins/prp-core/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "agent",
-      "name": "code-simplifier",
-      "source": "anthropic-claude-code",
-      "path": "plugins/pr-review-toolkit/agents/code-simplifier.md",
-      "categories": ["agents"],
-      "description": "Use this agent when code has been written or modified and needs to be simplified for clarity, consistency, and maintainability while preserving all functionality. This agent should be triggered automatically after completing a coding task or writing a logical chunk of code. It simplifies code by following project best practices while retaining all functionality. The agent focuses only on recently modified code unless instructed otherwise.\\n\\nExamples:\\n\\n<example>",
-      "description_ja": "",
-      "pluginRoot": "plugins/pr-review-toolkit",
-      "pluginManifestPath": "plugins/pr-review-toolkit/.claude-plugin/plugin.json",
       "pluginManifestKind": "claude-plugin"
     },
     {
@@ -9687,17 +9255,6 @@
       "pluginManifestKind": "marketplace"
     },
     {
-      "kind": "skill",
-      "name": "Command Development",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/skills/command-development",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user asks to \"create a slash command\", \"add a command\", \"write a custom command\", \"define command arguments\", \"use command frontmatter\", \"organize commands\", \"create command with file references\", \"interactive command\", \"use AskUserQuestion in command\", or needs guidance on slash command structure, YAML frontmatter fields, dynamic arguments, bash execution in commands, user interaction patterns, or command development best practices for Claude Code.",
-      "description_ja": "",
-      "version": "0.2.0"
-    },
-    {
       "kind": "agent",
       "name": "comment-analyzer",
       "source": "prps-agentic",
@@ -9707,18 +9264,6 @@
       "description_ja": "",
       "pluginRoot": "plugins/prp-core",
       "pluginManifestPath": "plugins/prp-core/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "agent",
-      "name": "comment-analyzer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/pr-review-toolkit/agents/comment-analyzer.md",
-      "categories": ["agents"],
-      "description": "Use this agent when you need to analyze code comments for accuracy, completeness, and long-term maintainability. This includes: (1) After generating large documentation comments or docstrings, (2) Before finalizing a pull request that adds or modifies comments, (3) When reviewing existing comments for potential technical debt or comment rot, (4) When you need to verify that comments accurately reflect the code they describe.\\n\\n<example>\\nContext: The user is working on a pull request that adds several documentation comments to functions.\\nuser: \"I've added documentation to these functions. Can you check if the comments are accurate?\"\\nassistant: \"I'll use the comment-analyzer agent to thoroughly review all the comments in this pull request for accuracy and completeness.\"\\n<commentary>\\nSince the user has added documentation comments and wants them checked, use the comment-analyzer agent to verify their accuracy against the actual code.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: The user just asked to generate comprehensive documentation for a complex function.\\nuser: \"Add detailed documentation for this authentication handler function\"\\nassistant: \"I've added the documentation. Now let me use the comment-analyzer agent to verify that the comments are accurate and helpful for long-term maintenance.\"\\n<commentary>\\nAfter generating large documentation comments, proactively use the comment-analyzer to ensure quality.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: The user is preparing to create a pull request with multiple code changes and comments.\\nuser: \"I think we're ready to create the PR now\"\\nassistant: \"Before creating the pull request, let me use the comment-analyzer agent to review all the comments we've added or modified to ensure they're accurate and won't create technical debt.\"\\n<commentary>\\nBefore finalizing a PR, use the comment-analyzer to review all comment changes.\\n</commentary>\\n</example>",
-      "description_ja": "",
-      "pluginRoot": "plugins/pr-review-toolkit",
-      "pluginManifestPath": "plugins/pr-review-toolkit/.claude-plugin/plugin.json",
       "pluginManifestKind": "claude-plugin"
     },
     {
@@ -9733,20 +9278,6 @@
       "pluginRoot": ".",
       "pluginManifestPath": ".github/plugin/marketplace.json",
       "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "plugin",
-      "name": "commit-commands",
-      "source": "anthropic-claude-code",
-      "path": "plugins/commit-commands",
-      "categories": ["plugins"],
-      "description": "Streamline your git workflow with simple commands for committing, pushing, and creating pull requests",
-      "description_ja": "",
-      "author": "Anthropic <support@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/commit-commands",
-      "pluginManifestPath": "plugins/commit-commands/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "kind": "skill",
@@ -10043,7 +9574,7 @@
       "kind": "mcp",
       "name": "context-matic",
       "source": "github-awesome-copilot",
-      "path": "plugins/context-matic/.mcp.json",
+      "path": "plugins/context-matic/mcp.json",
       "categories": ["mcp"],
       "description": "MCP configuration for context-matic",
       "description_ja": "",
@@ -10178,18 +9709,6 @@
       "pluginRoot": ".",
       "pluginManifestPath": ".github/plugin/marketplace.json",
       "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "agent",
-      "name": "conversation-analyzer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/hookify/agents/conversation-analyzer.md",
-      "categories": ["agents"],
-      "description": "Use this agent when analyzing conversation transcripts to find behaviors worth preventing with hooks. Examples: <example>Context: User is running /hookify command without arguments\\nuser: \"/hookify\"\\nassistant: \"I'll analyze the conversation to find behaviors you want to prevent\"\\n<commentary>The /hookify command without arguments triggers conversation analysis to find unwanted behaviors.</commentary></example><example>Context: User wants to create hooks from recent frustrations\\nuser: \"Can you look back at this conversation and help me create hooks for the mistakes you made?\"\\nassistant: \"I'll use the conversation-analyzer agent to identify the issues and suggest hooks.\"\\n<commentary>User explicitly asks to analyze conversation for mistakes that should be prevented.</commentary></example>",
-      "description_ja": "",
-      "pluginRoot": "plugins/hookify",
-      "pluginManifestPath": "plugins/hookify/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "name": "conversion-tools-automation",
@@ -11290,17 +10809,6 @@
       "categories": [],
       "description": "Automate Dadata Ru tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "Daemon",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Daemon",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Manage the public daemon profile — a digital representation of what you're working on. DaemonAggregator reads LifeOS sources (TELOS, KNOWLEDGE, PROJECTS, MEMORY/WORK, identity) → daemon-data.json. SecurityFilter strips names/paths/credentials via deterministic patterns (NOT LLM). Workflows: UpdateDaemon, ReadDaemon, PreviewDaemon, DeployDaemon. USE WHEN daemon, update daemon, daemon profile, deploy daemon, preview daemon, read daemon, public profile, digital presence. NOT FOR LifeOS system management.",
-      "description_ja": "",
-      "version": "1.0.25"
     },
     {
       "name": "daffy-automation",
@@ -13267,75 +12775,6 @@
     },
     {
       "kind": "skill",
-      "name": "elasticsearch-audit",
-      "source": "elastic-agent-skills",
-      "path": "plugins/elasticsearch/skills/elasticsearch-audit",
-      "categories": [],
-      "description": "Enable, configure, and query Elasticsearch security audit logs. Use when the task involves audit logging setup, event filtering, or investigating security incidents like failed logins.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/elasticsearch",
-      "pluginManifestPath": "plugins/elasticsearch/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-audit",
-      "source": "elastic-agent-skills",
-      "path": "skills/elasticsearch/elasticsearch-audit",
-      "categories": [],
-      "description": "Enable, configure, and query Elasticsearch security audit logs. Use when the task involves audit logging setup, event filtering, or investigating security incidents like failed logins.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-authn",
-      "source": "elastic-agent-skills",
-      "path": "plugins/elasticsearch/skills/elasticsearch-authn",
-      "categories": [],
-      "description": "Authenticate to Elasticsearch using native, file-based, LDAP/AD, SAML, OIDC, Kerberos, JWT, or certificate realms. Use when connecting with credentials, choosing a realm, or managing API keys. Assumes the target realms are already configured.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/elasticsearch",
-      "pluginManifestPath": "plugins/elasticsearch/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-authn",
-      "source": "elastic-agent-skills",
-      "path": "skills/elasticsearch/elasticsearch-authn",
-      "categories": [],
-      "description": "Authenticate to Elasticsearch using native, file-based, LDAP/AD, SAML, OIDC, Kerberos, JWT, or certificate realms. Use when connecting with credentials, choosing a realm, or managing API keys. Assumes the target realms are already configured.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-authz",
-      "source": "elastic-agent-skills",
-      "path": "plugins/elasticsearch/skills/elasticsearch-authz",
-      "categories": [],
-      "description": "Manage Elasticsearch RBAC: native users, roles, role mappings, document- and field-level security. Use when creating users or roles, assigning privileges, or mapping external realms like LDAP/SAML.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/elasticsearch",
-      "pluginManifestPath": "plugins/elasticsearch/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-authz",
-      "source": "elastic-agent-skills",
-      "path": "skills/elasticsearch/elasticsearch-authz",
-      "categories": [],
-      "description": "Manage Elasticsearch RBAC: native users, roles, role mappings, document- and field-level security. Use when creating users or roles, assigning privileges, or mapping external realms like LDAP/SAML.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "elasticsearch-esql",
       "source": "elastic-agent-skills",
       "path": "plugins/elasticsearch/skills/elasticsearch-esql",
@@ -13361,29 +12800,6 @@
     },
     {
       "kind": "skill",
-      "name": "elasticsearch-file-ingest",
-      "source": "elastic-agent-skills",
-      "path": "plugins/elasticsearch/skills/elasticsearch-file-ingest",
-      "categories": [],
-      "description": "Ingest and transform data files (CSV/JSON/Parquet/Arrow IPC) into Elasticsearch with stream processing and custom transforms. Use when loading files or batch importing data — not for reindexing, general ingest pipeline design, or bulk API patterns.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/elasticsearch",
-      "pluginManifestPath": "plugins/elasticsearch/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-file-ingest",
-      "source": "elastic-agent-skills",
-      "path": "skills/elasticsearch/elasticsearch-file-ingest",
-      "categories": [],
-      "description": "Ingest and transform data files (CSV/JSON/Parquet/Arrow IPC) into Elasticsearch with stream processing and custom transforms. Use when loading files or batch importing data — not for reindexing, general ingest pipeline design, or bulk API patterns.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "elasticsearch-onboarding",
       "source": "elastic-agent-skills",
       "path": "plugins/elasticsearch/skills/elasticsearch-onboarding",
@@ -13404,29 +12820,6 @@
       "invocation": "auto",
       "categories": [],
       "description": "Help developers new to Elasticsearch get from zero to a working search experience. Guide them through understanding their intent, mapping their data, and building a search experience with best practices baked in. Use this when developers are new to Elasticsearch and need help getting started with their search use case.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-security-troubleshooting",
-      "source": "elastic-agent-skills",
-      "path": "plugins/elasticsearch/skills/elasticsearch-security-troubleshooting",
-      "categories": [],
-      "description": "Diagnose and resolve Elasticsearch security errors: 401/403 failures, TLS problems, expired API keys, role mapping mismatches, and Kibana login issues. Use when the user reports a security error.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/elasticsearch",
-      "pluginManifestPath": "plugins/elasticsearch/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "elasticsearch-security-troubleshooting",
-      "source": "elastic-agent-skills",
-      "path": "skills/elasticsearch/elasticsearch-security-troubleshooting",
-      "categories": [],
-      "description": "Diagnose and resolve Elasticsearch security errors: 401/403 failures, TLS problems, expired API keys, role mapping mismatches, and Kibana login issues. Use when the user reports a security error.",
       "description_ja": "",
       "author": "elastic"
     },
@@ -13716,18 +13109,6 @@
       "pluginManifestKind": "marketplace"
     },
     {
-      "kind": "skill",
-      "name": "Evals",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Evals",
-      "invocation": "auto",
-      "context": "fork",
-      "categories": [],
-      "description": "Assertion-first AI eval framework aligned to Anthropic's 'Demystifying evals for AI agents' — typed deterministic asserts + a forced-structured LLM judge over an input→assert case schema, pass^k/pass@k, capability vs regression suites, subscription-billed. USE WHEN eval, evaluate, benchmark, regression test, assertion, assert, llm-rubric, judge, pass@k, pass^k, grade output, compare prompts/models, test agent. NOT FOR scientific-method framing (use Science), property/mutation testing of code (use Hardening), or live UI verification (use Interceptor).",
-      "description_ja": "",
-      "version": "1.2.29"
-    },
-    {
       "name": "evaluation",
       "source": "context-engineering-skills",
       "path": "skills/evaluation",
@@ -13926,20 +13307,6 @@
       "pluginManifestKind": "marketplace"
     },
     {
-      "kind": "plugin",
-      "name": "explanatory-output-style",
-      "source": "anthropic-claude-code",
-      "path": "plugins/explanatory-output-style",
-      "categories": ["plugins"],
-      "description": "Adds educational insights about implementation choices and codebase patterns (mimics the deprecated Explanatory output style)",
-      "description_ja": "",
-      "author": "Dickson Tsai <dickson@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/explanatory-output-style",
-      "pluginManifestPath": "plugins/explanatory-output-style/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "name": "expofp-automation",
       "source": "composio-awesome",
       "path": "composio-skills/expofp-automation",
@@ -14090,20 +13457,6 @@
       "categories": [],
       "description": "Automate Feathery tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "plugin",
-      "name": "feature-dev",
-      "source": "anthropic-claude-code",
-      "path": "plugins/feature-dev",
-      "categories": ["plugins"],
-      "description": "Comprehensive feature development workflow with specialized agents for codebase exploration, architecture design, and quality review",
-      "description_ja": "",
-      "author": "Sid Bidasaria <sbidasaria@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/feature-dev",
-      "pluginManifestPath": "plugins/feature-dev/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "kind": "agent",
@@ -14875,34 +14228,6 @@
       "pluginManifestKind": "marketplace"
     },
     {
-      "kind": "plugin",
-      "name": "frontend-design",
-      "source": "anthropic-claude-code",
-      "path": "plugins/frontend-design",
-      "categories": ["plugins"],
-      "description": "Frontend design skill for UI/UX implementation",
-      "description_ja": "",
-      "author": "Prithvi Rajasekaran, Alexander Bricken <prithvi@anthropic.com, alexander@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/frontend-design",
-      "pluginManifestPath": "plugins/frontend-design/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "frontend-design",
-      "source": "anthropic-claude-code",
-      "path": "plugins/frontend-design/skills/frontend-design",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Create distinctive, production-grade frontend interfaces with high design quality. Use this skill when the user asks to build web components, pages, or applications. Generates creative, polished code that avoids generic AI aesthetics.",
-      "description_ja": "",
-      "license": "Complete terms in LICENSE.txt",
-      "pluginRoot": "plugins/frontend-design",
-      "pluginManifestPath": "plugins/frontend-design/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "name": "frontend-design",
       "source": "anthropics-skills",
       "path": "skills/frontend-design",
@@ -15033,47 +14358,11 @@
     },
     {
       "kind": "agent",
-      "name": "gem-critic",
-      "source": "github-awesome-copilot",
-      "path": "agents/gem-critic.agent.md",
-      "categories": ["agents"],
-      "description": "Challenges assumptions, finds edge cases, spots over-engineering and logic gaps.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "agent",
       "name": "gem-debugger",
       "source": "github-awesome-copilot",
       "path": "agents/gem-debugger.agent.md",
       "categories": ["agents"],
       "description": "Root-cause analysis, stack trace diagnosis, regression bisection, error reproduction.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "agent",
-      "name": "gem-designer",
-      "source": "github-awesome-copilot",
-      "path": "agents/gem-designer.agent.md",
-      "categories": ["agents"],
-      "description": "UI/UX design specialist: layouts, themes, color schemes, design systems, accessibility.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "agent",
-      "name": "gem-designer-mobile",
-      "source": "github-awesome-copilot",
-      "path": "agents/gem-designer-mobile.agent.md",
-      "categories": ["agents"],
-      "description": "Mobile UI/UX specialist: HIG, Material Design, safe areas, touch targets.",
       "description_ja": "",
       "pluginRoot": ".",
       "pluginManifestPath": ".github/plugin/marketplace.json",
@@ -15110,18 +14399,6 @@
       "path": "agents/gem-implementer.agent.md",
       "categories": ["agents"],
       "description": "TDD code implementation: features, bugs, refactoring. Never reviews own work.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "agent",
-      "name": "gem-implementer-mobile",
-      "source": "github-awesome-copilot",
-      "path": "agents/gem-implementer-mobile.agent.md",
-      "categories": ["agents"],
-      "description": "Mobile implementation: React Native, Expo, Flutter with TDD.",
       "description_ja": "",
       "pluginRoot": ".",
       "pluginManifestPath": ".github/plugin/marketplace.json",
@@ -15262,18 +14539,6 @@
       "categories": [],
       "description": "Generates a Gemini LiveAPI client service class in the user's chosen programming language. Use when the user wants to build, scaffold, or integrate a client that connects to the Gemini Enterprise LiveAPI websocket endpoint, handles session setup/resumption, bearer token refresh, and sending/receiving `ClientMessage`/`ServerMessage` protos. Don't use for general (non-live, non-bidirectional) Gemini API usage such as one-shot `generateContent`, embeddings, image/video generation, or fine-tuning — use the `gemini-api` skill for those.",
       "description_ja": ""
-    },
-    {
-      "kind": "instruction",
-      "name": "GEMINI.md",
-      "source": "compound-engineering",
-      "path": "GEMINI.md",
-      "categories": ["instructions"],
-      "description": "This Gemini extension provides the Compound Engineering skill set for planning,",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": "plugin.json",
-      "pluginManifestKind": "plugin"
     },
     {
       "kind": "skill",
@@ -17420,17 +16685,6 @@
       "description_ja": ""
     },
     {
-      "kind": "skill",
-      "name": "Hook Development",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/skills/hook-development",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user asks to \"create a hook\", \"add a PreToolUse/PostToolUse/Stop hook\", \"validate tool use\", \"implement prompt-based hooks\", \"use ${CLAUDE_PLUGIN_ROOT}\", \"set up event-driven automation\", \"block dangerous commands\", or mentions hook events (PreToolUse, PostToolUse, Stop, SubagentStop, SessionStart, SessionEnd, UserPromptSubmit, PreCompact, Notification). Provides comprehensive guidance for creating and implementing Claude Code plugin hooks with focus on advanced prompt-based hooks API.",
-      "description_ja": "",
-      "version": "0.1.0"
-    },
-    {
       "name": "hookdeck-automation",
       "source": "composio-awesome",
       "path": "composio-skills/hookdeck-automation",
@@ -17438,20 +16692,6 @@
       "categories": [],
       "description": "Automate Hookdeck tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "plugin",
-      "name": "hookify",
-      "source": "anthropic-claude-code",
-      "path": "plugins/hookify",
-      "categories": ["plugins"],
-      "description": "Easily create hooks to prevent unwanted behaviors by analyzing conversation patterns",
-      "description_ja": "",
-      "author": "Daisy Hollman <daisy@anthropic.com>",
-      "version": "0.1.0",
-      "pluginRoot": "plugins/hookify",
-      "pluginManifestPath": "plugins/hookify/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "kind": "hook",
@@ -17488,66 +16728,6 @@
       "pluginRoot": "plugins/oh-my-codex",
       "pluginManifestPath": "plugins/oh-my-codex/.codex-plugin/plugin.json",
       "pluginManifestKind": "codex-plugin"
-    },
-    {
-      "kind": "hook",
-      "name": "hooks",
-      "source": "anthropic-claude-code",
-      "path": "plugins/explanatory-output-style/hooks/hooks.json",
-      "categories": ["hooks"],
-      "description": "{",
-      "description_ja": "",
-      "pluginRoot": "plugins/explanatory-output-style",
-      "pluginManifestPath": "plugins/explanatory-output-style/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "hook",
-      "name": "hooks",
-      "source": "anthropic-claude-code",
-      "path": "plugins/hookify/hooks/hooks.json",
-      "categories": ["hooks"],
-      "description": "{",
-      "description_ja": "",
-      "pluginRoot": "plugins/hookify",
-      "pluginManifestPath": "plugins/hookify/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "hook",
-      "name": "hooks",
-      "source": "anthropic-claude-code",
-      "path": "plugins/learning-output-style/hooks/hooks.json",
-      "categories": ["hooks"],
-      "description": "{",
-      "description_ja": "",
-      "pluginRoot": "plugins/learning-output-style",
-      "pluginManifestPath": "plugins/learning-output-style/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "hook",
-      "name": "hooks",
-      "source": "anthropic-claude-code",
-      "path": "plugins/ralph-wiggum/hooks/hooks.json",
-      "categories": ["hooks"],
-      "description": "{",
-      "description_ja": "",
-      "pluginRoot": "plugins/ralph-wiggum",
-      "pluginManifestPath": "plugins/ralph-wiggum/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "hook",
-      "name": "hooks",
-      "source": "anthropic-claude-code",
-      "path": "plugins/security-guidance/hooks/hooks.json",
-      "categories": ["hooks"],
-      "description": "{",
-      "description_ja": "",
-      "pluginRoot": "plugins/security-guidance",
-      "pluginManifestPath": "plugins/security-guidance/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "name": "hosted-agents",
@@ -17857,18 +17037,6 @@
       "categories": [],
       "description": "Automate Idea Scale tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "Ideate",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Ideate",
-      "invocation": "auto",
-      "context": "fork",
-      "categories": [],
-      "description": "Evolutionary ideation engine — loop-controlled multi-cycle idea generation through phases of dreaming, cross-domain stealing, recombination, fitness testing, selection, and Lamarckian meta-learning, producing ranked novel solution candidates with provenance. USE WHEN ideate, id8, novel ideas, evolve ideas, dream up solutions, innovate, breakthrough ideas, idea evolution, multi-cycle creativity, need genuinely new approaches. NOT FOR quick single-pass brainstorming (use BeCreative).",
-      "description_ja": "",
-      "version": "1.0.19"
     },
     {
       "name": "identitycheck-automation",
@@ -18278,42 +17446,6 @@
       "pluginManifestKind": "marketplace"
     },
     {
-      "kind": "instruction",
-      "name": "java-11-to-java-17-upgrade",
-      "source": "github-awesome-copilot",
-      "path": "instructions/java-11-to-java-17-upgrade.instructions.md",
-      "categories": ["instructions"],
-      "description": "Comprehensive best practices for adopting new Java 17 features since the release of Java 11.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "instruction",
-      "name": "java-17-to-java-21-upgrade",
-      "source": "github-awesome-copilot",
-      "path": "instructions/java-17-to-java-21-upgrade.instructions.md",
-      "categories": ["instructions"],
-      "description": "Comprehensive best practices for adopting new Java 21 features since the release of Java 17.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "instruction",
-      "name": "java-21-to-java-25-upgrade",
-      "source": "github-awesome-copilot",
-      "path": "instructions/java-21-to-java-25-upgrade.instructions.md",
-      "categories": ["instructions"],
-      "description": "Comprehensive best practices for adopting new Java 25 features since the release of Java 21.",
-      "description_ja": "",
-      "pluginRoot": ".",
-      "pluginManifestPath": ".github/plugin/marketplace.json",
-      "pluginManifestKind": "marketplace"
-    },
-    {
       "kind": "skill",
       "name": "java-add-graalvm-native-image-support",
       "source": "github-awesome-copilot",
@@ -18670,29 +17802,6 @@
     },
     {
       "kind": "skill",
-      "name": "kibana-agent-builder",
-      "source": "elastic-agent-skills",
-      "path": "plugins/kibana/skills/agent-builder",
-      "categories": [],
-      "description": "Create and manage Agent Builder agents and custom tools in Kibana. Use when asked to create, update, delete, test, or inspect agents or tools in Agent Builder.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/kibana",
-      "pluginManifestPath": "plugins/kibana/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-agent-builder",
-      "source": "elastic-agent-skills",
-      "path": "skills/kibana/agent-builder",
-      "categories": [],
-      "description": "Create and manage Agent Builder agents and custom tools in Kibana. Use when asked to create, update, delete, test, or inspect agents or tools in Agent Builder.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "kibana-alerting-rules",
       "source": "elastic-agent-skills",
       "path": "plugins/kibana/skills/kibana-alerting-rules",
@@ -18718,52 +17827,6 @@
     },
     {
       "kind": "skill",
-      "name": "kibana-audit",
-      "source": "elastic-agent-skills",
-      "path": "plugins/kibana/skills/kibana-audit",
-      "categories": [],
-      "description": "Enable and configure Kibana audit logging for saved object access, logins, and space operations. Use when setting up Kibana audit, filtering events, or correlating Kibana and ES audit logs.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/kibana",
-      "pluginManifestPath": "plugins/kibana/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-audit",
-      "source": "elastic-agent-skills",
-      "path": "skills/kibana/kibana-audit",
-      "categories": [],
-      "description": "Enable and configure Kibana audit logging for saved object access, logins, and space operations. Use when setting up Kibana audit, filtering events, or correlating Kibana and ES audit logs.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-connectors",
-      "source": "elastic-agent-skills",
-      "path": "plugins/kibana/skills/kibana-connectors",
-      "categories": [],
-      "description": "Create and manage Kibana connectors for Slack, PagerDuty, Jira, webhooks, and more via REST API or Terraform. Use when configuring third-party integrations or managing connectors as code.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/kibana",
-      "pluginManifestPath": "plugins/kibana/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-connectors",
-      "source": "elastic-agent-skills",
-      "path": "skills/kibana/kibana-connectors",
-      "categories": [],
-      "description": "Create and manage Kibana connectors for Slack, PagerDuty, Jira, webhooks, and more via REST API or Terraform. Use when configuring third-party integrations or managing connectors as code.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "kibana-dashboards",
       "source": "elastic-agent-skills",
       "path": "plugins/kibana/skills/kibana-dashboards",
@@ -18784,52 +17847,6 @@
       "invocation": "auto",
       "categories": [],
       "description": "Create and manage Kibana Dashboards and visualizations. Use when you need to define dashboards and visualizations declaratively, version control them, or automate their deployment.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-streams",
-      "source": "elastic-agent-skills",
-      "path": "plugins/kibana/skills/streams",
-      "categories": [],
-      "description": "List, inspect, enable, disable, and resync Kibana Streams via the REST API. Use when the user needs stream details, ingest/query settings, queries, significant events, or attachments.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/kibana",
-      "pluginManifestPath": "plugins/kibana/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-streams",
-      "source": "elastic-agent-skills",
-      "path": "skills/kibana/streams",
-      "categories": [],
-      "description": "List, inspect, enable, disable, and resync Kibana Streams via the REST API. Use when the user needs stream details, ingest/query settings, queries, significant events, or attachments.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-vega",
-      "source": "elastic-agent-skills",
-      "path": "plugins/kibana/skills/kibana-vega",
-      "categories": [],
-      "description": "Create Vega and Vega-Lite visualizations with ES|QL data sources in Kibana. Use when building custom charts, dashboards, or programmatic panel layouts beyond standard Lens charts.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/kibana",
-      "pluginManifestPath": "plugins/kibana/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "kibana-vega",
-      "source": "elastic-agent-skills",
-      "path": "skills/kibana/kibana-vega",
-      "categories": [],
-      "description": "Create Vega and Vega-Lite visualizations with ES|QL data sources in Kibana. Use when building custom charts, dashboards, or programmatic panel layouts beyond standard Lens charts.",
       "description_ja": "",
       "author": "elastic"
     },
@@ -19180,20 +18197,6 @@
       "description_ja": ""
     },
     {
-      "kind": "plugin",
-      "name": "learning-output-style",
-      "source": "anthropic-claude-code",
-      "path": "plugins/learning-output-style",
-      "categories": ["plugins"],
-      "description": "Interactive learning mode that requests meaningful code contributions at decision points (mimics the unshipped Learning output style)",
-      "description_ja": "",
-      "author": "Boris Cherny <boris@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/learning-output-style",
-      "pluginManifestPath": "plugins/learning-output-style/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "kind": "skill",
       "name": "legacy-circuit-mockups",
       "source": "github-awesome-copilot",
@@ -19432,17 +18435,6 @@
       "description_ja": ""
     },
     {
-      "kind": "skill",
-      "name": "LocalIntelligence",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/LocalIntelligence",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Generic civic intelligence aggregator for any US city — daily local digest of construction permits, crime, new businesses, public officials, legislation, elections, arrests, and local news, keyed off principal's Hometown. Writes JSON consumed by Pulse LOCAL tab. Crime delegates to a dedicated crime-stats skill. Workflows: DailyBrief, Construction, Crime, Business, Officials, Legislation, Elections, Arrests, News. USE WHEN local news, hometown news, council meeting, building permits, mayor, ballot measures, ordinance, recent arrests, civic intel, local digest. NOT FOR national news or arbitrary-city crime.",
-      "description_ja": "",
-      "version": "1.0.9"
-    },
-    {
       "kind": "instruction",
       "name": "localization",
       "source": "github-awesome-copilot",
@@ -19480,17 +18472,6 @@
       "categories": [],
       "description": "Automate Loomio tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "Loop",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Loop",
-      "invocation": "explicitOnly",
-      "categories": [],
-      "description": "Iterative improvement loop — refine a target across multiple Algorithm cycles toward ideal state. USE WHEN loop, iterate, refine, multiple passes, keep improving, revisit, rework.",
-      "description_ja": "",
-      "version": "1.0.9"
     },
     {
       "kind": "skill",
@@ -19879,17 +18860,6 @@
       "pluginRoot": "plugins/deploy-on-aws",
       "pluginManifestPath": "plugins/deploy-on-aws/.codex-plugin/plugin.json",
       "pluginManifestKind": "codex-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "MCP Integration",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/skills/mcp-integration",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user asks to \"add MCP server\", \"integrate MCP\", \"configure MCP in plugin\", \"use .mcp.json\", \"set up Model Context Protocol\", \"connect external service\", mentions \"${CLAUDE_PLUGIN_ROOT} with MCP\", or discusses MCP server types (SSE, stdio, HTTP, WebSocket). Provides comprehensive guidance for integrating Model Context Protocol servers into Claude Code plugins for external tool and service integration.",
-      "description_ja": "",
-      "version": "0.1.0"
     },
     {
       "kind": "agent",
@@ -20437,21 +19407,6 @@
       "pluginRoot": ".",
       "pluginManifestPath": ".github/plugin/marketplace.json",
       "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "plugin",
-      "name": "migration-to-aws",
-      "source": "aws-agent-plugins",
-      "path": "plugins/migration-to-aws",
-      "categories": ["plugins"],
-      "description": "This no-cost tool assesses your current cloud provider's usage, geography, and billing data to estimate and compare AWS services and pricing, and recommends migration or continued use of your current provider. AWS pricing is based on current published pricing and may vary over time. The tool may generate a .migration folder containing comparison and migration execution data, which you may delete upon completion or use to migrate to AWS.",
-      "description_ja": "",
-      "license": "Apache-2.0",
-      "author": "Amazon Web Services <https://github.com/awslabs/agent-plugins <aws-agent-plugins@amazon.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/migration-to-aws",
-      "pluginManifestPath": "plugins/migration-to-aws/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
     },
     {
       "kind": "skill",
@@ -21365,144 +20320,6 @@
     },
     {
       "kind": "skill",
-      "name": "observability-edot-dotnet-instrument",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/edot-dotnet-instrument",
-      "categories": [],
-      "description": "Instrument a .NET application with the Elastic Distribution of OpenTelemetry (EDOT) .NET SDK for automatic tracing, metrics, and logs. Use when adding observability to a .NET service that has no existing APM agent.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-dotnet-instrument",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/edot-dotnet-instrument",
-      "categories": [],
-      "description": "Instrument a .NET application with the Elastic Distribution of OpenTelemetry (EDOT) .NET SDK for automatic tracing, metrics, and logs. Use when adding observability to a .NET service that has no existing APM agent.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-dotnet-migrate",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/edot-dotnet-migrate",
-      "categories": [],
-      "description": "Migrate a .NET application from the classic Elastic APM .NET agent to the EDOT .NET SDK. Use when switching from Elastic.Apm.* packages to Elastic.OpenTelemetry.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-dotnet-migrate",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/edot-dotnet-migrate",
-      "categories": [],
-      "description": "Migrate a .NET application from the classic Elastic APM .NET agent to the EDOT .NET SDK. Use when switching from Elastic.Apm.* packages to Elastic.OpenTelemetry.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-java-instrument",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/edot-java-instrument",
-      "categories": [],
-      "description": "Instrument a Java application with the Elastic Distribution of OpenTelemetry (EDOT) Java agent for automatic tracing, metrics, and logs. Use when adding observability to a Java service that has no existing APM agent.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-java-instrument",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/edot-java-instrument",
-      "categories": [],
-      "description": "Instrument a Java application with the Elastic Distribution of OpenTelemetry (EDOT) Java agent for automatic tracing, metrics, and logs. Use when adding observability to a Java service that has no existing APM agent.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-java-migrate",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/edot-java-migrate",
-      "categories": [],
-      "description": "Migrate a Java application from the classic Elastic APM Java agent to the EDOT Java agent. Use when switching from elastic-apm-agent.jar to elastic-otel-javaagent.jar.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-java-migrate",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/edot-java-migrate",
-      "categories": [],
-      "description": "Migrate a Java application from the classic Elastic APM Java agent to the EDOT Java agent. Use when switching from elastic-apm-agent.jar to elastic-otel-javaagent.jar.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-python-instrument",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/edot-python-instrument",
-      "categories": [],
-      "description": "Instrument a Python application with the Elastic Distribution of OpenTelemetry (EDOT) Python agent for automatic tracing, metrics, and logs. Use when adding observability to a Python service that has no existing APM agent.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-python-instrument",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/edot-python-instrument",
-      "categories": [],
-      "description": "Instrument a Python application with the Elastic Distribution of OpenTelemetry (EDOT) Python agent for automatic tracing, metrics, and logs. Use when adding observability to a Python service that has no existing APM agent.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-python-migrate",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/edot-python-migrate",
-      "categories": [],
-      "description": "Migrate a Python application from the classic Elastic APM Python agent to the EDOT Python agent. Use when switching from elastic-apm to elastic-opentelemetry.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-edot-python-migrate",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/edot-python-migrate",
-      "categories": [],
-      "description": "Migrate a Python application from the classic Elastic APM Python agent to the EDOT Python agent. Use when switching from elastic-apm to elastic-opentelemetry.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
       "name": "observability-llm-obs",
       "source": "elastic-agent-skills",
       "path": "plugins/observability/skills/llm-obs",
@@ -21523,75 +20340,6 @@
       "invocation": "auto",
       "categories": [],
       "description": "Monitor LLMs and agentic apps: performance, token/cost, response quality, and workflow orchestration. Use when the user asks about LLM monitoring, GenAI observability, or AI cost/quality.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-logs-search",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/logs-search",
-      "categories": [],
-      "description": "Search and filter Observability logs using ES|QL. Use when investigating log spikes, errors, or anomalies; getting volume and trends; or drilling into services or containers during incidents.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-logs-search",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/logs-search",
-      "categories": [],
-      "description": "Search and filter Observability logs using ES|QL. Use when investigating log spikes, errors, or anomalies; getting volume and trends; or drilling into services or containers during incidents.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-manage-slos",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/manage-slos",
-      "categories": [],
-      "description": "Create and manage SLOs in Elastic Observability using the Kibana API. Use when defining SLIs, setting error budgets, or managing SLO lifecycle.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-manage-slos",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/manage-slos",
-      "categories": [],
-      "description": "Create and manage SLOs in Elastic Observability using the Kibana API. Use when defining SLIs, setting error budgets, or managing SLO lifecycle.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-service-health",
-      "source": "elastic-agent-skills",
-      "path": "plugins/observability/skills/service-health",
-      "categories": [],
-      "description": "Assess APM service health using SLOs, alerts, ML, throughput, latency, error rate, and dependencies. Use when checking service status, performance, or when the user asks about service health.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/observability",
-      "pluginManifestPath": "plugins/observability/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "observability-service-health",
-      "source": "elastic-agent-skills",
-      "path": "skills/observability/service-health",
-      "categories": [],
-      "description": "Assess APM service health using SLOs, alerts, ML, throughput, latency, error rate, and dependencies. Use when checking service status, performance, or when the user asks about service health.",
       "description_ja": "",
       "author": "elastic"
     },
@@ -21936,17 +20684,6 @@
       "categories": [],
       "description": "Automate Openweather API tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "Optimize",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Optimize",
-      "invocation": "explicitOnly",
-      "categories": [],
-      "description": "Autonomous optimization loop — hill-climb any target. Code with metrics, or skills/prompts/agents with LLM-as-judge. USE WHEN optimize, hill climb, improve metric, reduce latency, optimize skill, optimize prompt, eval mode.",
-      "description_ja": "",
-      "version": "1.0.12"
     },
     {
       "kind": "skill",
@@ -22789,18 +21526,6 @@
       "description_ja": ""
     },
     {
-      "kind": "skill",
-      "name": "pipeline",
-      "source": "oh-my-codex",
-      "path": "plugins/oh-my-codex/skills/pipeline",
-      "categories": [],
-      "description": "Configurable pipeline orchestrator for sequencing stages",
-      "description_ja": "",
-      "pluginRoot": "plugins/oh-my-codex",
-      "pluginManifestPath": "plugins/oh-my-codex/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
-    },
-    {
       "name": "pipeline-crm-automation",
       "source": "composio-awesome",
       "path": "composio-skills/pipeline-crm-automation",
@@ -23058,28 +21783,6 @@
       "description_ja": ""
     },
     {
-      "kind": "skill",
-      "name": "Plugin Settings",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/skills/plugin-settings",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user asks about \"plugin settings\", \"store plugin configuration\", \"user-configurable plugin\", \".local.md files\", \"plugin state files\", \"read YAML frontmatter\", \"per-project plugin settings\", or wants to make plugin behavior configurable. Documents the .claude/plugin-name.local.md pattern for storing plugin-specific configuration with YAML frontmatter and markdown content.",
-      "description_ja": "",
-      "version": "0.1.0"
-    },
-    {
-      "kind": "skill",
-      "name": "Plugin Structure",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/skills/plugin-structure",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user asks to \"create a plugin\", \"scaffold a plugin\", \"understand plugin structure\", \"organize plugin components\", \"set up plugin.json\", \"use ${CLAUDE_PLUGIN_ROOT}\", \"add commands/agents/skills/hooks\", \"configure auto-discovery\", or needs guidance on plugin directory layout, manifest configuration, component organization, file naming conventions, or Claude Code plugin architecture best practices.",
-      "description_ja": "",
-      "version": "0.1.0"
-    },
-    {
       "kind": "agent",
       "name": "plugin-architect",
       "source": "cursor-official-plugins",
@@ -23095,15 +21798,6 @@
       "path": "create-plugin/rules/plugin-quality-gates.mdc",
       "categories": ["cursor-rules"],
       "description": "Keep Cursor plugin manifests, paths, and component metadata valid during plugin authoring.",
-      "description_ja": ""
-    },
-    {
-      "kind": "agent",
-      "name": "plugin-validator",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/agents/plugin-validator.md",
-      "categories": ["agents"],
-      "description": "Use this agent when the user asks to \"validate my plugin\", \"check plugin structure\", \"verify plugin is correct\", \"validate plugin.json\", \"check plugin files\", or mentions plugin validation. Also trigger proactively after user creates or modifies plugin components. Examples:",
       "description_ja": ""
     },
     {
@@ -23663,20 +22357,6 @@
       "description_ja": ""
     },
     {
-      "kind": "plugin",
-      "name": "pr-review-toolkit",
-      "source": "anthropic-claude-code",
-      "path": "plugins/pr-review-toolkit",
-      "categories": ["plugins"],
-      "description": "Comprehensive PR review agents specializing in comments, tests, error handling, type design, code quality, and code simplification",
-      "description_ja": "",
-      "author": "Daisy <daisy@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/pr-review-toolkit",
-      "pluginManifestPath": "plugins/pr-review-toolkit/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "kind": "skill",
       "name": "pr-screenshots",
       "source": "github-awesome-copilot",
@@ -23699,18 +22379,6 @@
       "description_ja": "",
       "pluginRoot": "plugins/prp-core",
       "pluginManifestPath": "plugins/prp-core/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "agent",
-      "name": "pr-test-analyzer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/pr-review-toolkit/agents/pr-test-analyzer.md",
-      "categories": ["agents"],
-      "description": "Use this agent when you need to review a pull request for test coverage quality and completeness. This agent should be invoked after a PR is created or updated to ensure tests adequately cover new functionality and edge cases. Examples:\\n\\n<example>\\nContext: Daisy has just created a pull request with new functionality.\\nuser: \"I've created the PR. Can you check if the tests are thorough?\"\\nassistant: \"I'll use the pr-test-analyzer agent to review the test coverage and identify any critical gaps.\"\\n<commentary>\\nSince Daisy is asking about test thoroughness in a PR, use the Task tool to launch the pr-test-analyzer agent.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: A pull request has been updated with new code changes.\\nuser: \"The PR is ready for review - I added the new validation logic we discussed\"\\nassistant: \"Let me analyze the PR to ensure the tests adequately cover the new validation logic and edge cases.\"\\n<commentary>\\nThe PR has new functionality that needs test coverage analysis, so use the pr-test-analyzer agent.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: Reviewing PR feedback before marking as ready.\\nuser: \"Before I mark this PR as ready, can you double-check the test coverage?\"\\nassistant: \"I'll use the pr-test-analyzer agent to thoroughly review the test coverage and identify any critical gaps before you mark it ready.\"\\n<commentary>\\nDaisy wants a final test coverage check before marking PR ready, use the pr-test-analyzer agent.\\n</commentary>\\n</example>",
-      "description_ja": "",
-      "pluginRoot": "plugins/pr-review-toolkit",
-      "pluginManifestPath": "plugins/pr-review-toolkit/.claude-plugin/plugin.json",
       "pluginManifestKind": "claude-plugin"
     },
     {
@@ -23841,17 +22509,6 @@
       "description_ja": ""
     },
     {
-      "kind": "skill",
-      "name": "PrivateInvestigator",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/PrivateInvestigator",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Ethical people-finding and identity verification via parallel research agents across people-search sites, social media, public records, and reverse phone/email/image/username lookups, with confidence-scored results requiring 3+ matching identifiers. USE WHEN find person, locate person, reconnect, lost contact, old friend, reverse phone lookup, who owns this email, reverse image search, find by username, verify identity, people search, public-data background check, who is this caller. NOT FOR structured due-diligence or company/entity intelligence investigations, or general web research synthesis (use Research).",
-      "description_ja": "",
-      "version": "1.1.18"
-    },
-    {
       "name": "process-street-automation",
       "source": "composio-awesome",
       "path": "composio-skills/process-street-automation",
@@ -23971,18 +22628,6 @@
       "pluginRoot": ".",
       "pluginManifestPath": ".github/plugin/marketplace.json",
       "pluginManifestKind": "marketplace"
-    },
-    {
-      "kind": "skill",
-      "name": "prometheus-strict",
-      "source": "oh-my-codex",
-      "path": "plugins/oh-my-codex/skills/prometheus-strict",
-      "categories": [],
-      "description": "[OMX] Clean-room interview-driven planner: Metis clarifies, Momus challenges, Oracle synthesizes, then hands off to $ultragoal/$team.",
-      "description_ja": "",
-      "pluginRoot": "plugins/oh-my-codex",
-      "pluginManifestPath": "plugins/oh-my-codex/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
     },
     {
       "kind": "instruction",
@@ -25080,21 +23725,6 @@
     },
     {
       "kind": "skill",
-      "name": "python-appservice-deploy",
-      "source": "microsoft-azure-skills",
-      "path": "skills/python-appservice-deploy",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Deploy Python (Flask/Django/FastAPI) code to Azure App Service Linux. WHEN: \\\"Flask App Service\\\", \\\"Django App Service\\\", \\\"FastAPI App Service\\\", \\\"deploy Python to App Service\\\". DO NOT USE FOR: Container Apps, Functions, non-Python, Terraform/Bicep/IaC, full infra — use azure-prepare.",
-      "description_ja": "",
-      "license": "MIT",
-      "author": "Microsoft",
-      "pluginRoot": ".",
-      "pluginManifestPath": "plugin.json",
-      "pluginManifestKind": "plugin"
-    },
-    {
-      "kind": "skill",
       "name": "python-azure-iot-edge-modules",
       "source": "github-awesome-copilot",
       "path": "skills/python-azure-iot-edge-modules",
@@ -25631,18 +24261,6 @@
       "description_ja": ""
     },
     {
-      "kind": "skill",
-      "name": "ralph",
-      "source": "oh-my-codex",
-      "path": "plugins/oh-my-codex/skills/ralph",
-      "categories": [],
-      "description": "Self-referential loop until task completion with architect verification",
-      "description_ja": "",
-      "pluginRoot": "plugins/oh-my-codex",
-      "pluginManifestPath": "plugins/oh-my-codex/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
-    },
-    {
       "kind": "plugin",
       "name": "ralph-loop",
       "source": "cursor-official-plugins",
@@ -25676,20 +24294,6 @@
       "categories": [],
       "description": "Explain the Ralph Loop plugin, how it works, and available skills. Use when the user asks for help with ralph loop, wants to understand the technique, or needs usage examples.",
       "description_ja": ""
-    },
-    {
-      "kind": "plugin",
-      "name": "ralph-wiggum",
-      "source": "anthropic-claude-code",
-      "path": "plugins/ralph-wiggum",
-      "categories": ["plugins"],
-      "description": "Implementation of the Ralph Wiggum technique - continuous self-referential AI loops for interactive iterative development. Run Claude in a while-true loop with the same prompt until task completion.",
-      "description_ja": "",
-      "author": "Daisy Hollman <daisy@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/ralph-wiggum",
-      "pluginManifestPath": "plugins/ralph-wiggum/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "kind": "skill",
@@ -26249,17 +24853,6 @@
       "categories": [],
       "description": "Automate Remote Retrieval tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "skill",
-      "name": "Remotion",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Remotion",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Creates programmatic video with React via Remotion — compositions, sequences, and motion graphics animated with useCurrentFrame() and rendered to MP4. USE WHEN video, animation, motion graphics, video rendering, React video, render video, animate content, make a short, create animations, video overlay, explainer video, animated explainer, content to video, programmatic video. NOT FOR static images, diagrams, or illustrations (use Art), tight-cut filler removal from raw talking-head recordings (that is video editing, not motion graphics), or audio-only podcast cleaning (use AudioEditor).",
-      "description_ja": "",
-      "version": "1.2.15"
     },
     {
       "name": "remove-bg-automation",
@@ -26927,17 +25520,6 @@
       "pluginManifestKind": "codex-plugin"
     },
     {
-      "kind": "skill",
-      "name": "Sales",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Sales",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Transforms product documentation into sales-ready packages — a story explanation, charcoal gestural sketch art, and talking points — via a narrative-arc pipeline. USE WHEN sales, proposal, pitch deck, value proposition, sales narrative, sales deck, sales package, turn this into a pitch, create a sales story, sales materials, product pitch, transform docs to sales, sales script. NOT FOR Hormozi $100M frameworks, value equation, irresistible offer, or VOC mining, standalone diagrams or illustrations (use Art), or platform social posts.",
-      "description_ja": "",
-      "version": "1.0.28"
-    },
-    {
       "kind": "agent",
       "name": "Salesforce Apex & Triggers Development",
       "source": "github-awesome-copilot",
@@ -27601,45 +26183,6 @@
       "author": "elastic"
     },
     {
-      "kind": "skill",
-      "name": "security-generate-security-sample-data",
-      "source": "elastic-agent-skills",
-      "path": "plugins/security/skills/generate-security-sample-data",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Generate sample security events, attack scenarios, and synthetic alerts for Elastic Security. Use when demoing, populating dashboards, testing detection rules, or setting up a POC.",
-      "description_ja": "",
-      "author": "elastic",
-      "pluginRoot": "plugins/security",
-      "pluginManifestPath": "plugins/security/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
-      "kind": "skill",
-      "name": "security-generate-security-sample-data",
-      "source": "elastic-agent-skills",
-      "path": "skills/security/generate-security-sample-data",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Generate sample security events, attack scenarios, and synthetic alerts for Elastic Security. Use when demoing, populating dashboards, testing detection rules, or setting up a POC.",
-      "description_ja": "",
-      "author": "elastic"
-    },
-    {
-      "kind": "plugin",
-      "name": "security-guidance",
-      "source": "anthropic-claude-code",
-      "path": "plugins/security-guidance",
-      "categories": ["plugins"],
-      "description": "Security reminder hook that warns about potential security issues when editing files, including command injection, XSS, and unsafe code patterns",
-      "description_ja": "",
-      "author": "David Dworken <dworken@anthropic.com>",
-      "version": "1.0.0",
-      "pluginRoot": "plugins/security-guidance",
-      "pluginManifestPath": "plugins/security-guidance/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "name": "security-ownership-map",
       "source": "openai-skills",
       "path": "skills/.curated/security-ownership-map",
@@ -28198,18 +26741,6 @@
       "pluginManifestKind": "claude-plugin"
     },
     {
-      "kind": "agent",
-      "name": "silent-failure-hunter",
-      "source": "anthropic-claude-code",
-      "path": "plugins/pr-review-toolkit/agents/silent-failure-hunter.md",
-      "categories": ["agents"],
-      "description": "Use this agent when reviewing code changes in a pull request to identify silent failures, inadequate error handling, and inappropriate fallback behavior. This agent should be invoked proactively after completing a logical chunk of work that involves error handling, catch blocks, fallback logic, or any code that could potentially suppress errors. Examples:\\n\\n<example>\\nContext: Daisy has just finished implementing a new feature that fetches data from an API with fallback behavior.\\nDaisy: \"I've added error handling to the API client. Can you review it?\"\\nAssistant: \"Let me use the silent-failure-hunter agent to thoroughly examine the error handling in your changes.\"\\n<Task tool invocation to launch silent-failure-hunter agent>\\n</example>\\n\\n<example>\\nContext: Daisy has created a PR with changes that include try-catch blocks.\\nDaisy: \"Please review PR #1234\"\\nAssistant: \"I'll use the silent-failure-hunter agent to check for any silent failures or inadequate error handling in this PR.\"\\n<Task tool invocation to launch silent-failure-hunter agent>\\n</example>\\n\\n<example>\\nContext: Daisy has just refactored error handling code.\\nDaisy: \"I've updated the error handling in the authentication module\"\\nAssistant: \"Let me proactively use the silent-failure-hunter agent to ensure the error handling changes don't introduce silent failures.\"\\n<Task tool invocation to launch silent-failure-hunter agent>\\n</example>",
-      "description_ja": "",
-      "pluginRoot": "plugins/pr-review-toolkit",
-      "pluginManifestPath": "plugins/pr-review-toolkit/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
-    },
-    {
       "name": "similarweb_digitalrank_api-automation",
       "source": "composio-awesome",
       "path": "composio-skills/similarweb_digitalrank_api-automation",
@@ -28292,17 +26823,6 @@
       "pluginManifestKind": "codex-plugin"
     },
     {
-      "kind": "skill",
-      "name": "Skill Development",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/skills/skill-development",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user wants to \"create a skill\", \"add a skill to plugin\", \"write a new skill\", \"improve skill description\", \"organize skill content\", or needs guidance on skill structure, progressive disclosure, or skill development best practices for Claude Code plugins.",
-      "description_ja": "",
-      "version": "0.1.0"
-    },
-    {
       "name": "skill-creator",
       "source": "anthropics-skills",
       "path": "skills/skill-creator",
@@ -28334,15 +26854,6 @@
       "categories": [],
       "description": "Install Codex skills into $CODEX_HOME/skills from a curated list or a GitHub repo path. Use when a user asks to list installable skills, install a curated skill, or install a skill from another repo (including private repos).",
       "description_ja": "Skill Installer"
-    },
-    {
-      "kind": "agent",
-      "name": "skill-reviewer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/plugin-dev/agents/skill-reviewer.md",
-      "categories": ["agents"],
-      "description": "Use this agent when the user has created or modified a skill and needs quality review, asks to \"review my skill\", \"check skill quality\", \"improve skill description\", or wants to ensure skill follows best practices. Trigger proactively after skill creation. Examples:",
-      "description_ja": ""
     },
     {
       "name": "skill-share",
@@ -29444,17 +27955,6 @@
       "pluginManifestKind": "marketplace"
     },
     {
-      "kind": "skill",
-      "name": "Teach",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Teach",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Interactive voice-narrated tutorial on whatever the current conversation is about — teaches the topic beat by beat with ASCII diagrams in the terminal while speaking the actual lesson content aloud, asking one question per beat and quizzing until the ideas land. USE WHEN teach me, /teach-me, tutorial, teach me this, walk me through this interactively, explain this like a lesson, learn mode, quiz me, help me actually understand what we just did. NOT FOR plain written explanations with no dialogue (just answer directly), authored/published content, or discovery interviews that shape a half-formed idea (use grill-me).",
-      "description_ja": "",
-      "version": "1.1.0"
-    },
-    {
       "kind": "plugin",
       "name": "teaching",
       "source": "cursor-official-plugins",
@@ -30029,17 +28529,6 @@
     },
     {
       "kind": "skill",
-      "name": "Tldraw",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/Tldraw",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Read, create, and edit tldraw .tldr canvas files deterministically — sketch hand-drawn-register diagrams (boxes, arrows, sticky notes, frames, text) directly into a canvas file the user opens in any tldraw surface, and read a rough canvas back as structured data to organize it. USE WHEN tldraw, .tldr file, whiteboard, canvas, sketch a diagram, hand-drawn diagram, draw this on a canvas, put this on the whiteboard, structure my canvas, organize my whiteboard, read my canvas, cluster my sticky notes. NOT FOR polished static images, infographics, or mermaid diagrams (use Art), web UI design (use Webdesign), programmatic video (use Remotion).",
-      "description_ja": "",
-      "version": "1.0.1"
-    },
-    {
-      "kind": "skill",
       "name": "tm7-threat-model",
       "source": "github-awesome-copilot",
       "path": "skills/tm7-threat-model",
@@ -30257,18 +28746,6 @@
       "categories": [],
       "description": "Automate Twocaptcha tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
-    },
-    {
-      "kind": "agent",
-      "name": "type-design-analyzer",
-      "source": "anthropic-claude-code",
-      "path": "plugins/pr-review-toolkit/agents/type-design-analyzer.md",
-      "categories": ["agents"],
-      "description": "Use this agent when you need expert analysis of type design in your codebase. Specifically use it: (1) when introducing a new type to ensure it follows best practices for encapsulation and invariant expression, (2) during pull request creation to review all types being added, (3) when refactoring existing types to improve their design quality. The agent will provide both qualitative feedback and quantitative ratings on encapsulation, invariant expression, usefulness, and enforcement.\\n\\n<example>\\nContext: Daisy is writing code that introduces a new UserAccount type and wants to ensure it has well-designed invariants.\\nuser: \"I've just created a new UserAccount type that handles user authentication and permissions\"\\nassistant: \"I'll use the type-design-analyzer agent to review the UserAccount type design\"\\n<commentary>\\nSince a new type is being introduced, use the type-design-analyzer to ensure it has strong invariants and proper encapsulation.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: Daisy is creating a pull request and wants to review all newly added types.\\nuser: \"I'm about to create a PR with several new data model types\"\\nassistant: \"Let me use the type-design-analyzer agent to review all the types being added in this PR\"\\n<commentary>\\nDuring PR creation with new types, use the type-design-analyzer to review their design quality.\\n</commentary>\\n</example>",
-      "description_ja": "",
-      "pluginRoot": "plugins/pr-review-toolkit",
-      "pluginManifestPath": "plugins/pr-review-toolkit/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "name": "typefully-automation",
@@ -30500,18 +28977,6 @@
       "pluginManifestKind": "codex-plugin"
     },
     {
-      "kind": "skill",
-      "name": "ultrawork",
-      "source": "oh-my-codex",
-      "path": "plugins/oh-my-codex/skills/ultrawork",
-      "categories": [],
-      "description": "Parallel execution engine for high-throughput task completion",
-      "description_ja": "",
-      "pluginRoot": "plugins/oh-my-codex",
-      "pluginManifestPath": "plugins/oh-my-codex/.codex-plugin/plugin.json",
-      "pluginManifestKind": "codex-plugin"
-    },
-    {
       "name": "unione-automation",
       "source": "composio-awesome",
       "path": "composio-skills/unione-automation",
@@ -30737,17 +29202,6 @@
       "categories": [],
       "description": "Use when starting any conversation - establishes how to find and use skills, requiring Skill tool invocation before ANY response including clarifying questions",
       "description_ja": "Using Superpowers"
-    },
-    {
-      "kind": "skill",
-      "name": "USMetrics",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/USMetrics",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Analyze and update 68 US economic and social indicators from five government APIs (FRED, EIA, Treasury, BLS, Census) across 10 categories: GDP, Inflation, Employment, Housing, Consumer Finance, Markets, Trade, Government/Fiscal, Demographics, Health. Two workflows: UpdateData, GetCurrentState (10y/5y/2y/1y trend analysis). USE WHEN GDP, inflation, unemployment, economic metrics, gas prices, how is the economy, refresh data, FRED, US metrics, economic trends. NOT FOR pathogen surveillance.",
-      "description_ja": "",
-      "version": "1.0.20"
     },
     {
       "name": "v0-automation",
@@ -31560,17 +30014,6 @@
     },
     {
       "kind": "skill",
-      "name": "WorldThreatModel",
-      "source": "pai-packs",
-      "path": "LifeOS/install/skills/WorldThreatModel",
-      "invocation": "auto",
-      "categories": [],
-      "description": "Persistent world-model harness that stress-tests ideas, strategies, and investments against 11 time horizons from 6 months to 50 years, each a deep analysis of geopolitics, tech, economics, society, and security, in Fast/Standard/Deep tiers. USE WHEN threat model, world model, test idea, future analysis, time horizon, stress test against future, long-term risk. NOT FOR single-shot idea attack (use RedTeam).",
-      "description_ja": "",
-      "version": "1.0.18"
-    },
-    {
-      "kind": "skill",
       "name": "write-coding-standards-from-file",
       "source": "github-awesome-copilot",
       "path": "skills/write-coding-standards-from-file",
@@ -31601,20 +30044,6 @@
       "description": "Scaffolding that helps a writer build a story they already want to tell — fills in structure, hidden wound, theme, and prose from the writer's own material across seven narrative layers, deriving the spine from their notes as proposals they ratify. Bans generic AI patterns; scales short story to multi-book series. USE WHEN write story, fiction, novel, chapter, story bible, character arc, plot outline, creative writing, worldbuilding, draft story, help me write my story, develop my novel, layer my story, build out my book, I have notes for a story. NOT FOR narrative summaries of real content.",
       "description_ja": "",
       "version": "1.1.10"
-    },
-    {
-      "kind": "skill",
-      "name": "Writing Hookify Rules",
-      "source": "anthropic-claude-code",
-      "path": "plugins/hookify/skills/writing-rules",
-      "invocation": "auto",
-      "categories": [],
-      "description": "This skill should be used when the user asks to \"create a hookify rule\", \"write a hook rule\", \"configure hookify\", \"add a hookify rule\", or needs guidance on hookify rule syntax and patterns.",
-      "description_ja": "",
-      "version": "0.1.0",
-      "pluginRoot": "plugins/hookify",
-      "pluginManifestPath": "plugins/hookify/.claude-plugin/plugin.json",
-      "pluginManifestKind": "claude-plugin"
     },
     {
       "kind": "skill",

@@ -2,10 +2,15 @@
 // プリインストールされたインデックスと更新可能なローカルインデックスを管理
 
 import * as vscode from "vscode";
+import * as fs from "fs/promises";
 import { fetchGitHubWithOptionalAuthRetry } from "./githubFetch";
 import { encodeGitHubPathForUrl, encodeGitRefForPath } from "./gitHubRefSafety";
 import { logger } from "./logger";
-import { applyRetiredSources } from "./retiredSources";
+import {
+  applyRetiredSources,
+  readStoredIdSet,
+  REMOVED_SOURCE_IDS_KEY,
+} from "./retiredSources";
 import {
   loadSharedStoresIntoSkillIndex,
   syncSharedStoresFromSkillIndex,
@@ -207,6 +212,8 @@ export interface SkillIndex {
   lastScannedAt?: string;
   /** 同梱カタログが退役させた preset source。ローカル index と共有ストアからも外す */
   retiredSources?: RetiredSource[];
+  /** 同梱カタログが宣言する上流の改名（`source` 付き）。`upstreamMoves.ts` が検証する */
+  redirects?: unknown[];
   sources: Source[];
   skills: Skill[];
   categories: Category[];
@@ -443,6 +450,7 @@ function normalizeSkillIndex(
     retiredSources: Array.isArray(index.retiredSources)
       ? index.retiredSources
       : undefined,
+    redirects: Array.isArray(index.redirects) ? index.redirects : undefined,
     sources: getNormalizedArrayField<Source>(index, "sources").map((source) => {
       const normalized = {
         ...source,
@@ -470,10 +478,46 @@ async function persistLocalSkillIndex(
     "skill-index.json",
   );
   await vscode.workspace.fs.createDirectory(context.globalStorageUri);
-  await vscode.workspace.fs.writeFile(
+  await writeIndexFileAtomically(
     localIndexPath,
     Buffer.from(JSON.stringify(normalizeSkillIndex(index), null, 2), "utf-8"),
   );
+}
+
+/**
+ * Other windows read this file at any time, so it is replaced with one rename and
+ * never seen half written.
+ */
+async function writeIndexFileAtomically(
+  target: vscode.Uri,
+  content: Uint8Array,
+): Promise<void> {
+  if (target.scheme !== "file") {
+    await vscode.workspace.fs.writeFile(target, content);
+    return;
+  }
+  const tempPath = `${target.fsPath}.${process.pid}.${Math.random()
+    .toString(36)
+    .slice(2, 8)}.tmp`;
+  try {
+    await fs.writeFile(tempPath, content);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await fs.rename(tempPath, target.fsPath);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // Windows refuses a rename while another process has the file open.
+        if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+      }
+    }
+    await vscode.workspace.fs.writeFile(target, content);
+  } finally {
+    await fs.rm(tempPath, { force: true });
+  }
 }
 
 /**
@@ -620,12 +664,13 @@ export async function loadSkillIndex(
       // ローカルにコピー
       if (!options?.readOnly) {
         await vscode.workspace.fs.createDirectory(context.globalStorageUri);
-        await vscode.workspace.fs.writeFile(
+        await writeIndexFileAtomically(
           localIndexPath,
           Buffer.from(JSON.stringify(bundledIndex, null, 2), "utf-8"),
         );
       }
       effectiveIndex = bundledIndex;
+      newlyBundledSources = [];
     } else {
       if (options?.readOnly) {
         throw new Error("skill-index-unavailable");
@@ -643,24 +688,52 @@ export async function loadSkillIndex(
     }
   }
 
+  // A preset the user (or the sibling extension) removed must not come back from
+  // the bundled catalog.
+  const removedBeforeLoad = readStoredIdSet(
+    context.globalState?.get(REMOVED_SOURCE_IDS_KEY),
+  );
+  const revivedSources = newlyBundledSources.filter((source) =>
+    removedBeforeLoad.has(source.id),
+  );
+  if (revivedSources.length > 0) {
+    effectiveIndex = applyRetiredSources(effectiveIndex, revivedSources);
+  }
+
   const loadedSharedIndex = await loadSharedStoresIntoSkillIndex(
     context,
     effectiveIndex,
     options,
   );
   // Entries copied in from a sibling's shared index never passed the local read.
-  const sharedMergedIndex =
+  const sanitizedSharedIndex =
     loadedSharedIndex === effectiveIndex
       ? loadedSharedIndex
       : {
           ...loadedSharedIndex,
           skills: sanitizeIndexResources(getIndexResources(loadedSharedIndex)),
         };
-  const sharedSourceIds = new Set(
-    sharedMergedIndex.sources.map((source) => source.id),
+  const removedIds = readStoredIdSet(
+    context.globalState?.get(REMOVED_SOURCE_IDS_KEY),
   );
+  const sharedSourceIds = new Set(
+    sanitizedSharedIndex.sources.map((source) => source.id),
+  );
+  const orphanedSkillCount = sanitizedSharedIndex.skills.filter(
+    (skill) => removedIds.has(skill.source) && !sharedSourceIds.has(skill.source),
+  ).length;
+  const sharedMergedIndex =
+    orphanedSkillCount === 0
+      ? sanitizedSharedIndex
+      : {
+          ...sanitizedSharedIndex,
+          skills: sanitizedSharedIndex.skills.filter(
+            (skill) =>
+              !removedIds.has(skill.source) || sharedSourceIds.has(skill.source),
+          ),
+        };
   const sourcesToPublish = newlyBundledSources.filter(
-    (source) => !sharedSourceIds.has(source.id),
+    (source) => !sharedSourceIds.has(source.id) && !removedIds.has(source.id),
   );
   const sourceIdsToPublish = new Set(
     sourcesToPublish.map((source) => source.id),
@@ -915,6 +988,7 @@ export function mergeSkillIndexes(
       version: bundledIndex.version,
       lastUpdated: bundledIndex.lastUpdated,
       retiredSources: bundledIndex.retiredSources,
+      redirects: bundledIndex.redirects,
       sources: [...updatedSources, ...newSources],
       categories: [...updatedCategories, ...newCategories],
       skills: [...updatedSkills, ...newSkills],
@@ -1075,10 +1149,14 @@ function shouldPersistMergedIndex(
 export async function saveSkillIndex(
   context: vscode.ExtensionContext,
   index: SkillIndex,
+  changes?: {
+    removedSourceIds?: readonly string[];
+    addedSourceIds?: readonly string[];
+  },
 ): Promise<void> {
   const runtimeIndex = normalizeSkillIndex(index, true);
   await persistLocalSkillIndex(context, index);
-  await syncSharedStoresFromSkillIndex(context, runtimeIndex);
+  await syncSharedStoresFromSkillIndex(context, runtimeIndex, changes);
 }
 
 export const DEFAULT_BRANCH_NEGATIVE_CACHE_TTL_MS = 30_000;

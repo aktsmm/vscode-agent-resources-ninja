@@ -80,22 +80,40 @@ export type SharedSourcesManifestReadResult =
     };
 
 export type SharedSourcesManifestWriteResult =
-  | { status: "written"; lastUpdated: string }
+  | { status: "written"; lastUpdated: string; entryIds: string[] }
   | { status: "rejected"; reason: string };
 
 /**
- * The `lastUpdated` of the manifest this process last observed. Removing an entry
- * is only safe while that view is current: an id missing from our own list is a
- * deliberate local removal, but after a sibling writes it could just as easily be
- * a source we have not loaded yet.
+ * Ids this process has seen in the shared file. Together with the persisted base
+ * it tells "a sibling removed this" apart from "this is new locally": an id that
+ * was seen and is now absent must never be written back by a stale view.
  */
-let lastObservedManifestVersion: string | undefined;
-let hasObservedManifest = false;
+const sessionSeenIds = new Set<string>();
 
-/** Test seam: the observed version is process state and must not leak between cases. */
+/** Test seam: the seen set is process state and must not leak between cases. */
 export function resetSharedSourcesManifestSession(): void {
-  lastObservedManifestVersion = undefined;
-  hasObservedManifest = false;
+  sessionSeenIds.clear();
+}
+
+export function getSessionSeenSourceIds(): ReadonlySet<string> {
+  return sessionSeenIds;
+}
+
+function readRawEntryId(rawEntry: unknown): string | undefined {
+  if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+    return undefined;
+  }
+  const id = (rawEntry as Record<string, unknown>).id;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
+function rememberSeenIds(entries: readonly unknown[]): void {
+  for (const rawEntry of entries) {
+    const id = readRawEntryId(rawEntry);
+    if (id) {
+      sessionSeenIds.add(id);
+    }
+  }
 }
 
 function readBoundedString(value: unknown): string | undefined {
@@ -312,22 +330,44 @@ function toDefinedFields(entry: SourceEntry): Record<string, unknown> {
   return fields;
 }
 
+export interface SharedSourcesRewriteOptions {
+  /** Ids the user explicitly removed. Nothing else is ever deleted. */
+  removedIds?: ReadonlySet<string>;
+  /** Ids this extension saw in the shared file before; if gone, they stay gone. */
+  baseIds?: ReadonlySet<string>;
+  /** Ids the user explicitly added; they are written even if they were in the base. */
+  addedIds?: ReadonlySet<string>;
+}
+
+function isNewerTimestamp(left: unknown, right: unknown): boolean {
+  if (typeof left !== "string") {
+    return false;
+  }
+  const leftMs = Date.parse(left);
+  const rightMs = typeof right === "string" ? Date.parse(right) : NaN;
+  return Number.isFinite(leftMs) && (!Number.isFinite(rightMs) || leftMs > rightMs);
+}
+
 /**
  * Rebuilds the entry list for a rewrite without losing anything the reader could
- * not interpret. Our validated values win on the fields we own, fields written by
- * someone else survive untouched, and an entry we could not validate is copied
- * through as-is.
+ * not interpret. Every entry we do not know is kept, our validated values win on
+ * the fields we own, fields written by someone else survive untouched, and an
+ * entry we could not validate is copied through as-is.
  */
 export function mergeSourceEntriesForRewrite(
   rawEntries: readonly unknown[],
   ownEntries: readonly SourceEntry[],
-  options: { allowRemoval: boolean; preservedIds?: ReadonlySet<string> },
+  options: SharedSourcesRewriteOptions = {},
 ): Record<string, unknown>[] {
   const ownById = new Map(ownEntries.map((entry) => [entry.id, entry]));
   const emittedIds = new Set<string>();
   const merged: Record<string, unknown>[] = [];
 
   for (const rawEntry of rawEntries) {
+    const explicitId = readRawEntryId(rawEntry);
+    if (explicitId && options.removedIds?.has(explicitId)) {
+      continue;
+    }
     const inspected = inspectSourceEntry(rawEntry);
     const rawId = inspected.entry?.id;
 
@@ -353,12 +393,7 @@ export function mergeSourceEntriesForRewrite(
 
     const own = ownById.get(rawId);
     if (!own) {
-      // Only a current view can tell a local removal apart from a source the
-      // sibling added since we last read the file. An id we retired is hidden from
-      // our view on purpose, so it is never a removal.
-      if (!options.allowRemoval || options.preservedIds?.has(rawId)) {
-        merged.push({ ...inspected.unknown, ...inspected.known });
-      }
+      merged.push({ ...inspected.unknown, ...inspected.known });
       continue;
     }
 
@@ -370,23 +405,37 @@ export function mergeSourceEntriesForRewrite(
       continue;
     }
 
-    merged.push({
+    const next: Record<string, unknown> = {
       ...inspected.unknown,
       ...inspected.known,
       ...toDefinedFields(own),
-    });
+    };
+    if (isNewerTimestamp(inspected.known.lastIndexedAt, own.lastIndexedAt)) {
+      next.lastIndexedAt = inspected.known.lastIndexedAt;
+      next.lastIndexedBy = inspected.known.lastIndexedBy;
+    }
+    merged.push(next);
     emittedIds.add(rawId);
   }
 
+  const onDiskIds = new Set(rawEntries.map(readRawEntryId));
   for (const own of ownEntries) {
-    if (!emittedIds.has(own.id)) {
-      if (own.foreignScanner) {
-        // The sibling removed this foreign-owned source after our last read.
-        // A stale runtime marker must not recreate it without its scanner.
-        continue;
-      }
-      merged.push(toDefinedFields(own));
+    if (emittedIds.has(own.id) || options.removedIds?.has(own.id)) {
+      continue;
     }
+    if (
+      options.baseIds?.has(own.id) &&
+      !onDiskIds.has(own.id) &&
+      !options.addedIds?.has(own.id)
+    ) {
+      // Seen in the shared file before and gone now: another writer removed it.
+      continue;
+    }
+    if (own.foreignScanner) {
+      // A runtime marker without its scanner must not recreate the entry.
+      continue;
+    }
+    merged.push(toDefinedFields(own));
   }
 
   return merged;
@@ -484,8 +533,8 @@ export async function readSharedSourcesManifest(): Promise<SharedSourcesManifest
   const file = await readManifestFile(filePath);
 
   if (file.status === "missing") {
-    lastObservedManifestVersion = undefined;
-    hasObservedManifest = true;
+    // A deleted file is not a removal of each entry, so the seen set starts over.
+    sessionSeenIds.clear();
     return { status: "missing" };
   }
 
@@ -527,8 +576,7 @@ export async function readSharedSourcesManifest(): Promise<SharedSourcesManifest
   }
 
   const lastUpdated = root.lastUpdated ?? new Date().toISOString();
-  lastObservedManifestVersion = lastUpdated;
-  hasObservedManifest = true;
+  rememberSeenIds(root.sources);
 
   return {
     status: "valid",
@@ -550,7 +598,7 @@ export async function readSharedSourcesManifest(): Promise<SharedSourcesManifest
  */
 export async function writeSharedSourcesManifest(
   manifest: SharedSourcesManifest,
-  options?: { preservedIds?: ReadonlySet<string> },
+  options?: SharedSourcesRewriteOptions,
 ): Promise<SharedSourcesManifestWriteResult> {
   const ownEntries = manifest.sources.map(normalizeSourceEntry);
   const sharedDir = getAgentNinjaSharedDirectoryPath();
@@ -568,7 +616,7 @@ export async function writeSharedSourcesManifest(
       }
 
       let rawEntries: unknown[] = [];
-      let onDiskLastUpdated: string | undefined;
+      let baseIds: ReadonlySet<string> | undefined;
       if (current.status === "read") {
         const root = parseManifestRoot(current.content);
         if (root.status === "rejected") {
@@ -578,16 +626,17 @@ export async function writeSharedSourcesManifest(
           return { status: "rejected", reason: root.reason };
         }
         rawEntries = root.sources;
-        onDiskLastUpdated = root.lastUpdated;
+        baseIds = new Set([...(options?.baseIds ?? []), ...sessionSeenIds]);
       }
 
-      const allowRemoval =
-        hasObservedManifest &&
-        onDiskLastUpdated === lastObservedManifestVersion;
       const mergedSources = mergeSourceEntriesForRewrite(
         rawEntries,
         ownEntries,
-        { allowRemoval, preservedIds: options?.preservedIds },
+        {
+          removedIds: options?.removedIds,
+          addedIds: options?.addedIds,
+          baseIds,
+        },
       );
       const lastUpdated = manifest.lastUpdated || new Date().toISOString();
 
@@ -625,9 +674,16 @@ export async function writeSharedSourcesManifest(
       await lease.assertStillOwned();
       await fs.rename(tempPath, filePath);
 
-      lastObservedManifestVersion = lastUpdated;
-      hasObservedManifest = true;
-      return { status: "written", lastUpdated };
+      const entryIds = mergedSources
+        .map(readRawEntryId)
+        .filter((id): id is string => !!id);
+      for (const id of options?.removedIds ?? []) {
+        sessionSeenIds.delete(id);
+      }
+      for (const id of entryIds) {
+        sessionSeenIds.add(id);
+      }
+      return { status: "written", lastUpdated, entryIds };
     });
   } catch (error) {
     // Sharing the store means another writer can take the lock away from us. That

@@ -16,6 +16,8 @@ export interface WorkspaceUpdateTarget {
   readonly sourceId?: string;
   /** An explicit single reinstall: stage upstream even when the baseline already matches it. */
   readonly repair?: boolean;
+  /** Upstream renamed this skill or the path now holds another one; never update without asking. */
+  readonly reassignedTo?: string;
 }
 
 /** Bytes must be verified against the candidate's saved and staged snapshots. */
@@ -58,6 +60,8 @@ export interface WorkspaceUpdateUiDependencies {
   ): Promise<"update" | "close">;
   /** Warn about uncertain sharing/sync and any saved edits that will be overwritten. */
   confirmSingle(candidate: WorkspaceSkillCandidate): Promise<boolean>;
+  /** Asked before preparing a reassigned target; without it such targets are skipped. */
+  confirmReassigned?(target: WorkspaceUpdateTarget): Promise<boolean>;
   prepare(target: WorkspaceUpdateTarget): Promise<WorkspaceSkillPrepareResult>;
   apply(
     candidate: WorkspaceSkillCandidate,
@@ -141,6 +145,13 @@ export async function presentWorkspaceSkillUpdates(
     let candidate: WorkspaceSkillCandidate | undefined;
     let consumed = false;
     try {
+      if (
+        target.reassignedTo &&
+        (mode === "bulk" || !(await ui.confirmReassigned?.(target)))
+      ) {
+        outcomes.push({ target, status: "skipped", reason: "reassigned" });
+        return;
+      }
       if ((await ui.guard(target.target)) !== "clean") {
         outcomes.push({ target, status: "skipped", reason: "dirty-or-unknown" });
         return;

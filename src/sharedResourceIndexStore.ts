@@ -7,7 +7,11 @@ import {
 } from "./customizationPaths";
 import { logger } from "./logger";
 import { messages } from "./i18n";
-import { applyRetiredSources, getRetiredSourceIds } from "./retiredSources";
+import {
+  applyRetiredSources,
+  readStoredIdSet,
+  REMOVED_SOURCE_IDS_KEY,
+} from "./retiredSources";
 import { buildSelfBeacon, RESOURCE_NINJA_KINDS } from "./coexistence";
 import {
   createEmptySharedResourceBuckets,
@@ -58,11 +62,33 @@ function getSharedIndexKinds(): ResourceKind[] {
 }
 
 /**
- * Set once this extension's own sources have reached `sources.json`. Before that,
- * the shared file cannot be read as a statement about sources it never saw.
+ * The source ids this extension last saw in `sources.json`. An id in here that is
+ * no longer in the file was removed by another writer and is not written back.
  */
-export const SHARED_SOURCES_MANIFEST_RECONCILED_KEY =
-  "resourceNinja.sharedSourcesManifestReconciled";
+export const SHARED_SOURCES_BASE_KEY = "resourceNinja.sharedSourcesBaseIds";
+
+/** Explicit removals not yet written to `sources.json` (for example a busy lock). */
+export const SHARED_SOURCES_PENDING_REMOVALS_KEY =
+  "resourceNinja.sharedSourcesPendingRemovals";
+
+export interface SourceRegistrationChanges {
+  /** Ids the user explicitly removed. */
+  removedSourceIds?: readonly string[];
+  /** Ids the user explicitly added. */
+  addedSourceIds?: readonly string[];
+}
+
+function readState(context: vscode.ExtensionContext, key: string): Set<string> {
+  return readStoredIdSet(context.globalState?.get(key));
+}
+
+async function writeState(
+  context: vscode.ExtensionContext,
+  key: string,
+  ids: ReadonlySet<string>,
+): Promise<void> {
+  await context.globalState?.update(key, [...ids].sort());
+}
 
 /** The rejection reason the user was last told about, so the notice cannot nag. */
 export const SHARED_STORE_REJECTION_NOTICE_KEYS = {
@@ -633,11 +659,21 @@ export async function bootstrapSharedResourceIndex(
 export async function syncSharedStoresFromSkillIndex(
   context: vscode.ExtensionContext,
   currentIndex: SkillIndex,
+  changes: SourceRegistrationChanges = {},
 ): Promise<void> {
   const config = vscode.workspace.getConfiguration("resourceNinja");
   const useSharedSourcesManifest =
     getConfiguredUseSharedSourcesManifest(config);
   const useSharedResourceIndex = getConfiguredUseSharedResourceIndex(config);
+
+  const removed = changes.removedSourceIds ?? [];
+  const added = new Set(changes.addedSourceIds ?? []);
+  const tombstones = readState(context, REMOVED_SOURCE_IDS_KEY);
+  if (removed.length > 0 || added.size > 0) {
+    removed.forEach((id) => tombstones.add(id));
+    added.forEach((id) => tombstones.delete(id));
+    await writeState(context, REMOVED_SOURCE_IDS_KEY, tombstones);
+  }
 
   if (!useSharedSourcesManifest && !useSharedResourceIndex) {
     return;
@@ -647,26 +683,48 @@ export async function syncSharedStoresFromSkillIndex(
   // the other down with it, because they report their status independently.
   if (useSharedSourcesManifest) {
     try {
+      const pending = readState(context, SHARED_SOURCES_PENDING_REMOVALS_KEY);
+      removed.forEach((id) => pending.add(id));
+      added.forEach((id) => pending.delete(id));
+      // Stored first so a refused write is retried by the next save.
+      if (removed.length > 0 || added.size > 0) {
+        await writeState(context, SHARED_SOURCES_PENDING_REMOVALS_KEY, pending);
+      }
       const manifest = {
         schemaVersion: 1 as const,
-        sources: currentIndex.sources.map(
-          (source) => ({ ...source }) as SourceEntry,
-        ),
+        sources: currentIndex.sources
+          .filter((source) => !pending.has(source.id))
+          .map((source) => ({ ...source }) as SourceEntry),
         lastUpdated: new Date().toISOString(),
         updatedBy: SELF_EXTENSION_ID,
       };
-      // Read before write to apply raw-preserving merge (A-6).
-      // Without this, concurrent writes to the shared manifest are lost.
-      // A retired source is gone from our view only, so it stays in the shared file
-      // for any writer that has not retired it yet.
+      const base = readState(context, SHARED_SOURCES_BASE_KEY);
+      // Read before write to apply raw-preserving merge (A-6). Entries we do not
+      // know stay in the file; only explicit removals are deleted.
       const writeResult = await writeSharedSourcesManifest(manifest, {
-        preservedIds: getRetiredSourceIds(currentIndex.retiredSources),
+        baseIds: new Set([...base, ...tombstones]),
+        removedIds: pending,
+        addedIds: added,
       });
       if (writeResult?.status === "written") {
-        await context.globalState.update(
-          SHARED_SOURCES_MANIFEST_RECONCILED_KEY,
-          true,
+        const ownIds = new Set(manifest.sources.map((source) => source.id));
+        // Ids another writer removed stay in the base while we still hold them,
+        // so the next save of a stale view cannot bring them back.
+        await writeState(
+          context,
+          SHARED_SOURCES_BASE_KEY,
+          new Set([
+            ...(writeResult.entryIds ?? []),
+            ...[...base].filter((id) => ownIds.has(id)),
+          ]),
         );
+        if (pending.size > 0) {
+          await writeState(
+            context,
+            SHARED_SOURCES_PENDING_REMOVALS_KEY,
+            new Set(),
+          );
+        }
       }
 
       await applySharedStoreRejectionNotice(
@@ -748,13 +806,14 @@ export function collectManifestEntryIds(
 /**
  * The manifest decides which sources exist, but a field the writer did not know
  * about must not clear the locally known value. Keeps repo identity intact when an
- * older extension shares the same store.
+ * older extension shares the same store. A local source the file does not list is
+ * dropped only when it was in the base, meaning another writer removed it.
  */
 export function mergeSharedManifestSources(
   localSources: Source[],
   manifestSources: SourceEntry[],
   manifestEntryIds: ReadonlySet<string>,
-  options?: { keepUnlistedLocalSources?: boolean },
+  options?: { baseIds?: ReadonlySet<string> },
 ): Source[] {
   const localSourcesById = new Map(
     localSources.map((source) => [source.id, source]),
@@ -779,24 +838,48 @@ export function mergeSharedManifestSources(
         (mergedSource as unknown as Record<string, unknown>)[key] = value;
       }
     }
+    // The sibling's scan time is not ours: adopting it would make our freshness
+    // check distrust the source and scan it again on every startup.
+    if (
+      local.lastIndexedAt &&
+      (!local.lastIndexedBy || local.lastIndexedBy === SELF_EXTENSION_ID) &&
+      incoming.lastIndexedBy !== SELF_EXTENSION_ID
+    ) {
+      mergedSource.lastIndexedAt = local.lastIndexedAt;
+      mergedSource.lastIndexedBy = local.lastIndexedBy;
+    }
     return mergedSource;
   });
 
   // An entry that is on disk but failed validation is unusable, not deleted.
   // Dropping the local source here would also persist the loss into the local index.
-  // Until our own sources have reached the shared file at least once, its silence
-  // says nothing about them either, so absence cannot mean removal yet.
   const mergedIds = new Set(merged.map((source) => source.id));
   for (const local of localSources) {
     if (mergedIds.has(local.id)) {
       continue;
     }
-    if (options?.keepUnlistedLocalSources || manifestEntryIds.has(local.id)) {
+    if (manifestEntryIds.has(local.id) || !options?.baseIds?.has(local.id)) {
       merged.push(local);
     }
   }
 
   return merged;
+}
+
+/** Skills and bundles of a dropped source would otherwise stay searchable. */
+function withoutSources(
+  index: SkillIndex,
+  sourceIds: ReadonlySet<string>,
+): SkillIndex {
+  if (sourceIds.size === 0) {
+    return index;
+  }
+  const bundles = index.bundles?.filter((b) => !sourceIds.has(b.source));
+  return {
+    ...index,
+    skills: getIndexResources(index).filter((s) => !sourceIds.has(s.source)),
+    bundles,
+  };
 }
 
 export async function loadSharedStoresIntoSkillIndex(
@@ -809,32 +892,52 @@ export async function loadSharedStoresIntoSkillIndex(
     getConfiguredUseSharedSourcesManifest(config);
   const useSharedResourceIndex = getConfiguredUseSharedResourceIndex(config);
   let nextIndex = currentIndex;
+  let droppedSourceIds: ReadonlySet<string> = new Set();
 
   if (useSharedSourcesManifest) {
-    const reconciled =
-      context.globalState.get<boolean>(
-        SHARED_SOURCES_MANIFEST_RECONCILED_KEY,
-      ) === true;
     const result = await readSharedSourcesManifest();
     if (result.status === "valid") {
-      nextIndex = {
-        ...nextIndex,
-        sources: mergeSharedManifestSources(
-          nextIndex.sources,
-          result.manifest.sources,
-          collectManifestEntryIds(result.rawEntries),
-          { keepUnlistedLocalSources: !reconciled },
-        ),
-      };
+      const fileIds = collectManifestEntryIds(result.rawEntries);
+      const pending = readState(context, SHARED_SOURCES_PENDING_REMOVALS_KEY);
+      const tombstones = readState(context, REMOVED_SOURCE_IDS_KEY);
+      const baseIds = new Set([
+        ...readState(context, SHARED_SOURCES_BASE_KEY),
+        ...tombstones,
+      ]);
+      const sources = mergeSharedManifestSources(
+        nextIndex.sources.filter((source) => !pending.has(source.id)),
+        result.manifest.sources.filter((source) => !pending.has(source.id)),
+        fileIds,
+        { baseIds },
+      );
+      const keptIds = new Set(sources.map((source) => source.id));
+      droppedSourceIds = new Set(
+        nextIndex.sources
+          .map((source) => source.id)
+          .filter((id) => !keptIds.has(id)),
+      );
+      nextIndex = withoutSources({ ...nextIndex, sources }, droppedSourceIds);
+
+      if (!options?.readOnly) {
+        droppedSourceIds.forEach((id) => tombstones.add(id));
+        fileIds.forEach((id) => {
+          if (!pending.has(id)) {
+            tombstones.delete(id);
+          }
+        });
+        await writeState(context, REMOVED_SOURCE_IDS_KEY, tombstones);
+        await writeState(context, SHARED_SOURCES_BASE_KEY, fileIds);
+      }
     } else if (result.status === "missing" && !options?.readOnly) {
       try {
         const writeResult = await bootstrapSharedSourcesManifest(
           currentIndex.sources.map((source) => ({ ...source })),
         );
         if (writeResult.status === "written") {
-          await context.globalState.update(
-            SHARED_SOURCES_MANIFEST_RECONCILED_KEY,
-            true,
+          await writeState(
+            context,
+            SHARED_SOURCES_BASE_KEY,
+            new Set(writeResult.entryIds ?? []),
           );
         }
         await applySharedStoreRejectionNotice(
@@ -864,7 +967,10 @@ export async function loadSharedStoresIntoSkillIndex(
   if (useSharedResourceIndex) {
     const result = await readSharedResourceIndexResult();
     if (result.status === "valid") {
-      nextIndex = applySharedResourceIndexToSkillIndex(nextIndex, result.index);
+      nextIndex = withoutSources(
+        applySharedResourceIndexToSkillIndex(nextIndex, result.index),
+        droppedSourceIds,
+      );
     } else if (result.status === "missing" && !options?.readOnly) {
       try {
         const writeResult = await bootstrapSharedResourceIndex(nextIndex);
@@ -908,6 +1014,8 @@ export interface RateLimitResumeRecord {
   attempts: number;
   claimedBy?: string;
   claimedAt?: string;
+  /** `manual` runs were started by the user; anything else is an automatic stale update. */
+  origin?: "manual" | "stale";
 }
 
 /** One primary window plus margin; anything further out is a corrupt record. */
@@ -989,6 +1097,9 @@ export function normalizeRateLimitResumeRecord(
         : 0,
     claimedBy: readBoundedField(record.claimedBy),
     claimedAt: readBoundedField(record.claimedAt),
+    ...(record.origin === "manual" || record.origin === "stale"
+      ? { origin: record.origin }
+      : {}),
   };
 }
 

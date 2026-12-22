@@ -31,7 +31,7 @@ test("local and reinstall-disabled skills are excluded from index-missing checks
   );
   assert.match(
     extensionSource,
-    /return installedMeta\s*\.filter\(\(meta\) => isIndexTrackedInstalledSkill\(meta\)\)/,
+    /installedMeta\.filter\(\s*\(meta\) =>\s*isIndexTrackedInstalledSkill\(meta\) &&/,
   );
 });
 
@@ -50,7 +50,7 @@ test("indexed install lookup does not replace a recorded path by name", () => {
   );
   assert.match(
     extensionSource,
-    /const skill = findIndexedSkillForInstalledMeta\(index, item\.meta\);/,
+    /const skill = findIndexedSkillForInstalledMeta\(\s*recoveredIndex,\s*item\.meta,\s*\);/,
     "multiple reinstall must use the same path identity check",
   );
   const singleReinstall = extensionSource.slice(
@@ -118,11 +118,14 @@ test("indexed install lookup distinguishes old and renamed paths", () => {
   );
 });
 
-test("startup and bulk reinstall paths share the same missing-skill collector", () => {
+test("startup and bulk reinstall paths share the same missing-resource classifier", () => {
   const occurrences =
-    extensionSource.match(/collectMissingIndexedInstalledSkills\(/g)?.length ||
-    0;
-  assert.ok(occurrences >= 2, "Expected missing-skill collector to be reused");
+    extensionSource.match(/await classifyMissingResources\(/g)?.length || 0;
+  assert.ok(occurrences >= 2, "Expected the classifier to be reused");
+  assert.match(
+    extensionSource,
+    /isIndexTrackedInstalledSkill\(meta\) &&\s*!findIndexedSkillForInstalledMeta\(index, meta\)/,
+  );
 });
 
 test("upgrade remote-skill count excludes local skills and requires remotePath", () => {

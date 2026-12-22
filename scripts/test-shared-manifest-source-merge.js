@@ -255,11 +255,12 @@ test("a local source whose entry is on disk but unusable is not dropped", () => 
   );
 });
 
-test("a source genuinely absent from the shared file is still removed", () => {
+test("sibling removal propagates: a base id gone from the file is dropped", () => {
   const merged = store.mergeSharedManifestSources(
     [makeSource("kept"), makeSource("removed-elsewhere")],
     [makeSource("kept")],
     new Set(["kept"]),
+    { baseIds: new Set(["kept", "removed-elsewhere"]) },
   );
 
   assert.deepStrictEqual(
@@ -269,14 +270,14 @@ test("a source genuinely absent from the shared file is still removed", () => {
   );
 });
 
-test("before the first reconciliation the shared file cannot delete a local source", () => {
+test("a local source the file never listed is kept", () => {
   // Sharing is off by default, so sources added while it was off never reached
-  // the shared file. Turning sharing on must not read that silence as a removal.
+  // the shared file. That silence is not a removal.
   const merged = store.mergeSharedManifestSources(
     [makeSource("added-while-sharing-was-off"), makeSource("shared")],
     [makeSource("shared")],
     new Set(["shared"]),
-    { keepUnlistedLocalSources: true },
+    { baseIds: new Set(["shared"]) },
   );
 
   assert.deepStrictEqual(merged.map((source) => source.id).sort(), [
@@ -285,18 +286,39 @@ test("before the first reconciliation the shared file cannot delete a local sour
   ]);
 });
 
-test("after reconciliation the shared file is authoritative again", () => {
+test("without a base the union is kept", () => {
   const merged = store.mergeSharedManifestSources(
-    [makeSource("removed-elsewhere"), makeSource("shared")],
-    [makeSource("shared")],
-    new Set(["shared"]),
-    { keepUnlistedLocalSources: false },
+    [makeSource("local-only"), makeSource("shared")],
+    [makeSource("shared"), makeSource("sibling-added")],
+    new Set(["shared", "sibling-added"]),
   );
 
-  assert.deepStrictEqual(
-    merged.map((source) => source.id),
-    ["shared"],
+  assert.deepStrictEqual(merged.map((source) => source.id).sort(), [
+    "local-only",
+    "shared",
+    "sibling-added",
+  ]);
+});
+
+test("the sibling's scan time does not replace our own", () => {
+  const merged = store.mergeSharedManifestSources(
+    [
+      makeSource("shared", {
+        lastIndexedAt: "2026-12-01T00:00:00.000Z",
+        lastIndexedBy: "test.extension",
+      }),
+    ],
+    [
+      makeSource("shared", {
+        lastIndexedAt: "2026-10-01T00:00:00.000Z",
+        lastIndexedBy: "yamapan.agent-skill-ninja",
+      }),
+    ],
+    new Set(["shared"]),
   );
+
+  assert.strictEqual(merged[0].lastIndexedAt, "2026-12-01T00:00:00.000Z");
+  assert.strictEqual(merged[0].lastIndexedBy, "test.extension");
 });
 
 test("a rejected entry is restored with its local values, not the raw ones", () => {
@@ -634,7 +656,7 @@ test("a rejected sources bootstrap never marks reconciliation complete", async (
       categories: [],
     });
     assert.strictEqual(
-      context.globalState.get(store.SHARED_SOURCES_MANIFEST_RECONCILED_KEY),
+      context.globalState.get(store.SHARED_SOURCES_BASE_KEY),
       undefined,
     );
   } finally {
@@ -666,7 +688,7 @@ test("read-only loading does not bootstrap missing shared stores and rejects unr
   try {
     await readOnlyStore.loadSharedStoresIntoSkillIndex(context, index, { readOnly: true });
     assert.strictEqual(bootstrapCalls, 0);
-    assert.strictEqual(context.globalState.get(readOnlyStore.SHARED_SOURCES_MANIFEST_RECONCILED_KEY), undefined);
+    assert.strictEqual(context.globalState.get(readOnlyStore.SHARED_SOURCES_BASE_KEY), undefined);
     stubs["./sharedSourcesManifestStore"].readSharedSourcesManifest = async () => ({ status: "rejected", reason: "invalid" });
     await assert.rejects(
       readOnlyStore.loadSharedStoresIntoSkillIndex(context, index, { readOnly: true }),
@@ -1081,6 +1103,94 @@ test("reference notes survive the shared index and leave no trace when absent", 
     "an index without reference notes must not gain a new key",
   );
   fs.rmSync(sharedIndexPath, { force: true });
+});
+
+test("shared sources round trip: additions survive, removals propagate", async () => {
+  const manifestStore = requireTypeScriptModule(
+    path.join(srcDir, "sharedSourcesManifestStore.ts"),
+    {
+      vscode: vscodeStub,
+      "./sharedManifest": sharedManifest,
+      "./sharedStoreLock": storeStubs()["./sharedStoreLock"],
+      "./coexistence": { SELF_EXTENSION_ID: "test.extension" },
+      "./logger": storeStubs()["./logger"],
+      "./gitHubRefSafety": requireTypeScriptModule(
+        path.join(srcDir, "gitHubRefSafety.ts"),
+      ),
+    },
+  );
+  const stubs = storeStubs();
+  stubs["./sharedSourcesManifestStore"] = manifestStore;
+  const flowStore = requireTypeScriptModule(
+    path.join(srcDir, "sharedResourceIndexStore.ts"),
+    stubs,
+  );
+  const manifestPath = path.join(sharedDir, "sources.json");
+  const writeSibling = (ids) => {
+    fs.mkdirSync(sharedDir, { recursive: true });
+    fs.writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        sources: ids.map((id) => makeSource(id)),
+        lastUpdated: new Date().toISOString(),
+        updatedBy: "sibling.extension",
+      }),
+    );
+  };
+  const fileIds = () =>
+    JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+      .sources.map((source) => source.id)
+      .sort();
+  const index = (ids) => ({
+    version: "1.0.0",
+    lastUpdated: "2026-12-01",
+    sources: ids.map((id) => makeSource(id)),
+    skills: ids.map((id) => ({ name: id, source: id, path: `skills/${id}` })),
+    categories: [],
+  });
+  const context = makeContext();
+  useSharedResourceIndex = false;
+  try {
+    writeSibling(["a"]);
+    let loaded = await flowStore.loadSharedStoresIntoSkillIndex(
+      context,
+      index(["a", "mine"]),
+    );
+    assert.deepStrictEqual(loaded.sources.map((s) => s.id).sort(), ["a", "mine"]);
+    await flowStore.syncSharedStoresFromSkillIndex(context, loaded);
+    assert.deepStrictEqual(fileIds(), ["a", "mine"]);
+
+    // sibling-added source survives a save from a view that never loaded it
+    writeSibling(["a", "mine", "sibling"]);
+    await flowStore.syncSharedStoresFromSkillIndex(context, loaded);
+    assert.deepStrictEqual(fileIds(), ["a", "mine", "sibling"]);
+
+    // sibling removal propagates: dropped on load and never written back
+    loaded = await flowStore.loadSharedStoresIntoSkillIndex(context, loaded);
+    writeSibling(["a", "sibling"]);
+    const reloaded = await flowStore.loadSharedStoresIntoSkillIndex(
+      context,
+      index(["a", "mine", "sibling"]),
+    );
+    assert.deepStrictEqual(reloaded.sources.map((s) => s.id).sort(), ["a", "sibling"]);
+    assert.ok(reloaded.skills.every((s) => s.source !== "mine"));
+    await flowStore.syncSharedStoresFromSkillIndex(context, index(["a", "mine", "sibling"]));
+    assert.deepStrictEqual(fileIds(), ["a", "sibling"]);
+
+    // only an explicit removal deletes, and an explicit add brings it back
+    await flowStore.syncSharedStoresFromSkillIndex(context, index(["sibling"]), {
+      removedSourceIds: ["a"],
+    });
+    assert.deepStrictEqual(fileIds(), ["sibling"]);
+    await flowStore.syncSharedStoresFromSkillIndex(context, index(["sibling", "mine"]), {
+      addedSourceIds: ["mine"],
+    });
+    assert.deepStrictEqual(fileIds(), ["mine", "sibling"]);
+  } finally {
+    useSharedResourceIndex = true;
+    fs.rmSync(manifestPath, { force: true });
+  }
 });
 
 async function main() {

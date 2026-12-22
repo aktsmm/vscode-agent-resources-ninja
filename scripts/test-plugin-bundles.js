@@ -129,7 +129,6 @@ for (const source of [
   "microsoft-azure-skills",
   "aws-agent-plugins",
   "elastic-agent-skills",
-  "anthropic-claude-code",
   "compound-engineering",
 ]) {
   const pluginResources = index.skills.filter(

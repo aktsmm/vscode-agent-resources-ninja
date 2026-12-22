@@ -225,27 +225,24 @@ test("a retired id kept in the shared file survives our rewrite", () => {
       description: "",
     },
     {
-      id: "gone",
-      name: "Gone",
-      url: "https://github.com/a/gone",
+      id: "sibling",
+      name: "Sibling",
+      url: "https://github.com/a/sibling",
       type: "official",
       description: "",
     },
   ];
   const own = [raw[0]];
 
-  const merged = manifestStore.mergeSourceEntriesForRewrite(raw, own, {
-    allowRemoval: true,
-    preservedIds: new Set(["old"]),
-  });
+  const merged = manifestStore.mergeSourceEntriesForRewrite(raw, own, {});
 
   assert.deepStrictEqual(
     merged.map((entry) => entry.id),
-    ["keep", "old"],
+    ["keep", "old", "sibling"],
   );
 });
 
-test("without a preserved id the removal still applies", () => {
+test("only an explicit removal deletes an entry", () => {
   const raw = [
     {
       id: "keep",
@@ -263,7 +260,7 @@ test("without a preserved id the removal still applies", () => {
     },
   ];
   const merged = manifestStore.mergeSourceEntriesForRewrite(raw, [raw[0]], {
-    allowRemoval: true,
+    removedIds: new Set(["old"]),
   });
 
   assert.deepStrictEqual(

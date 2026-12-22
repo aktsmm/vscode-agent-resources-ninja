@@ -486,10 +486,7 @@ test("the startup refresh and the shared stores use these rules", () => {
     store,
     /applyRetiredSources\(nextIndex, currentIndex\.retiredSources\)/,
   );
-  assert.match(
-    store,
-    /preservedIds: getRetiredSourceIds\(currentIndex\.retiredSources\)/,
-  );
+  assert.match(store, /removedIds: pending/);
 });
 
 console.log("\nAll source index failure tests passed.");

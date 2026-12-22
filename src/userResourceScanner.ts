@@ -103,6 +103,8 @@ export interface UserResource {
   metadataStatus?: "unreadable" | "invalid";
   lifecycleLabel?: string;
   lifecycleTooltipLines?: string[];
+  installedAt?: string;
+  sourceRevision?: unknown;
 }
 
 interface ResourceInstallMeta extends Record<string, unknown> {
@@ -119,6 +121,8 @@ interface ResourceInstallMeta extends Record<string, unknown> {
   pluginRoot?: string;
   pluginManifestPath?: string;
   pluginManifestKind?: string;
+  installedAt?: unknown;
+  sourceRevision?: unknown;
 }
 
 interface CollectResourceFilesOptions {
@@ -890,6 +894,20 @@ async function readResourceInstallMetadata(
   return result;
 }
 
+async function readResourceText(fileUri: vscode.Uri): Promise<string> {
+  // An open document may hold unsaved edits; otherwise read the file without
+  // opening a document for every scanned resource.
+  const open = vscode.workspace.textDocuments?.find(
+    (document) => document.uri.toString() === fileUri.toString(),
+  );
+  if (open) {
+    return open.getText();
+  }
+  return new TextDecoder().decode(
+    await vscode.workspace.fs.readFile(fileUri),
+  );
+}
+
 async function parseResourceFile(
   fileUri: vscode.Uri,
   root: UserResourceRoot,
@@ -921,8 +939,9 @@ async function parseResourceFile(
   let description = "";
   let bodyText = "";
   try {
-    const document = await vscode.workspace.openTextDocument(fileUri);
-    const text = document.getText().replace(/\r\n/g, "\n");
+    const text = (await readResourceText(fileUri))
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n/g, "\n");
     bodyText = text;
     const frontmatterMatch = text.match(/^---\n([\s\S]*?)\n---/);
     if (frontmatterMatch) {
@@ -960,6 +979,11 @@ async function parseResourceFile(
       : getDefaultResourceCategories(kind),
     relativePath: normalizedDetectionPath,
     remotePath: installMeta?.remotePath,
+    installedAt:
+      typeof installMeta?.installedAt === "string"
+        ? installMeta.installedAt
+        : undefined,
+    sourceRevision: installMeta?.sourceRevision,
     invocation:
       kind === "skill" && bodyText
         ? readSkillInvocationFromText(bodyText)
@@ -1001,6 +1025,8 @@ export function getUserResourceRootUris(
   return getKnownRoots(workspaceUri, false, true).map((root) => root.uri);
 }
 
+const PARSE_CONCURRENCY = 16;
+
 export async function scanUserResources(
   workspaceUri?: vscode.Uri,
   includeBuiltInResources: boolean = false,
@@ -1030,14 +1056,25 @@ export async function scanUserResources(
         topLevelDirectoryAllowlist: root.topLevelDirectoryAllowlist,
       },
     );
-    for (const file of files) {
+    const unseen = files.filter((file) => {
       const key = file.fsPath.toLowerCase();
       if (seenPaths.has(key)) {
-        continue;
+        return false;
       }
       seenPaths.add(key);
-
-      const resource = await parseResourceFile(file, root);
+      return true;
+    });
+    const parsed: (UserResource | undefined)[] = [];
+    for (let start = 0; start < unseen.length; start += PARSE_CONCURRENCY) {
+      parsed.push(
+        ...(await Promise.all(
+          unseen
+            .slice(start, start + PARSE_CONCURRENCY)
+            .map((file) => parseResourceFile(file, root)),
+        )),
+      );
+    }
+    for (const resource of parsed) {
       if (resource) {
         if (resource.isBuiltIn && !includeBuiltInResources) {
           continue;

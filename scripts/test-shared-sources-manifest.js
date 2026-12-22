@@ -573,7 +573,7 @@ test("an entry we cannot validate is kept on disk but never used", async () => {
   assert.strictEqual(kept.url, "ftp://example.com/nope");
 });
 
-test("a local removal propagates only while our view is current", async () => {
+test("only an explicit removal deletes an entry from the shared file", async () => {
   resetStore();
   writeRawManifest({
     schemaVersion: 1,
@@ -583,38 +583,66 @@ test("a local removal propagates only while our view is current", async () => {
   });
 
   await store.readSharedSourcesManifest();
-  await store.writeSharedSourcesManifest({
+  const own = {
     schemaVersion: 1,
     sources: [source],
     lastUpdated: "2026-06-24T12:09:00.000Z",
     updatedBy: SELF_ID,
+  };
+  await store.writeSharedSourcesManifest(own);
+  assert.deepStrictEqual(
+    readRawManifest().sources.map((entry) => entry.id),
+    ["source-a", "source-b"],
+    "an entry our view lacks is not a removal",
+  );
+
+  await store.writeSharedSourcesManifest(own, {
+    removedIds: new Set(["source-b"]),
   });
   assert.deepStrictEqual(
     readRawManifest().sources.map((entry) => entry.id),
     ["source-a"],
-    "removing a source locally must reach the shared manifest",
   );
+});
 
-  // A sibling writes after our last read, so an id we do not know about is not
-  // proof that we removed it.
+test("a source removed by another writer is not re-added by a stale view", async () => {
+  resetStore();
+  const sourceB = { ...source, id: "source-b", name: "Source B" };
   writeRawManifest({
     schemaVersion: 1,
-    sources: [source, { ...source, id: "source-c", name: "Source C" }],
+    sources: [source, sourceB],
     lastUpdated: "2026-06-24T12:10:00.000Z",
-    updatedBy: SIBLING_ID,
+    updatedBy: SELF_ID,
   });
-  await store.writeSharedSourcesManifest({
+  await store.readSharedSourcesManifest();
+  writeRawManifest({
     schemaVersion: 1,
     sources: [source],
     lastUpdated: "2026-06-24T12:11:00.000Z",
+    updatedBy: SIBLING_ID,
+  });
+
+  const own = {
+    schemaVersion: 1,
+    sources: [source, sourceB],
+    lastUpdated: "2026-06-24T12:12:00.000Z",
     updatedBy: SELF_ID,
+  };
+  await store.writeSharedSourcesManifest(own);
+  assert.deepStrictEqual(
+    readRawManifest().sources.map((entry) => entry.id),
+    ["source-a"],
+  );
+
+  await store.writeSharedSourcesManifest(own, {
+    addedIds: new Set(["source-b"]),
   });
   assert.deepStrictEqual(
     readRawManifest()
       .sources.map((entry) => entry.id)
       .sort(),
-    ["source-a", "source-c"],
-    "a source added since our last read must not be treated as a local removal",
+    ["source-a", "source-b"],
+    "an explicit add is not treated as a stale view",
   );
 });
 
