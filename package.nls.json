@@ -8,6 +8,7 @@
   "chatParticipant.command.list.description": "List workspace resources",
   "chatParticipant.command.recommend.description": "Recommend resources for current project",
   "command.search": "Search Resources",
+  "command.searchInstalled": "Search Installed Resources",
   "command.install": "Install Resource",
   "command.installPluginInCopilotCli": "Install Agent Plugin in Copilot CLI",
   "command.uninstallPluginFromCopilotCli": "Uninstall Agent Plugin from Copilot CLI",

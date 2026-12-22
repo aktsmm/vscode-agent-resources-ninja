@@ -385,6 +385,7 @@ test("README marketplace identity matches package metadata", () => {
 test("README command palette labels stay in sync with localized command titles", () => {
   const commandKeys = [
     "command.search",
+    "command.searchInstalled",
     "command.updateIndex",
     "command.webSearch",
     "command.addSource",

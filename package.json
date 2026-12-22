@@ -497,6 +497,12 @@
         "icon": "$(search)"
       },
       {
+        "command": "resourceNinja.searchInstalled",
+        "title": "%command.searchInstalled%",
+        "category": "Agent Resources Ninja",
+        "icon": "$(search)"
+      },
+      {
         "command": "resourceNinja.install",
         "title": "%command.install%",
         "category": "Agent Resources Ninja",
@@ -1099,6 +1105,16 @@
         }
       ],
       "view/title": [
+        {
+          "command": "resourceNinja.searchInstalled",
+          "when": "view == resourceNinja.installedView",
+          "group": "navigation@0"
+        },
+        {
+          "command": "resourceNinja.searchInstalled",
+          "when": "view == resourceNinja.userResourcesView",
+          "group": "navigation@0"
+        },
         {
           "command": "resourceNinja.openInstructionFile",
           "when": "view == resourceNinja.installedView",

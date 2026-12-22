@@ -47,9 +47,8 @@ function test(name, fn) {
   }
 }
 
-const { searchSkills } = requireTypeScriptModule(
-  path.join(__dirname, "..", "src", "skillSearch.ts"),
-  {
+const { searchSkills, searchInstalledResources, toInstalledSearchEntries } =
+  requireTypeScriptModule(path.join(__dirname, "..", "src", "skillSearch.ts"), {
     vscode: {},
     "./i18n": {
       isJapanese: () => false,
@@ -67,8 +66,7 @@ const { searchSkills } = requireTypeScriptModule(
       getResourceKindIcon: (kind) => kind,
       getResourceKindLabel: (kind) => kind,
     },
-  },
-);
+  });
 
 const index = {
   sources: [
@@ -338,6 +336,107 @@ test("a wholly unusable index returns no results", () => {
   assert.deepStrictEqual(searchSkills({}, ""), []);
   assert.deepStrictEqual(searchSkills({ sources: 42, skills: "x" }, ""), []);
   assert.deepStrictEqual(searchSkills({ skills: [null] }, ""), []);
+});
+
+test("installed search covers workspace and user resources of every kind", () => {
+  const entries = toInstalledSearchEntries(
+    [
+      {
+        name: "pr-review",
+        description: "Review pull requests",
+        relativePath: ".github/skills/pr-review/SKILL.md",
+        fullPath: "C:\\repo\\.github\\skills\\pr-review\\SKILL.md",
+        source: "unknown",
+        invocation: "explicitOnly",
+      },
+    ],
+    [
+      {
+        kind: "agent",
+        name: "planner",
+        description: "Plan work",
+        source: "community-source",
+        categories: [],
+        relativePath: "agents/planner.agent.md",
+        fullPath: "C:\\home\\.copilot\\agents\\planner.agent.md",
+        scope: "globalHome",
+        scopeLabel: "~/.copilot",
+        tool: "GitHub Copilot",
+      },
+      {
+        kind: "hook",
+        name: "guard",
+        description: "",
+        categories: [],
+        relativePath: "hooks/guard.json",
+        fullPath: "C:\\ext\\hooks\\guard.json",
+        scope: "extension",
+        scopeLabel: "Extensions",
+        tool: "publisher.ext",
+      },
+      // Same file as the workspace entry, reported again by the user scan.
+      {
+        kind: "skill",
+        name: "pr-review",
+        description: "Review pull requests",
+        categories: [],
+        relativePath: "pr-review/SKILL.md",
+        fullPath: "C:/repo/.github/skills/pr-review/SKILL.md",
+        scope: "globalHome",
+        scopeLabel: "~/.copilot",
+        tool: "GitHub Copilot",
+      },
+    ],
+  );
+  const all = searchInstalledResources(entries, "");
+  assert.deepStrictEqual(
+    all.map((item) => item.entry.resource.name),
+    ["guard", "planner", "pr-review"],
+  );
+  assert.ok(all.every((item) => item.alwaysShow));
+  const byName = searchInstalledResources(entries, "pr-review");
+  assert.match(byName[0].description, /^skill · Workspace · /);
+  assert.match(byName[0].detail, /^\.github\/skills\/pr-review\/SKILL\.md — /);
+  const bySource = searchInstalledResources(entries, "community-source");
+  assert.strictEqual(bySource.length, 1);
+  assert.strictEqual(
+    bySource[0].description,
+    "agent · ~/.copilot · community-source",
+  );
+  assert.strictEqual(
+    searchInstalledResources(entries, "plan work")[0].entry.resource.name,
+    "planner",
+  );
+  assert.match(
+    searchInstalledResources(entries, "guard")[0].description,
+    /hook · Extension · publisher\.ext/,
+  );
+  assert.deepStrictEqual(searchInstalledResources(entries, "nothing-here"), []);
+});
+
+test("installed search is not capped like the remote search", () => {
+  const many = Array.from({ length: 130 }, (_, i) => ({
+    name: `skill-${i}`,
+    description: "",
+    relativePath: `skills/skill-${i}`,
+    fullPath: `/ws/skills/skill-${i}/SKILL.md`,
+  }));
+  const entries = toInstalledSearchEntries(many, []);
+  assert.strictEqual(searchInstalledResources(entries, "").length, 130);
+  assert.strictEqual(searchInstalledResources(entries, "skill").length, 130);
+});
+
+test("both installed views offer the installed search", () => {
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"),
+  );
+  const views = manifest.contributes.menus["view/title"]
+    .filter((menu) => menu.command === "resourceNinja.searchInstalled")
+    .map((menu) => menu.when);
+  assert.deepStrictEqual(views, [
+    "view == resourceNinja.installedView",
+    "view == resourceNinja.userResourcesView",
+  ]);
 });
 
 console.log("RESULT=PASS");

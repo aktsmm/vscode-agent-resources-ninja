@@ -72,6 +72,7 @@ Managed output follows a ref-first model by default: keep **Use Ref Output** on 
 - Search results with descriptions & category tags
 - Star counts & organization badges
 - Install / Preview / Favorite directly from search results
+- **Search Installed Resources** - The search button on the workspace and User / Global views finds any installed resource by name, description, or source, shows its kind and location, and opens or previews it
 
 ### 📦 Install & Manage
 
@@ -295,6 +296,7 @@ When the install fails you can pick **Reinstall**, **Update Index** (the indexed
 | Command                                                               | Description                                                                    |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `Agent Resources Ninja: Search Resources`                             | Search and install resources                                                   |
+| `Agent Resources Ninja: Search Installed Resources`                   | Search installed resources, then open or preview                               |
 | `Agent Resources Ninja: Update Index`                                 | Update index from all sources                                                  |
 | `Agent Resources Ninja: Search on GitHub`                             | Search resources on GitHub                                                     |
 | `Agent Resources Ninja: Add Source Repository`                        | Add new source repository                                                      |

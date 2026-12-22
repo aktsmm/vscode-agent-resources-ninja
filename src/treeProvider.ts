@@ -330,6 +330,15 @@ export class WorkspaceSkillsProvider implements vscode.TreeDataProvider<SkillTre
     this._onDidChangeTreeData.fire();
   }
 
+  /** ビューの絞り込みに関係なく、ビューが扱う全リソース。未読み込みなら読み込む。 */
+  async getCurrentResources(): Promise<WorkspaceSkill[]> {
+    if (this.workspaceUri && !this.hasLoaded) {
+      await this.loadWorkspaceSkills();
+      this.hasLoaded = true;
+    }
+    return this.workspaceSkills;
+  }
+
   /** ビューの絞り込み・並べ替えを適用した一覧。元の `workspaceSkills` は変更しない。 */
   private getVisibleSkills(): WorkspaceSkill[] {
     const { filter, sort } = getSkillViewOptions("local");

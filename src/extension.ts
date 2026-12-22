@@ -27,7 +27,14 @@ import {
   getInvocationLabelText,
   normalizeSkillInvocation,
 } from "./skillInvocationMode";
-import { searchSkills, SkillQuickPickItem } from "./skillSearch";
+import {
+  InstalledQuickPickItem,
+  InstalledSearchEntry,
+  searchInstalledResources,
+  searchSkills,
+  SkillQuickPickItem,
+  toInstalledSearchEntries,
+} from "./skillSearch";
 import {
   initializeGitHubAuth,
   migrateConfiguredGitHubTokenToSecretStorage,
@@ -7915,6 +7922,97 @@ export async function activate(
     },
   );
 
+  // Command: Search installed resources (workspace + user / global)
+  const searchInstalledCmd = vscode.commands.registerCommand(
+    "resourceNinja.searchInstalled",
+    async () => {
+      const quickPick =
+        vscode.window.createQuickPick<InstalledQuickPickItem>();
+      quickPick.title = isJapanese()
+        ? "インストール済みリソースを検索"
+        : "Search Installed Resources";
+      quickPick.placeholder = isJapanese()
+        ? "名前・説明・ソースで検索"
+        : "Search by name, description, or source";
+      quickPick.busy = true;
+      let hidden = false;
+      let entries: InstalledSearchEntry[] | undefined;
+
+      quickPick.onDidChangeValue((value) => {
+        if (entries) {
+          quickPick.items = searchInstalledResources(entries, value);
+        }
+      });
+      quickPick.onDidAccept(async () => {
+        const selected = quickPick.selectedItems[0];
+        if (!selected) {
+          return;
+        }
+        quickPick.hide();
+        const { fullPath, resource } = selected.entry;
+        const uri = vscode.Uri.file(fullPath);
+        let action: "open" | "preview" | undefined = "open";
+        if (/\.(md|mdc|markdown)$/i.test(fullPath)) {
+          const choice = await vscode.window.showQuickPick(
+            [
+              {
+                label: `$(go-to-file) ${isJapanese() ? "開く" : "Open"}`,
+                value: "open" as const,
+              },
+              {
+                label: `$(eye) ${messages.actionPreview()}`,
+                value: "preview" as const,
+              },
+            ],
+            { placeHolder: resource.name },
+          );
+          action = choice?.value;
+        }
+        if (action) {
+          await vscode.commands.executeCommand(
+            action === "preview" ? "markdown.showPreview" : "vscode.open",
+            uri,
+          );
+        }
+      });
+      quickPick.onDidHide(() => {
+        hidden = true;
+        quickPick.dispose();
+      });
+      quickPick.show();
+
+      try {
+        const found = toInstalledSearchEntries(
+          await workspaceProvider.getCurrentResources(),
+          await userResourcesProvider.getCurrentResources(),
+        );
+        if (hidden) {
+          return;
+        }
+        if (found.length === 0) {
+          quickPick.hide();
+          vscode.window.showInformationMessage(
+            isJapanese()
+              ? "インストール済みのリソースがありません"
+              : "No installed resources found",
+          );
+          return;
+        }
+        entries = found;
+        quickPick.items = searchInstalledResources(entries, quickPick.value);
+        quickPick.busy = false;
+      } catch (error) {
+        quickPick.hide();
+        const reason = error instanceof Error ? error.message : String(error);
+        vscode.window.showErrorMessage(
+          isJapanese()
+            ? `インストール済みリソースを読み込めませんでした: ${reason}`
+            : `Could not load installed resources: ${reason}`,
+        );
+      }
+    },
+  );
+
   // Command: Install skill
   const installCmd = vscode.commands.registerCommand(
     "resourceNinja.install",
@@ -12744,6 +12842,7 @@ ${fileUri.fsPath}`,
 
   context.subscriptions.push(
     searchCmd,
+    searchInstalledCmd,
     installCmd,
     installDefaultCmd,
     installPluginInCopilotCliCmd,

@@ -20,6 +20,8 @@ import {
   getInvocationLabelText,
   normalizeSkillInvocation,
 } from "./skillInvocationMode";
+import type { WorkspaceSkill } from "./treeProvider";
+import type { UserResource } from "./userResourceScanner";
 
 // QuickPick用のアイテム型
 export interface SkillQuickPickItem extends vscode.QuickPickItem {
@@ -244,6 +246,116 @@ function skillToQuickPickItem(
     }${isDuplicate ? `\n${isJa ? "Source" : "Source"}: ${skill.source} · Path: ${skill.path}` : ""}`,
     skill: skill,
   };
+}
+
+export interface InstalledSearchEntry {
+  resource: Skill;
+  fullPath: string;
+  location: string;
+}
+
+export interface InstalledQuickPickItem extends vscode.QuickPickItem {
+  entry: InstalledSearchEntry;
+}
+
+/** 両方のインストール済みビューの内容を 1 つの検索対象にまとめる。同じファイルはワークスペース側を残す。 */
+export function toInstalledSearchEntries(
+  workspaceResources: readonly WorkspaceSkill[],
+  userResources: readonly UserResource[],
+): InstalledSearchEntry[] {
+  const isJa = isJapanese();
+  const entries = new Map<string, InstalledSearchEntry>();
+  const add = (
+    resource: Omit<Skill, "source" | "categories" | "path"> & {
+      source?: string;
+      categories?: string[];
+      relativePath: string;
+      fullPath: string;
+    },
+    location: string,
+  ): void => {
+    let key = resource.fullPath.replace(/\\/g, "/");
+    if (process.platform === "win32") key = key.toLowerCase();
+    if (entries.has(key)) return;
+    entries.set(key, {
+      resource: {
+        kind: resource.kind,
+        name: resource.name,
+        description: resource.description || "",
+        description_ja: resource.description_ja,
+        invocation: resource.invocation,
+        source:
+          resource.source && resource.source !== "unknown"
+            ? resource.source
+            : "local",
+        categories: resource.categories || [],
+        path: resource.relativePath,
+      },
+      fullPath: resource.fullPath,
+      location,
+    });
+  };
+
+  for (const resource of workspaceResources) {
+    add(resource, isJa ? "ワークスペース" : "Workspace");
+  }
+  for (const resource of userResources) {
+    const location = resource.isBuiltIn
+      ? `${isJa ? "組み込み" : "Built-in"} · ${resource.tool}`
+      : resource.scope === "extension"
+        ? `${isJa ? "拡張同梱" : "Extension"} · ${resource.tool}`
+        : resource.scopeLabel;
+    add(resource, location);
+  }
+  return [...entries.values()];
+}
+
+/** リモート検索と同じスコアで、インストール済みリソースを検索する。件数は打ち切らない。 */
+export function searchInstalledResources(
+  entries: readonly InstalledSearchEntry[],
+  query: string,
+): InstalledQuickPickItem[] {
+  const keywords = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const isJa = isJapanese();
+  return entries
+    .map((entry) => ({
+      entry,
+      score: calculateSearchScore(entry.resource, keywords),
+    }))
+    .filter(({ score }) => keywords.length === 0 || score > 0)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        compareSearchTieBreakers(a.entry.resource, b.entry.resource, []),
+    )
+    .map(({ entry }) => {
+      const { resource } = entry;
+      const kind = getResourceKind(resource);
+      const invocation =
+        kind === "skill"
+          ? normalizeSkillInvocation(resource.invocation)
+          : "auto";
+      return {
+        label: `$(${getInvocationIconId(invocation, getResourceKindIcon(kind))}) ${resource.name}`,
+        description: [
+          getResourceKindLabel(kind, isJa),
+          entry.location,
+          resource.source === "local" ? undefined : resource.source,
+          invocation === "auto"
+            ? undefined
+            : getInvocationLabelText(invocation, isJa),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        detail: `${resource.path} — ${
+          getLocalizedDescription(resource, isJa) ||
+          (isJa ? "説明なし" : "No description")
+        }`,
+        // 絞り込みは上のスコアで行うので、QuickPick 側のラベル一致で隠させない
+        alwaysShow: true,
+        entry,
+      };
+    });
 }
 
 /**

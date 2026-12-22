@@ -8,6 +8,7 @@
   "chatParticipant.command.list.description": "ワークスペースのリソースを一覧表示",
   "chatParticipant.command.recommend.description": "現在のプロジェクトに合うリソースを提案",
   "command.search": "リソースを検索",
+  "command.searchInstalled": "インストール済みリソースを検索",
   "command.install": "リソースをインストール",
   "command.installPluginInCopilotCli": "Agent Plugin を Copilot CLI にインストール",
   "command.uninstallPluginFromCopilotCli": "Agent Plugin を Copilot CLI からアンインストール",
