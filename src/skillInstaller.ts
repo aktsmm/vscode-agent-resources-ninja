@@ -581,13 +581,24 @@ export const SKILL_META_LOCAL_PATH_FIELDS = [
 /**
  * Drops every field listed above from a sidecar that was just read. A path only
  * ever comes from where the scan actually found the file, never from content.
- * Returns whether anything had to be removed.
+ * Display fields of the wrong type are dropped too, so they cannot crash search,
+ * sorting or the views. Returns whether a path field had to be removed.
  */
 export function stripSkillMetaLocalPaths(
   meta: Record<string, unknown> | undefined,
 ): boolean {
   if (!meta) {
     return false;
+  }
+  for (const field of ["name", "source", "description", "description_ja"]) {
+    if (field in meta && typeof meta[field] !== "string") {
+      delete meta[field];
+    }
+  }
+  if ("categories" in meta) {
+    meta.categories = Array.isArray(meta.categories)
+      ? meta.categories.filter((category) => typeof category === "string")
+      : [];
   }
   let removed = false;
   for (const field of SKILL_META_LOCAL_PATH_FIELDS) {
@@ -3403,10 +3414,11 @@ async function scanInstalledSkillsWithMetaFromRoot(
         const content = await vscode.workspace.fs.readFile(entry.metaPath);
         metadataRead = true;
         const meta = JSON.parse(Buffer.from(content).toString("utf-8"));
-        meta.source = normalizeSkillMetaSource(meta);
         // The sidecar can arrive from a third-party repository, so its path
         // fields are replaced by where this scan actually found the resource.
         stripSkillMetaLocalPaths(meta);
+        meta.name ||= entry.folderName;
+        meta.source = normalizeSkillMetaSource(meta);
         meta.relativePath = entry.relativePath;
         meta.skillFilePath = entry.skillMdPath.fsPath;
         metas.push(meta);

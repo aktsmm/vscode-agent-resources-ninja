@@ -427,6 +427,13 @@ test("installed search is not capped like the remote search", () => {
 });
 
 test("both installed views offer the installed search", () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, "..", "src", "extension.ts"),
+    "utf8",
+  );
+  // VS Code would otherwise re-sort matches by label and lose the score order.
+  assert.match(source, /sortByLabel: boolean \}\)\.sortByLabel = false/);
+  assert.match(source, /scanWorkspaceResources\(folder\.uri\)/);
   const manifest = JSON.parse(
     fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"),
   );

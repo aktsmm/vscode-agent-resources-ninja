@@ -113,6 +113,7 @@ import {
 } from "./instructionManager";
 import {
   BrowseSkillsProvider,
+  scanWorkspaceResources,
   SkillTreeItem,
   WorkspaceSkillsProvider,
 } from "./treeProvider";
@@ -7928,6 +7929,12 @@ export async function activate(
     async () => {
       const quickPick =
         vscode.window.createQuickPick<InstalledQuickPickItem>();
+      // スコア順を VS Code のラベル順に並べ替えさせない。型定義にない設定なので失敗は無視する
+      try {
+        (quickPick as unknown as { sortByLabel: boolean }).sortByLabel = false;
+      } catch {
+        // 並び順がラベル順になるだけ
+      }
       quickPick.title = isJapanese()
         ? "インストール済みリソースを検索"
         : "Search Installed Resources";
@@ -7982,8 +7989,24 @@ export async function activate(
       quickPick.show();
 
       try {
+        // ワークスペースのビューは先頭フォルダーだけなので、残りのフォルダーはここで走査する
+        const folders = vscode.workspace.workspaceFolders ?? [];
+        const workspaceResources = await Promise.all(
+          folders.map(async (folder, index) => {
+            const resources =
+              index === 0
+                ? await workspaceProvider.getCurrentResources()
+                : (await scanWorkspaceResources(folder.uri)).resources;
+            return folders.length > 1
+              ? resources.map((resource) => ({
+                  ...resource,
+                  relativePath: `${folder.name}/${resource.relativePath}`,
+                }))
+              : resources;
+          }),
+        );
         const found = toInstalledSearchEntries(
-          await workspaceProvider.getCurrentResources(),
+          workspaceResources.flat(),
           await userResourcesProvider.getCurrentResources(),
         );
         if (hidden) {

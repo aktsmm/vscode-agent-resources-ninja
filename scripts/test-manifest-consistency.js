@@ -2939,7 +2939,7 @@ test("built-in resource visibility is configurable", () => {
   assert.match(localSkillScannerSource, /getBuiltInResourceSourceLabel/);
   assert.match(
     treeProviderSource,
-    /this\.workspaceUri,\s*true,\s*true,\s*false/,
+    /scanLocalSkills\(workspaceUri, true, true, false,/,
     "Workspace Resources should not duplicate built-in resources that belong in User / Global Resource Home",
   );
   assert.doesNotMatch(treeProviderSource, /builtInResources/);

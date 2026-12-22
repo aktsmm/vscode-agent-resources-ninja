@@ -203,6 +203,20 @@ async function main() {
   assert.equal(bounded.errors.length, 32);
   assert.equal(bounded.depthLimitCount, undefined);
   assert.deepEqual(bounded.metas, await legacy());
+
+  // Wrong-typed sidecar values must not reach search or sorting.
+  f.failures.clear();
+  f.dirs.set(root, [["one", 2]]);
+  f.files.set(
+    meta,
+    '{"name":42,"source":7,"description":9,"description_ja":{},"categories":["a",1]}',
+  );
+  const [typed] = (await scan()).metas;
+  assert.equal(typed.name, "one");
+  assert.equal(typed.source, "local");
+  assert.equal(typed.description, undefined);
+  assert.equal(typed.description_ja, undefined);
+  assert.deepEqual(typed.categories, ["a"]);
   console.log("installed skill scan diagnostics: PASS");
 }
 

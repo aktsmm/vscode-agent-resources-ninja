@@ -237,6 +237,121 @@ export interface WorkspaceSkill {
   lifecycleTooltipLines?: string[];
 }
 
+/** 1 つのワークスペースフォルダーにあるリソース。ビューと、全フォルダーを対象にする検索で使う。 */
+export async function scanWorkspaceResources(
+  workspaceUri: vscode.Uri,
+): Promise<{ resources: WorkspaceSkill[]; installedCount: number }> {
+  const config = vscode.workspace.getConfiguration("resourceNinja");
+  const skillsDir = getRelativeSkillsPathForWorkspace(
+    getConfiguredSkillsDirectory(config),
+  );
+
+  // 1. 全 SKILL.md をスキャン（.github/skills 含む）
+  const allLocalSkills = await scanLocalSkills(workspaceUri, true, true, false, {
+    includeAutoDetectedSkillRoots: true,
+  });
+
+  // 2. インストール済みスキル（メタデータ付き）
+  const installedMeta = await getInstalledSkillsWithMeta(workspaceUri);
+
+  // 3. 統合
+  const skillMap = new Map<string, WorkspaceSkill>();
+
+  // まず全てのスキャン結果を追加
+  for (const local of allLocalSkills) {
+    const isInstalled =
+      local.kind && local.kind !== "skill"
+        ? true
+        : skillsDir
+          ? isSameOrChildWorkspacePath(local.relativePath, skillsDir)
+          : false;
+    const resourceKey = getInstalledResourceKey(local);
+    skillMap.set(resourceKey, {
+      kind: local.kind,
+      name: local.name,
+      description: local.description || "",
+      description_ja: local.description_ja,
+      relativePath: local.relativePath,
+      fullPath: local.fullPath, // スキャン結果の実際のパスを使用
+      isInstalled,
+      isRegistered: local.isRegistered,
+      disableModelInvocation: local.disableModelInvocation,
+      invocation: local.invocation,
+      isBuiltIn: local.isBuiltIn,
+      source: local.source || (isInstalled ? undefined : "local"),
+      remotePath: local.remotePath,
+      categories: local.categories,
+      incomplete: local.incomplete,
+      reinstallDisabled: local.reinstallDisabled,
+      reinstallDisabledReason: local.reinstallDisabledReason,
+      reinstallDisabledAt: local.reinstallDisabledAt,
+      metadataStatus: local.metadataStatus,
+    });
+  }
+
+  // インストール済みスキルのメタデータで補完
+  for (const meta of installedMeta) {
+    const metaKey = getInstalledResourceKey({
+      kind: "skill",
+      name: meta.name,
+      relativePath: meta.relativePath,
+    });
+    const existing = skillMap.get(metaKey);
+    if (existing) {
+      existing.kind = "skill";
+      // メタデータがあれば補完
+      existing.description = meta.description || existing.description;
+      existing.description_ja = meta.description_ja;
+      existing.source = meta.source || existing.source;
+      existing.remotePath = meta.remotePath || existing.remotePath;
+      existing.categories = meta.categories?.length
+        ? meta.categories
+        : existing.categories;
+      existing.isInstalled = true;
+      existing.isRegistered = true; // インストール済みは常に登録済み扱い
+      // メタデータ情報を追加
+      existing.license = meta.license;
+      existing.author = meta.author;
+      existing.version = meta.version;
+      existing.incomplete = meta.incomplete || existing.incomplete;
+      existing.reinstallDisabled = meta.reinstallDisabled;
+      existing.reinstallDisabledReason = meta.reinstallDisabledReason;
+      existing.reinstallDisabledAt = meta.reinstallDisabledAt;
+      existing.fullPath = meta.skillFilePath || existing.fullPath;
+    } else if (meta.skillFilePath) {
+      skillMap.set(metaKey, {
+        kind: "skill",
+        name: meta.name,
+        description: meta.description || "",
+        description_ja: meta.description_ja,
+        relativePath: meta.relativePath || meta.name,
+        fullPath: meta.skillFilePath,
+        isInstalled: true,
+        isRegistered: true,
+        source: meta.source || "unknown",
+        remotePath: meta.remotePath,
+        categories: meta.categories,
+        license: meta.license,
+        author: meta.author,
+        version: meta.version,
+        incomplete: meta.incomplete,
+        reinstallDisabled: meta.reinstallDisabled,
+        reinstallDisabledReason: meta.reinstallDisabledReason,
+        reinstallDisabledAt: meta.reinstallDisabledAt,
+      });
+    }
+  }
+
+  // ソート: インストール済み → ローカル登録済み → ローカル未登録
+  const resources = Array.from(skillMap.values()).sort((a, b) => {
+    const orderA = a.isInstalled ? 0 : a.isRegistered ? 1 : 2;
+    const orderB = b.isInstalled ? 0 : b.isRegistered ? 1 : 2;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.name.localeCompare(b.name);
+  });
+  return { resources, installedCount: installedMeta.length };
+}
+
 function formatHookEventCounts(
   eventCounts: Record<string, number>,
 ): string | undefined {
@@ -784,123 +899,15 @@ export class WorkspaceSkillsProvider implements vscode.TreeDataProvider<SkillTre
       return;
     }
 
-    const config = vscode.workspace.getConfiguration("resourceNinja");
-    const skillsDir = getRelativeSkillsPathForWorkspace(
-      getConfiguredSkillsDirectory(config),
-    );
-
-    // 1. 全 SKILL.md をスキャン（.github/skills 含む）
-    const allLocalSkills = await scanLocalSkills(
+    const { resources, installedCount } = await scanWorkspaceResources(
       this.workspaceUri,
-      true,
-      true,
-      false,
-      { includeAutoDetectedSkillRoots: true },
     );
-
-    // 2. インストール済みスキル（メタデータ付き）
-    const installedMeta = await getInstalledSkillsWithMeta(this.workspaceUri);
     await vscode.commands.executeCommand(
       "setContext",
       "resourceNinja.hasInstalledSkills",
-      installedMeta.length > 0,
+      installedCount > 0,
     );
-
-    // 3. 統合
-    const skillMap = new Map<string, WorkspaceSkill>();
-
-    // まず全てのスキャン結果を追加
-    for (const local of allLocalSkills) {
-      const isInstalled =
-        local.kind && local.kind !== "skill"
-          ? true
-          : skillsDir
-            ? isSameOrChildWorkspacePath(local.relativePath, skillsDir)
-            : false;
-      const resourceKey = getInstalledResourceKey(local);
-      skillMap.set(resourceKey, {
-        kind: local.kind,
-        name: local.name,
-        description: local.description || "",
-        description_ja: local.description_ja,
-        relativePath: local.relativePath,
-        fullPath: local.fullPath, // スキャン結果の実際のパスを使用
-        isInstalled,
-        isRegistered: local.isRegistered,
-        disableModelInvocation: local.disableModelInvocation,
-        invocation: local.invocation,
-        isBuiltIn: local.isBuiltIn,
-        source: local.source || (isInstalled ? undefined : "local"),
-        remotePath: local.remotePath,
-        categories: local.categories,
-        incomplete: local.incomplete,
-        reinstallDisabled: local.reinstallDisabled,
-        reinstallDisabledReason: local.reinstallDisabledReason,
-        reinstallDisabledAt: local.reinstallDisabledAt,
-        metadataStatus: local.metadataStatus,
-      });
-    }
-
-    // インストール済みスキルのメタデータで補完
-    for (const meta of installedMeta) {
-      const metaKey = getInstalledResourceKey({
-        kind: "skill",
-        name: meta.name,
-        relativePath: meta.relativePath,
-      });
-      const existing = skillMap.get(metaKey);
-      if (existing) {
-        existing.kind = "skill";
-        // メタデータがあれば補完
-        existing.description = meta.description || existing.description;
-        existing.description_ja = meta.description_ja;
-        existing.source = meta.source || existing.source;
-        existing.remotePath = meta.remotePath || existing.remotePath;
-        existing.categories = meta.categories?.length
-          ? meta.categories
-          : existing.categories;
-        existing.isInstalled = true;
-        existing.isRegistered = true; // インストール済みは常に登録済み扱い
-        // メタデータ情報を追加
-        existing.license = meta.license;
-        existing.author = meta.author;
-        existing.version = meta.version;
-        existing.incomplete = meta.incomplete || existing.incomplete;
-        existing.reinstallDisabled = meta.reinstallDisabled;
-        existing.reinstallDisabledReason = meta.reinstallDisabledReason;
-        existing.reinstallDisabledAt = meta.reinstallDisabledAt;
-        existing.fullPath = meta.skillFilePath || existing.fullPath;
-      } else if (meta.skillFilePath) {
-        skillMap.set(metaKey, {
-          kind: "skill",
-          name: meta.name,
-          description: meta.description || "",
-          description_ja: meta.description_ja,
-          relativePath: meta.relativePath || meta.name,
-          fullPath: meta.skillFilePath,
-          isInstalled: true,
-          isRegistered: true,
-          source: meta.source || "unknown",
-          remotePath: meta.remotePath,
-          categories: meta.categories,
-          license: meta.license,
-          author: meta.author,
-          version: meta.version,
-          incomplete: meta.incomplete,
-          reinstallDisabled: meta.reinstallDisabled,
-          reinstallDisabledReason: meta.reinstallDisabledReason,
-          reinstallDisabledAt: meta.reinstallDisabledAt,
-        });
-      }
-    }
-
-    // ソート: インストール済み → ローカル登録済み → ローカル未登録
-    this.workspaceSkills = Array.from(skillMap.values()).sort((a, b) => {
-      const orderA = a.isInstalled ? 0 : a.isRegistered ? 1 : 2;
-      const orderB = b.isInstalled ? 0 : b.isRegistered ? 1 : 2;
-      if (orderA !== orderB) return orderA - orderB;
-      return a.name.localeCompare(b.name);
-    });
+    this.workspaceSkills = resources;
 
     await this.enrichWorkspaceResourceStatuses();
   }
