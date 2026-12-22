@@ -604,6 +604,23 @@ Six safeguards keep a refresh from quietly damaging the index:
 - **Automatic resume** - When a rate limit stops a refresh, the source that hit the limit and the ones never attempted are recorded and retried automatically once the window resets. The deadline comes from `Retry-After`, then `x-ratelimit-reset`, then a one-minute minimum, and nothing retries before it. Progress appears in the status bar, the result is reported either way, and a resume that is rate-limited again stops instead of chaining retries.
 - **Honest freshness** - A source counts as fresh only when this machine actually scanned it. The bundled catalog's publish date is not treated as a scan time, so a source you have never indexed is reported as stale instead of hiding behind the catalog date. Each timestamp also records which extension wrote it: a timestamp written by the sibling extension is not counted as this extension's own scan, and the shared scan cache is consulted instead, so with `useSharedResourceIndex` enabled a recent scan by the sibling is not immediately repeated. An explicit **Update Index** always rescans.
 
+Sources left over from the 5-per-startup limit, and rate-limited automatic updates, continue without notifications and stop when `staleSourceIndexUpdateMode` is `never`. Bulk installs, reinstalls, update checks and source updates also stop before GitHub's remaining quota reaches zero and show when it resets.
+
+### Upstream Renames and Removals
+
+A missing installed resource is reported once, not in every folder or startup. When updating the index cannot help, the message says whether it was renamed, removed, or its source is no longer registered, and offers the replacement or commit link instead of **Update**. Renames are found in this order:
+
+1. `skill-redirects.json` at the root of the source repository, or redirects shipped in the bundled catalog. Each entry applies only to installs older than its date.
+
+   ```json
+   { "version": 1, "redirects": [{ "from": "skills/old-name", "to": "skills/new-name", "date": "2026-01-31" }] }
+   ```
+
+2. Git rename history of the last commit that touched the path.
+3. Otherwise it is reported as removed.
+
+Nothing is switched automatically. If an installed path now holds a different skill (renamed away and the name reused), **Update All** holds it and single updates and reinstalls ask before replacing it.
+
 > Settings are displayed in the order above
 
 ### How Instruction File Sync Works
@@ -643,9 +660,9 @@ Legacy `resourceNinja.kindsExcluded` still works as a compatibility layer in sta
 Optional shared metadata is available through `resourceNinja.useSharedSourcesManifest` and `resourceNinja.useSharedResourceIndex` when you want both extensions to reuse the same remote source list and cache. Both are off by default, and both files live in a directory any tool on the machine can write to, so they are read as untrusted input and never as the whole truth:
 
 - **Nothing is overwritten that could not be read.** A shared file that fails to parse, exceeds its size limit, or carries an unexpected schema is reported and left exactly as it is, and syncing for that file stops rather than rebuilding it from this extension's own view, because that would discard everything only the sibling extension knows about. The two files are handled independently, so one being unreadable does not stop the other. A file that is genuinely absent is still created from the current data, since there is nothing to lose.
-- **A write merges, it does not replace.** In `sources.json`, entries and fields written by the other extension survive untouched, and this extension only overwrites the fields it owns. `index.json` is a rebuildable scan cache, so entries for sources this extension carries are rewritten from its current view, but resources and scan records belonging to sources it does not own are kept rather than deleted.
+- **A write merges, it does not replace.** In `sources.json`, entries and fields written by the other extension survive untouched, this extension only overwrites the fields it owns, and it deletes only sources you removed here. A source another writer removed is not written back, including through a bundled preset. For bundled presets, each extension keeps its own include/exclude paths and scanner. `index.json` is a rebuildable scan cache, so entries for sources this extension carries are rewritten from its current view, but resources and scan records belonging to sources it does not own are kept rather than deleted.
 - **A source entry that fails validation is ignored, not deleted.** In `sources.json`, source ids, repository owners and names, branches, and include/exclude paths are checked before use; anything that fails is skipped at runtime and still written back unchanged.
-- **Your own sources are not deleted by silence.** Because sharing is off by default, sources added beforehand are absent from the shared file. That absence only starts to mean removal after this extension's own sources have reached the file at least once.
+- **Your own sources are not deleted by silence.** Because sharing is off by default, sources added beforehand are absent from the shared file. A missing source counts as removed only if this extension had previously seen it in the file.
 - **A paused sync says so.** If a shared file cannot be read, syncing for it stops and a notification appears once per file with **Show Coexistence Status** and **Show Details**, and again if the reason changes. Local resources keep working while it is paused. Repair or remove the file to resume; run `Resource NINJA: Show Coexistence Status` to see the current state and the reason.
 
 Generated instruction files contain a managed section. In `coexistenceMode = auto` this uses `agent-ninja-START` / `agent-ninja-END`. In `independent` mode it uses the legacy `resource-ninja-START` / `resource-ninja-END` markers. Edit outside that managed section, or disable auto-update if you need full manual control over the file. To reset the generated section safely, use `Resource NINJA: Remove Managed Marker Block` and then regenerate it with `Update Resource Output`.

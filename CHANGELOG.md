@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Upstream Renames and Removals Are Followed / 上流の改名・削除に追従** - When an installed resource is gone upstream, the extension now says whether it was renamed or removed: first from a `skill-redirects.json` at the source repository root (`{"version":1,"redirects":[{"from":"...","to":"...","date":"YYYY-MM-DD"}]}`, applied only to installs older than the date) and from redirects in the bundled catalog, then from Git rename history, otherwise with a link to the last commit. A replacement is only proposed, never installed automatically. If an installed path now holds a different skill (for example `project-workspace` in `aktsmm/Agent-Skills`), bulk updates hold it and single updates and reinstalls ask first / インストール済みリソースが上流から無くなった場合に、改名か削除かを示します。配布元リポジトリ直下の `skill-redirects.json`（`{"version":1,"redirects":[{"from":"...","to":"...","date":"YYYY-MM-DD"}]}`、日付より前に入れたものにだけ適用）と同梱カタログの redirects を優先し、次に Git の改名履歴、どちらも無ければ最後のコミットへのリンクを示します。置き換えは提案するだけで、自動では行いません。同じパスが別のスキルになった場合（`aktsmm/Agent-Skills` の `project-workspace` など）は、まとめて更新では保留し、個別の更新・再インストールでは確認します。
+
+- **AI Installs and Hooks Ask First / AI からのインストールと hook は確認する** - The install and add-source language model tools now show their own confirmation. Installing a hook, from the UI or by AI, states that its commands will run on this machine without asking again / AI 向けのインストール・ソース追加ツールは専用の確認を表示します。hook のインストールは、UI からでも AI からでも、そのコマンドが以後確認なしにこの PC で実行されることを示します。
+
+### Changed
+
+- **The Missing-Resource Warning Appears Once / 「インデックスに見つからない」警告は一度だけ** - Each missing item is warned about once, not again in other folders or later startups, and **Update** is not offered when updating cannot help (renamed, removed or unregistered source) / 同じ項目の警告は一度だけで、別のフォルダや次の起動では出しません。更新しても解決しない場合（改名・削除・ソース未登録）は **更新** を出しません。
+
+- **Carried-Over Stale Updates Run Quietly / 持ち越した更新は静かに進める** - Sources left for a later startup by the 5-per-startup cap, and deferred rate-limit resumes of automatic updates, run without notifications and are dropped when stale updates are set to never / 1 回 5 件の上限で次の起動へ回したソースと、自動更新のレート制限後の再開は通知を出さず、古いソースの更新が `never` なら実行しません。
+
+- **Bulk Work Stops Before the API Quota Runs Out / API 枠を使い切る前に一括処理を止める** - Bulk installs, reinstalls, update checks and source updates stop when GitHub reports that the quota is nearly spent, and show when it resets / 一括インストール・再インストール・更新確認・ソース更新は、GitHub の残り回数がわずかになると停止し、リセット時刻を表示します。
+
+- **Bundled Catalog Cleanup / 同梱カタログの整理** - Removed 135 entries that no longer exist upstream (five were renames and were retargeted), retired `anthropics/claude-code` (its plugins moved out), added the `google/skills` plugin resources, and moved `Wirasm/PRPs-agentic-eng` to `Wirasm/prp`. A release check now verifies every bundled path upstream / 上流に無い 135 件を整理し（改名 5 件は新しい場所へ）、プラグインが移動した `anthropics/claude-code` を退役させ、`google/skills` の plugin リソースを追加し、`Wirasm/PRPs-agentic-eng` を `Wirasm/prp` へ変更しました。同梱の全パスが上流にあるかはリリース前に検査します。
+
+### Fixed
+
+- **Shared Sources Are No Longer Lost / 共有ソースが消えない** - With `useSharedSourcesManifest`, a save keeps every entry it does not know, deletes only sources you removed, and never re-adds a source another writer removed (also not through a bundled preset). Each extension keeps its own preset include paths and scanner, and the sibling's scan time no longer makes sources look stale again / `useSharedSourcesManifest` 利用時、保存は知らないエントリを残し、自分で削除したソースだけを消し、他で削除されたソースは（同梱プリセットからも）戻しません。プリセットの対象パスと scanner は拡張ごとに保ち、相手の走査時刻で古いと判定し直すこともありません。
+
+- **Concurrent Updates No Longer Overwrite Each Other / 並行した更新が上書きし合わない** - Scan results are applied to the latest saved index, which is written atomically / 走査結果は保存済みの最新インデックスへ反映し、アトミックに書き込みます。
+
+- **Bulk Reinstall Handles Missing Sources / 一括再インストールの失敗を修正** - An unregistered source no longer stops the recovery with "Source not found", group reinstalls offer the same index recovery as **Reinstall All**, and failures record the resource kind ([#10](https://github.com/aktsmm/vscode-agent-resources-ninja/issues/10)) / 未登録のソースで「Source not found」になって止まらず、グループの再インストールも **すべて再インストール** と同じくインデックス更新を提案し、失敗にはリソース種別を記録します。
+
+- **Faster User Resource Scan / ユーザーリソースの走査を高速化** - Files are read in parallel without opening a document for each / ファイルごとにドキュメントを開かず、並列に読み込みます。
+
+- **Packaging Fails on Type Errors / 型エラーがあるとパッケージできない** - `vscode:prepublish` now runs the type check and lint, and CI runs on pull requests / `vscode:prepublish` で型検査と lint を実行し、PR では CI を実行します。
+
 ## [0.2.76] - 2026-12-02
 
 ### Fixed

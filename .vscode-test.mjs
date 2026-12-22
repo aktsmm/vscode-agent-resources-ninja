@@ -48,9 +48,12 @@ if (
 export default defineConfig({
   files: "test/**/*.test.js",
   workspaceFolder,
-  useInstallation: {
-    fromPath: vscodeExecutablePath,
-  },
+  // CI has no local install, so test-cli downloads VS Code there.
+  ...(fs.existsSync(vscodeExecutablePath)
+    ? { useInstallation: { fromPath: vscodeExecutablePath } }
+    : {}),
+  // The shared agent-ninja store lives under APPDATA; keep tests off the real one.
+  env: { APPDATA: path.join(smokeSandboxRoot, "appdata", locale) },
   launchArgs: [
     "--disable-updates",
     "--locale",
