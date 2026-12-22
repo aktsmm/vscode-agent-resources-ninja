@@ -1356,12 +1356,12 @@
         {
           "command": "resourceNinja.uninstall",
           "when": "view == resourceNinja.installedView && (viewItem == installedSkill || viewItem == installedRemoteSkill || viewItem == installedResource || viewItem == installedRemoteResource)",
-          "group": "inline@2"
+          "group": "inline@4"
         },
         {
           "command": "resourceNinja.reinstall",
           "when": "view == resourceNinja.installedView && (viewItem == installedRemoteSkill || viewItem == installedRemoteResource)",
-          "group": "inline@1"
+          "group": "inline@3"
         },
         {
           "command": "resourceNinja.reinstallResourceGroup",
@@ -1376,12 +1376,12 @@
         {
           "command": "resourceNinja.openResourceFolder",
           "when": "view == resourceNinja.installedView && (viewItem == installedSkill || viewItem == installedRemoteSkill || viewItem == installedResource || viewItem == installedRemoteResource || viewItem == localSkill || viewItem == localResource || viewItem == builtInResource)",
-          "group": "inline"
+          "group": "inline@2"
         },
         {
           "command": "resourceNinja.openResourceFile",
           "when": "view == resourceNinja.installedView && (viewItem == installedSkill || viewItem == installedRemoteSkill || viewItem == installedResource || viewItem == installedRemoteResource || viewItem == localSkill || viewItem == localResource || viewItem == builtInResource)",
-          "group": "inline"
+          "group": "inline@1"
         },
         {
           "command": "resourceNinja.removeSource",
@@ -1396,7 +1396,7 @@
         {
           "command": "resourceNinja.registerLocalResource",
           "when": "view == resourceNinja.installedView && viewItem == localSkill",
-          "group": "inline"
+          "group": "inline@5"
         },
         {
           "command": "resourceNinja.unregisterLocalResource",
@@ -1416,7 +1416,7 @@
         {
           "command": "resourceNinja.deletePluginResources",
           "when": "(view == resourceNinja.installedView && viewItem == workspacePlugin) || (view == resourceNinja.userResourcesView && viewItem == plugin)",
-          "group": "inline"
+          "group": "inline@5"
         },
         {
           "command": "resourceNinja.copyUrl",
@@ -1441,12 +1441,12 @@
         {
           "command": "resourceNinja.reinstallUserResource",
           "when": "view == resourceNinja.userResourcesView && viewItem == userRemoteResource",
-          "group": "inline@2"
+          "group": "inline@3"
         },
         {
           "command": "resourceNinja.revealUserResource",
           "when": "view == resourceNinja.userResourcesView && (viewItem == userResource || viewItem == userRemoteResource || viewItem == builtInUserResource || viewItem == readOnlyUserResource)",
-          "group": "inline@3"
+          "group": "inline@2"
         },
         {
           "command": "resourceNinja.reinstallUserResourceGroup",
