@@ -193,6 +193,11 @@ export function isSkillInstallIncompleteError(
   return error instanceof SkillInstallIncompleteError;
 }
 
+export interface UninstallOptions {
+  /** Delete for good, for environments without a trash (after confirmation). */
+  permanently?: boolean;
+}
+
 export interface UninstallSkillResult {
   hookConfigUpdate?: HookConfigUpdateResult;
 }
@@ -2716,6 +2721,7 @@ async function assertSkillFolderRemovable(
 export async function uninstallSkill(
   skillName: string,
   workspaceUri: vscode.Uri,
+  options: UninstallOptions = {},
 ): Promise<UninstallSkillResult> {
   const config = vscode.workspace.getConfiguration("resourceNinja");
   const skillsRootUri = resolveSkillsDirectoryUri(workspaceUri, config);
@@ -2740,7 +2746,7 @@ export async function uninstallSkill(
     }
     await vscode.workspace.fs.delete(skillPath, {
       recursive: true,
-      useTrash: true,
+      useTrash: !options.permanently,
     });
   } catch (error) {
     throw new Error(`Failed to delete skill directory: ${error}`);
@@ -2763,6 +2769,7 @@ export async function uninstallSkill(
 export async function uninstallSkillByPath(
   relativePath: string,
   workspaceUri: vscode.Uri,
+  options: UninstallOptions = {},
 ): Promise<UninstallSkillResult> {
   const normalizedPath = relativePath.replace(/\\/g, "/");
   const kind = detectResourceKindFromPath(normalizedPath) || "skill";
@@ -2870,7 +2877,7 @@ export async function uninstallSkillByPath(
     }
     await vscode.workspace.fs.delete(skillPath, {
       recursive: true,
-      useTrash: true,
+      useTrash: !options.permanently,
     });
     if (pluginRootFsPath) {
       await unregisterPluginLocations(

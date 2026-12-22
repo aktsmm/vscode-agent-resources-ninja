@@ -389,21 +389,24 @@ test("README command palette labels stay in sync with localized command titles",
     "command.updateIndex",
     "command.webSearch",
     "command.addSource",
-    "command.removeSource",
-    "command.uninstall",
     "command.showInstalled",
     "command.createResource",
-    "command.registerLocalResource",
-    "command.unregisterLocalResource",
-    "command.reinstallAll",
-    "command.uninstallAll",
-    "command.uninstallMultiple",
-    "command.reinstallMultiple",
     "command.installMultiple",
     "command.updateInstruction",
     "command.openResourceOutput",
-    "command.openResourceFolder",
   ];
+  // The palette table must not list commands the palette hides.
+  const hidden = new Set(
+    packageJson.contributes.menus.commandPalette
+      .filter((entry) => entry.when === "false")
+      .map((entry) => entry.command),
+  );
+  for (const key of commandKeys) {
+    const command = packageJson.contributes.commands.find(
+      (entry) => entry.title === `%${key}%`,
+    );
+    assert.ok(command && !hidden.has(command.command), `${key} is in the palette`);
+  }
   const expectedEn = commandKeys.map(
     (key) => `Agent Resources Ninja: ${nls[key]}`,
   );
@@ -517,13 +520,13 @@ test("README source tables keep qdhenry row inside the table", () => {
 });
 
 test("README distinguishes full plugin install from indexed plugin contents", () => {
-  assert.match(readme, /Curated Install Sets/);
+  assert.match(readme, /\*\*Bundles\*\*/);
   assert.match(readme, /Pick from a Plugin/);
   assert.match(
     readme,
     /Use \*\*Plugin\*\* rows to install a whole plugin package/,
   );
-  assert.match(readmeJa, /おすすめまとめインストール/);
+  assert.match(readmeJa, /\*\*バンドル\*\*/);
   assert.match(readmeJa, /プラグイン中身を選択/);
   assert.match(
     readmeJa,

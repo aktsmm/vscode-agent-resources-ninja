@@ -32,6 +32,7 @@ import {
   InstalledSearchEntry,
   searchInstalledResources,
   searchSkills,
+  searchSkillsWithTotal,
   SkillQuickPickItem,
   toInstalledSearchEntries,
 } from "./skillSearch";
@@ -69,8 +70,10 @@ import {
   refreshSingleSkillMetadata,
   stripSkillMetaLocalPaths,
   releaseCodexInstructionsLinkForRemovedFile,
+  readJsonObject,
 } from "./skillInstaller";
 import {
+  HARNESS_INSTALL_SCOPES,
   HarnessInstallScope,
   HarnessInstructionDeferredError,
   formatHarnessInstallPreview,
@@ -150,7 +153,11 @@ import {
 } from "./indexUpdater";
 import { createOneShotGitHubAuthRetry } from "./authRecovery";
 import { messages, isJapanese } from "./i18n";
-import { showSkillPreview, getSkillId } from "./skillPreview";
+import {
+  showSkillPreview,
+  getSkillId,
+  setInstalledResourceResolver,
+} from "./skillPreview";
 import {
   LocalSkill,
   getConfiguredWorkspaceResourceRoots,
@@ -326,8 +333,16 @@ import {
   createRevisionResolver,
   createSharedRevisionJsonReader,
   parseSourceRevision,
+  type RevisionFile,
   type SourceRevision,
 } from "./resourceRevision";
+import {
+  detectLocalEdits,
+  getUninstallConfirmationMode,
+  getUninstallPrompt,
+  needsUninstallConfirmation,
+  type UninstallSafety,
+} from "./uninstallPolicy";
 import {
   decideSingleReinstall,
   isExplicitSingleReinstall,
@@ -982,6 +997,7 @@ const RESETTABLE_RESOURCE_NINJA_SETTINGS = [
   "useSharedSourcesManifest",
   "useSharedResourceIndex",
   "staleSourceIndexUpdateMode",
+  "uninstallConfirmation",
 ] as const;
 
 function getInstructionTargetLabel(
@@ -2249,8 +2265,8 @@ export async function activate(
       : "Update Index";
     const action = await vscode.window.showWarningMessage(
       isJapanese()
-        ? `⚠️ ${names.length} 個のスキルがインデックスに見つかりません: ${listed}`
-        : `⚠️ ${names.length} skill(s) not found in index: ${listed}`,
+        ? `${names.length} 個のスキルがインデックスに見つかりません: ${listed}`
+        : `${names.length} skill(s) not found in index: ${listed}`,
       updateIndexAction,
     );
     if (action !== updateIndexAction) {
@@ -2804,7 +2820,7 @@ export async function activate(
       return "";
     }
     return isJapanese()
-      ? " 削除後に失敗したresourceはごみ箱から復元できます。"
+      ? " 削除後に失敗したリソースはごみ箱から復元できます。"
       : " Resources that failed after removal can be restored from the trash.";
   }
 
@@ -2863,11 +2879,43 @@ export async function activate(
   };
   void updateBuiltInResourcesContext();
 
+  /** 導入済みリソースの実体。ワークスペース、User / Global の順に探す。 */
+  async function findInstalledResource(
+    skill: Skill,
+  ): Promise<vscode.Uri | undefined> {
+    const kind = getResourceKind(skill);
+    const matches = (resource: {
+      kind?: ResourceKind;
+      name: string;
+      source?: string;
+      remotePath?: string;
+    }) =>
+      (resource.kind || "skill") === kind &&
+      resource.source === skill.source &&
+      (resource.remotePath
+        ? resource.remotePath === skill.path
+        : resource.name === skill.name);
+    const found =
+      (await workspaceProvider.getCurrentResources()).find(
+        (resource) => resource.isInstalled && matches(resource),
+      ) ??
+      (await userResourcesProvider.getCurrentResources()).find(
+        (resource) => !resource.isBuiltIn && matches(resource),
+      );
+    return found ? vscode.Uri.file(found.fullPath) : undefined;
+  }
+  setInstalledResourceResolver(findInstalledResource);
+  context.subscriptions.push({
+    dispose: () => setInstalledResourceResolver(undefined),
+  });
+
   const installedTreeView = vscode.window.createTreeView(
     "resourceNinja.installedView",
     {
       treeDataProvider: workspaceProvider,
       showCollapseAll: false,
+      // Ctrl / Shift で複数選択してまとめてアンインストールする
+      canSelectMany: true,
     },
   );
 
@@ -2886,6 +2934,7 @@ export async function activate(
     {
       treeDataProvider: userResourcesProvider,
       showCollapseAll: true,
+      canSelectMany: true,
     },
   );
 
@@ -2946,15 +2995,21 @@ export async function activate(
       // 同じアイテムを500ms以内にクリック → ダブルクリック
       if (lastClickedItem === itemId && now - lastClickTime < 500) {
         if (
-          getResourceKind(skill) === "reference" &&
-          (isInstalled || referenceTarget)
+          isInstalled ||
+          (getResourceKind(skill) === "reference" && referenceTarget)
         ) {
-          await reinstallBrowseGlobalHomeReference(skill, referenceTarget);
+          // 導入済みの行は開く。入れ直しは行の再インストールから行う
+          const installedUri = referenceTarget
+            ? vscode.Uri.file(referenceTarget.fullPath)
+            : await findInstalledResource(skill);
+          if (installedUri) {
+            await vscode.commands.executeCommand("vscode.open", installedUri);
+          } else {
+            await showSkillPreview(skill, context);
+          }
         } else {
           await vscode.commands.executeCommand(
-            isInstalled
-              ? "resourceNinja.reinstall"
-              : "resourceNinja.installDefault",
+            "resourceNinja.installDefault",
             skill,
           );
         }
@@ -3320,127 +3375,21 @@ export async function activate(
 
   const deleteUserResourceCmd = vscode.commands.registerCommand(
     "resourceNinja.deleteUserResource",
-    async (item: UserResourceTreeItem) => {
-      const resource = item?.resource;
-      if (!resource || resource.isBuiltIn || resource.isReadOnly) {
-        return;
-      }
+    async (item: UserResourceTreeItem, selected?: UserResourceTreeItem[]) => {
       const wsFolder = vscode.workspace.workspaceFolders?.[0];
       if (!wsFolder) {
         vscode.window.showErrorMessage(messages.noWorkspace());
         return false;
       }
-
-      const confirm = await vscode.window.showWarningMessage(
-        isJapanese()
-          ? `「${resource.name}」を削除しますか？ファイルはごみ箱へ移動されます。`
-          : `Delete "${resource.name}"? Files will be moved to the trash.`,
-        { modal: true },
-        isJapanese() ? "削除" : "Delete",
-      );
-      if (confirm !== (isJapanese() ? "削除" : "Delete")) {
-        return;
-      }
-
-      const resourceUri = vscode.Uri.file(resource.fullPath);
-      const isDirectoryBackedHook =
-        resource.kind === "hook" &&
-        !isFileBackedHookResourcePath(resource.fullPath);
-      // A plugin is scanned by its manifest, but the installed unit is the whole folder.
-      const pluginRootFsPath =
-        resource.kind === "plugin"
-          ? getPluginRootFsPathFromManifestPath(resource.fullPath)
-          : undefined;
-      const isDirectoryTarget =
-        resource.kind === "skill" ||
-        isDirectoryBackedHook ||
-        pluginRootFsPath !== undefined;
-      const targetUri = pluginRootFsPath
-        ? vscode.Uri.file(pluginRootFsPath)
-        : resource.kind === "skill" || isDirectoryBackedHook
-          ? vscode.Uri.file(path.dirname(resource.fullPath))
-          : resourceUri;
-
-      let hookConfigUpdate:
-        | import("./hookConfigManager").HookConfigUpdateResult
-        | undefined;
-      let hookConfigSummary: string | undefined;
-      try {
-        if (
-          !isDeletableWithin(resource.rootFsPath, targetUri.fsPath) ||
-          !isRealPathStrictlyInside(resource.rootFsPath, targetUri.fsPath)
-        ) {
-          throw new Error(
-            `Refused to delete ${targetUri.fsPath} outside ${resource.rootFsPath}`,
-          );
-        }
-        if (isDirectoryBackedHook) {
-          hookConfigUpdate = await updateHookConfigForUninstall(
-            wsFolder.uri,
-            resourceUri,
-          );
-          hookConfigSummary = formatHookConfigUpdateSummary(hookConfigUpdate);
-        }
-
-        await vscode.workspace.fs.delete(targetUri, {
-          recursive: isDirectoryTarget,
-          useTrash: true,
-        });
-
-        if (pluginRootFsPath) {
-          await unregisterPluginLocations(
-            [targetUri.fsPath],
-            path.basename(pluginRootFsPath),
-          );
-        }
-
-        if (!isDirectoryTarget) {
-          try {
-            await vscode.workspace.fs.delete(
-              vscode.Uri.file(
-                path.normalize(
-                  getResourceMetadataPath(resource.fullPath, resource.kind),
-                ),
-              ),
-              { useTrash: true },
-            );
-          } catch {
-            // Sidecar metadata is optional.
-          }
-        }
-
-        userResourcesProvider.refresh();
-        const config = vscode.workspace.getConfiguration(
-          "resourceNinja",
-          wsFolder.uri,
-        );
-        if (
-          resource.kind === "skill" &&
-          config.get<boolean>("autoUpdateInstruction")
-        ) {
-          await updateInstructionFile(wsFolder.uri, context);
-        }
-        vscode.window.showInformationMessage(
-          isJapanese()
-            ? `「${resource.name}」を削除しました${hookConfigSummary ? ` (${hookConfigSummary})` : ""}`
-            : `Deleted "${resource.name}"${hookConfigSummary ? ` (${hookConfigSummary})` : ""}`,
-        );
-      } catch (error) {
-        let errorMessage = String(error);
-        if (isDirectoryBackedHook && hookConfigUpdate?.changed) {
-          const restored = await restoreHookConfigFromBackup(hookConfigUpdate);
-          if (restored) {
-            errorMessage = isJapanese()
-              ? `${errorMessage} hooks.json はバックアップから復元しました。`
-              : `${errorMessage} hooks.json was restored from backup.`;
-          }
-        }
-        vscode.window.showErrorMessage(
-          isJapanese()
-            ? `削除に失敗しました: ${errorMessage}`
-            : `Failed to delete resource: ${errorMessage}`,
-        );
-      }
+      const candidates = selectedRows(item, selected)
+        .map((row) =>
+          row?.resource &&
+          /^(userResource|userRemoteResource)$/.test(row.contextValue ?? "")
+            ? createUserCandidate(row.resource, wsFolder)
+            : undefined,
+        )
+        .filter((candidate): candidate is UninstallCandidate => !!candidate);
+      await runUninstall(candidates);
     },
   );
 
@@ -4219,14 +4168,15 @@ export async function activate(
         return;
       }
 
+      const moveToTrash = isJapanese() ? "ごみ箱へ移動" : "Move to Trash";
       const confirm = await vscode.window.showWarningMessage(
         isJapanese()
-          ? `プラグイン "${pluginId}" の ${resources.length} 個のリソースを削除しますか？ファイルはごみ箱に移動します。`
-          : `Delete ${resources.length} resources from plugin "${pluginId}"? Files will be moved to the trash.`,
+          ? `プラグイン "${pluginId}" の ${resources.length} 個のリソースをアンインストールしますか？ファイルはごみ箱へ移動します。`
+          : `Uninstall ${resources.length} resources from plugin "${pluginId}"? Files will be moved to Trash.`,
         { modal: true },
-        isJapanese() ? "削除" : "Delete",
+        moveToTrash,
       );
-      if (confirm !== (isJapanese() ? "削除" : "Delete")) {
+      if (confirm !== moveToTrash) {
         return;
       }
 
@@ -4240,8 +4190,8 @@ export async function activate(
         {
           location: vscode.ProgressLocation.Notification,
           title: isJapanese()
-            ? `プラグイン "${pluginId}" のリソースを削除中...`
-            : `Deleting resources from plugin "${pluginId}"...`,
+            ? `プラグイン "${pluginId}" のリソースをアンインストール中...`
+            : `Uninstalling resources from plugin "${pluginId}"...`,
           cancellable: true,
         },
         async (progress, token) => {
@@ -4299,8 +4249,8 @@ export async function activate(
         vscode.window.showWarningMessage(
           `${getBatchFailureMessage(
             isJapanese()
-              ? `プラグイン "${pluginId}" のリソース削除`
-              : `Delete plugin "${pluginId}" resources`,
+              ? `プラグイン "${pluginId}" のリソースのアンインストール`
+              : `Uninstall plugin "${pluginId}" resources`,
             success,
             total,
             failedResources,
@@ -4309,7 +4259,7 @@ export async function activate(
       } else {
         vscode.window.showInformationMessage(
           isJapanese()
-            ? `プラグイン "${pluginId}" の ${success}/${resources.length} 個のリソースを削除しました`
+            ? `プラグイン "${pluginId}" の ${success}/${resources.length} 個のリソースをアンインストールしました`
             : `Deleted ${success}/${resources.length} resources from plugin "${pluginId}"`,
         );
       }
@@ -4375,8 +4325,8 @@ export async function activate(
       if (getResourceKind(skill) !== "skill") {
         vscode.window.showWarningMessage(
           isJapanese()
-            ? "When To Use の編集は skill entry のみ対応しています"
-            : "When To Use editing is only available for skill entries",
+            ? "使いどころ（When to Use）の編集はスキルのみ対応しています"
+            : "When to Use editing is only available for skills",
         );
         return;
       }
@@ -4467,19 +4417,19 @@ export async function activate(
         config.get<boolean>("autoUpdateInstruction") !== false;
       const newValue = await vscode.window.showInputBox({
         title: isJapanese()
-          ? `${skill.name} の When To Use を編集`
-          : `Edit When To Use for ${skill.name}`,
+          ? `${skill.name} の使いどころ（When to Use）を編集`
+          : `Edit When to Use for ${skill.name}`,
         prompt: isJapanese()
           ? !instructionTargetEnabled
             ? "説明文メタデータを保存します。インストラクションファイル同期先は無効です（空にするとデフォルトに戻ります）"
             : autoUpdateInstruction
               ? `生成される instruction block に表示する説明文を入力してください（同期先: ${instructionTarget}、空にするとデフォルトに戻ります）`
-              : `説明文メタデータを保存します。自動更新は無効です。必要に応じて Update Resource Output で ${instructionTarget} を更新してください（空にするとデフォルトに戻ります）`
+              : `説明文メタデータを保存します。自動更新は無効です。必要に応じて「リソース出力を再生成」で ${instructionTarget} を更新してください（空にするとデフォルトに戻ります）`
           : !instructionTargetEnabled
             ? "Save the description metadata. Instruction file sync target is disabled (leave empty to reset to default)"
             : autoUpdateInstruction
               ? `Enter the description shown in the generated instruction block (target: ${instructionTarget}; leave empty to reset to default)`
-              : `Save the description metadata. Automatic instruction updates are disabled; run Update Resource Output to refresh ${instructionTarget} when needed (leave empty to reset to default)`,
+              : `Save the description metadata. Automatic instruction updates are disabled; run Regenerate Resource Output to refresh ${instructionTarget} when needed (leave empty to reset to default)`,
         value: currentValue,
         placeHolder: isJapanese()
           ? "例: エージェントワークフローの設計・レビュー・改善"
@@ -4517,12 +4467,12 @@ export async function activate(
           ? shouldUpdateInstructionIndex
             ? `${skill.name} の説明を更新し、${instructionTarget} を更新しました`
             : instructionTargetEnabled
-              ? `${skill.name} の説明メタデータを保存しました。自動更新は無効です。必要に応じて Update Resource Output を実行してください。`
+              ? `${skill.name} の説明メタデータを保存しました。自動更新は無効です。必要に応じて「リソース出力を再生成」を実行してください。`
               : `${skill.name} の説明メタデータを保存しました。インストラクションファイル同期先は無効です。`
           : shouldUpdateInstructionIndex
             ? `Updated description for ${skill.name} and refreshed ${instructionTarget}`
             : instructionTargetEnabled
-              ? `Saved description metadata for ${skill.name}. Automatic instruction updates are disabled; run Update Resource Output when needed.`
+              ? `Saved description metadata for ${skill.name}. Automatic instruction updates are disabled; run Regenerate Resource Output when needed.`
               : `Saved description metadata for ${skill.name}. Instruction file sync target is disabled.`,
       );
 
@@ -5242,7 +5192,7 @@ export async function activate(
       if (detectedRoots.length > 0) {
         pickItems.push({
           label: isJa
-            ? "検出した skill フォルダー（明示選択のみ）"
+            ? "検出したスキル フォルダー（明示選択のみ）"
             : "Detected skill folders (explicit choice only)",
           kind: vscode.QuickPickItemKind.Separator,
         });
@@ -6287,7 +6237,7 @@ export async function activate(
         : "Uninstall from Copilot CLI";
       const choice = await vscode.window.showWarningMessage(
         isJapanese()
-          ? `${identity.pluginName}@${identity.marketplaceName} を Copilot CLI から削除します。marketplace 登録は残します。\n\n実行: ${probe.executablePath}\nVersion: ${probe.version}`
+          ? `${identity.pluginName}@${identity.marketplaceName} を Copilot CLI からアンインストールします。marketplace 登録は残します。\n\n実行: ${probe.executablePath}\nVersion: ${probe.version}`
           : `Remove ${identity.pluginName}@${identity.marketplaceName} from Copilot CLI. The marketplace registration will be kept.\n\nExecutable: ${probe.executablePath}\nVersion: ${probe.version}`,
         { modal: true },
         uninstallAction,
@@ -6310,7 +6260,7 @@ export async function activate(
         {
           location: vscode.ProgressLocation.Notification,
           title: isJapanese()
-            ? `${identity.pluginName} を Copilot CLI から削除中...`
+            ? `${identity.pluginName} を Copilot CLI からアンインストール中...`
             : `Removing ${identity.pluginName} from Copilot CLI...`,
           cancellable: false,
         },
@@ -6319,14 +6269,14 @@ export async function activate(
       if (!result.ok) {
         vscode.window.showErrorMessage(
           isJapanese()
-            ? `Copilot CLI からの削除に失敗しました: ${result.reason}`
+            ? `Copilot CLI からのアンインストールに失敗しました: ${result.reason}`
             : `Copilot CLI plugin removal failed: ${result.reason}`,
         );
         return false;
       }
       vscode.window.showInformationMessage(
         isJapanese()
-          ? `${identity.pluginName}@${identity.marketplaceName} を Copilot CLI から削除しました。`
+          ? `${identity.pluginName}@${identity.marketplaceName} を Copilot CLI からアンインストールしました。`
           : `Removed ${identity.pluginName}@${identity.marketplaceName} from Copilot CLI.`,
       );
       return true;
@@ -6831,11 +6781,11 @@ export async function activate(
       );
       const pluginId = `${identity.pluginName}@${identity.marketplaceName}`;
       const confirmAction = isJapanese()
-        ? "Codexから削除"
+        ? "Codexからアンインストール"
         : "Remove from Codex";
       const choice = await vscode.window.showWarningMessage(
         isJapanese()
-          ? `${pluginId} をCodexから削除します。\n\n${formatCodexExecutableReason(executableProbe, true)}\n実行: ${probe.executablePath}\nVersion: ${probe.version}`
+          ? `${pluginId} をCodexからアンインストールします。\n\n${formatCodexExecutableReason(executableProbe, true)}\n実行: ${probe.executablePath}\nVersion: ${probe.version}`
           : `Remove ${pluginId} from Codex.\n\n${formatCodexExecutableReason(executableProbe, false)}\nExecutable: ${probe.executablePath}\nVersion: ${probe.version}`,
         { modal: true },
         confirmAction,
@@ -6866,7 +6816,7 @@ export async function activate(
       }
       vscode.window.showInformationMessage(
         isJapanese()
-          ? `${pluginId} をCodexから削除しました。`
+          ? `${pluginId} をCodexからアンインストールしました。`
           : `Removed ${pluginId} from Codex.`,
       );
       return true;
@@ -7110,7 +7060,7 @@ export async function activate(
       })),
       {
         placeHolder: isJapanese()
-          ? "削除するCursor local pluginを選択"
+          ? "アンインストールするCursor local pluginを選択"
           : "Select a Cursor local plugin to remove",
       },
     );
@@ -7159,11 +7109,11 @@ export async function activate(
       );
       return false;
     }
-    const removeAction = isJapanese() ? "削除" : "Remove";
+    const removeAction = isJapanese() ? "アンインストール" : "Uninstall";
     const choice = await vscode.window.showWarningMessage(
       isJapanese()
-        ? `${receipt.pluginName} をCursor local pluginsから削除します。`
-        : `Remove ${receipt.pluginName} from Cursor local plugins.`,
+        ? `${receipt.pluginName} をCursor local pluginsからアンインストールします。`
+        : `Uninstall ${receipt.pluginName} from Cursor local plugins.`,
       { modal: true },
       removeAction,
     );
@@ -7221,8 +7171,8 @@ export async function activate(
     );
     vscode.window.showInformationMessage(
       isJapanese()
-        ? `${receipt.pluginName} をCursor local pluginsから削除しました。`
-        : `Removed ${receipt.pluginName} from Cursor local plugins.`,
+        ? `${receipt.pluginName} をCursor local pluginsからアンインストールしました。`
+        : `Uninstalled ${receipt.pluginName} from Cursor local plugins.`,
     );
     return true;
   }
@@ -7512,8 +7462,8 @@ export async function activate(
             label: `$(cursor) ${
               isInstalled
                 ? isJapanese()
-                  ? "Cursor local pluginを削除"
-                  : "Remove Cursor local plugin"
+                  ? "Cursor local pluginをアンインストール"
+                  : "Uninstall Cursor local plugin"
                 : isJapanese()
                   ? "Cursorでインストール"
                   : "Install with Cursor"
@@ -7797,10 +7747,31 @@ export async function activate(
       if (shouldOfferGitHubAuth(error)) {
         await showAuthHelp(error);
       } else {
-        vscode.window.showErrorMessage(messages.installFailed(errorMessage));
+        logger.error(`[Resource Ninja] Failed to install ${skill.name}:`, error);
+        showFailureWithActions(messages.installFailed(errorMessage), () =>
+          installResource(skillOrItem, mode),
+        );
       }
       return false;
     }
+  }
+
+  /** 失敗の通知。出力ログを開くか、もう一度実行できる。 */
+  function showFailureWithActions(
+    message: string,
+    retry?: () => unknown,
+  ): void {
+    const details = messages.actionShowDetails();
+    const retryLabel = isJapanese() ? "再試行" : "Retry";
+    void vscode.window
+      .showErrorMessage(message, details, ...(retry ? [retryLabel] : []))
+      .then(async (choice) => {
+        if (choice === details) {
+          logger.show(true);
+        } else if (retry && choice === retryLabel) {
+          await retry();
+        }
+      });
   }
 
   // Command: Search resources
@@ -7811,7 +7782,15 @@ export async function activate(
         skillIndex = await loadSkillIndex(context);
       }
 
-      const quickPick = vscode.window.createQuickPick<SkillQuickPickItem>();
+      const quickPick = vscode.window.createQuickPick<
+        SkillQuickPickItem | (vscode.QuickPickItem & { followUp: string })
+      >();
+      // スコア順を VS Code のラベル順に並べ替えさせない。型定義にない設定なので失敗は無視する
+      try {
+        (quickPick as unknown as { sortByLabel: boolean }).sortByLabel = false;
+      } catch {
+        // 並び順がラベル順になるだけ
+      }
       quickPick.placeholder = messages.searchPlaceholder();
       quickPick.matchOnDescription = true;
       quickPick.matchOnDetail = true;
@@ -7845,20 +7824,46 @@ export async function activate(
         return getResourceKindLabel(kindFilter, isJapanese());
       };
 
-      const refreshSearchResults = (): void => {
-        quickPick.title = `${isJapanese() ? "検索対象" : "Filter"}: ${getFilterLabel()}`;
-        quickPick.items = searchSkills(
+      const showResults = (value: string): void => {
+        const { items, total } = searchSkillsWithTotal(
           skillIndex!,
-          quickPick.value,
+          value,
           kindFilter,
         );
+        quickPick.placeholder =
+          total > items.length
+            ? isJapanese()
+              ? `上位 ${items.length} / ${total} 件を表示中です。絞り込むと探しやすくなります。`
+              : `Showing top ${items.length} of ${total} matches. Refine your query to narrow the list.`
+            : messages.searchPlaceholder();
+        if (total === 0) {
+          // 一致しないときは、次にできることを出す
+          quickPick.items = [
+            {
+              label: `$(globe) ${isJapanese() ? "GitHub で検索" : "Search on GitHub"}`,
+              followUp: "resourceNinja.webSearch",
+              alwaysShow: true,
+            },
+            {
+              label: `$(sync) ${isJapanese() ? "インデックスを更新" : "Update Index"}`,
+              followUp: "resourceNinja.updateIndex",
+              alwaysShow: true,
+            },
+          ];
+          return;
+        }
+        // 一致判定と並びは検索側で決めるので、QuickPick 側で隠させない
+        quickPick.items = items.map((item) => ({ ...item, alwaysShow: true }));
+      };
+
+      const refreshSearchResults = (): void => {
+        quickPick.title = `${isJapanese() ? "検索対象" : "Filter"}: ${getFilterLabel()}`;
+        showResults(quickPick.value);
       };
 
       refreshSearchResults();
 
-      quickPick.onDidChangeValue((value) => {
-        quickPick.items = searchSkills(skillIndex!, value, kindFilter);
-      });
+      quickPick.onDidChangeValue(showResults);
 
       quickPick.onDidTriggerButton(() => {
         const currentIndex = kindFilterOrder.indexOf(kindFilter);
@@ -7869,8 +7874,21 @@ export async function activate(
 
       quickPick.onDidAccept(async () => {
         const selected = quickPick.selectedItems[0];
+        if (selected && "followUp" in selected) {
+          quickPick.hide();
+          await vscode.commands.executeCommand(
+            selected.followUp,
+            selected.followUp === "resourceNinja.webSearch"
+              ? quickPick.value
+              : undefined,
+          );
+          return;
+        }
         if (selected) {
           quickPick.hide();
+          const isFavorite = context.globalState
+            .get<string[]>("favorites", [])
+            .includes(getSkillId(selected.skill));
 
           // アクションメニューを表示
           const action = await vscode.window.showQuickPick(
@@ -7878,7 +7896,9 @@ export async function activate(
               { label: `$(add) ${messages.actionInstall()}`, value: "install" },
               { label: `$(eye) ${messages.actionPreview()}`, value: "preview" },
               {
-                label: `$(star) ${messages.addToFavorites()}`,
+                label: isFavorite
+                  ? `$(star-full) ${messages.removeFromFavorites()}`
+                  : `$(star) ${messages.addToFavorites()}`,
                 value: "favorite",
               },
               {
@@ -8093,119 +8113,723 @@ export async function activate(
   // Command: Uninstall skill
   const uninstallCmd = vscode.commands.registerCommand(
     "resourceNinja.uninstall",
-    async (item?: SkillTreeItem) => {
+    async (item?: SkillTreeItem, selected?: SkillTreeItem[]) => {
       const wsFolder = vscode.workspace.workspaceFolders?.[0];
       if (!wsFolder) {
         vscode.window.showErrorMessage(messages.noWorkspace());
         return;
       }
 
-      let skillName: string | undefined;
-      let relativePath: string | undefined;
-
-      if (item && item.skill) {
-        // ツリーアイテムからスキル情報を取得
-        skillName = item.skill.name;
-        const skillAny = item.skill as unknown as Record<string, unknown>;
-        relativePath = (skillAny.relativePath || skillAny.path) as
-          | string
-          | undefined;
-      } else if (item && item.label) {
-        // ラベルからステータスアイコンを除去してスキル名を取得
-        skillName = (item.label as string).replace(/^(?:🆕\s*)?[✓○]\s*/, "");
-      } else {
-        const installed = await getInstalledSkills(wsFolder.uri);
-        if (installed.length === 0) {
-          vscode.window.showInformationMessage(messages.noInstalledSkills());
-          return;
-        }
-
-        const selected =
-          await vscode.window.showQuickPick<vscode.QuickPickItem>(
-            installed.map((name: string) => ({ label: name })),
-            { placeHolder: messages.selectSkillToUninstall() },
-          );
-        skillName = selected?.label;
+      if (item?.skill) {
+        const candidates = selectedRows(item, selected)
+          .map((row) => createWorkspaceRowCandidate(row, wsFolder))
+          .filter((candidate): candidate is UninstallCandidate => !!candidate);
+        await runUninstall(candidates);
+        return;
       }
+      await pickWorkspaceResourcesToUninstall();
+    },
+  );
 
-      if (skillName) {
-        const removeAction = isJapanese() ? "ごみ箱へ移動" : "Move to Trash";
-        const confirmed = await vscode.window.showWarningMessage(
-          isJapanese()
-            ? `「${skillName}」をごみ箱へ移動します。必要な場合は復元できます。`
-            : `Move "${skillName}" to the trash? You can restore it if needed.`,
-          { modal: true },
-          removeAction,
-        );
-        if (confirmed !== removeAction) {
-          return;
+  /** With several rows selected, VS Code passes the selection as a second argument. */
+  function selectedRows<T>(item: T, selected: unknown): T[] {
+    return Array.isArray(selected) &&
+      selected.length > 1 &&
+      selected.includes(item)
+      ? (selected as T[])
+      : [item];
+  }
+
+  interface UninstallCandidate {
+    name: string;
+    kind: ResourceKind;
+    /** The scanned file: SKILL.md for a skill, the manifest for a plugin. */
+    fullPath: string;
+    /** The folder or file that is moved to the trash. */
+    targetFsPath: string;
+    isDirectory: boolean;
+    /** `permanently` is set only after the user confirmed deleting without a trash. */
+    remove(
+      permanently: boolean,
+    ): Promise<{ notes: string[]; removedMergedMcp?: boolean }>;
+  }
+
+  interface ReinstallPlan {
+    candidate: UninstallCandidate;
+    skill: Skill;
+    options: InstallSkillOptions;
+    meta: InstalledUpstreamMeta;
+  }
+
+  function getUninstallTarget(
+    kind: ResourceKind,
+    fullPath: string,
+  ): { targetFsPath: string; isDirectory: boolean } {
+    const pluginRoot =
+      kind === "plugin"
+        ? getPluginRootFsPathFromManifestPath(fullPath)
+        : undefined;
+    if (pluginRoot) {
+      return { targetFsPath: pluginRoot, isDirectory: true };
+    }
+    return kind === "skill" ||
+      (kind === "hook" && !isFileBackedHookResourcePath(fullPath))
+      ? { targetFsPath: path.dirname(fullPath), isDirectory: true }
+      : { targetFsPath: fullPath, isDirectory: false };
+  }
+
+  function createWorkspaceRowCandidate(
+    item: SkillTreeItem,
+    wsFolder: vscode.WorkspaceFolder,
+  ): UninstallCandidate | undefined {
+    const skill = item.skill as (Skill & Partial<LocalSkill>) | undefined;
+    const fullPath = skill?.fullPath ?? item.resourceUri?.fsPath;
+    if (
+      !skill ||
+      !fullPath ||
+      !/^installed(Remote)?(Skill|Resource)$/.test(item.contextValue ?? "")
+    ) {
+      return undefined;
+    }
+    return createWorkspaceCandidate(
+      {
+        name: skill.name,
+        kind: getResourceKind(skill),
+        fullPath,
+        relativePath: skill.relativePath || skill.path,
+      },
+      wsFolder,
+    );
+  }
+
+  function createWorkspaceCandidate(
+    resource: {
+      name: string;
+      kind: ResourceKind;
+      fullPath: string;
+      relativePath?: string;
+    },
+    wsFolder: vscode.WorkspaceFolder,
+  ): UninstallCandidate {
+    const { name, relativePath } = resource;
+    return {
+      name,
+      kind: resource.kind,
+      fullPath: resource.fullPath,
+      ...getUninstallTarget(resource.kind, resource.fullPath),
+      remove: async (permanently) => {
+        const normalizedRelativePath = relativePath?.replace(/\\/g, "/");
+        const mcpConfigUri =
+          relativePath &&
+          detectResourceKindFromPath(normalizedRelativePath!) === "mcp"
+            ? path.isAbsolute(relativePath)
+              ? vscode.Uri.file(path.normalize(relativePath))
+              : vscode.Uri.joinPath(
+                  wsFolder.uri,
+                  ...normalizedRelativePath!.split("/").filter(Boolean),
+                )
+            : undefined;
+        // relativePath がある場合はそれを使って削除（より確実）
+        const uninstallResult = relativePath
+          ? await uninstallSkillByPath(relativePath, wsFolder.uri, {
+              permanently,
+            })
+          : await uninstallSkill(name, wsFolder.uri, { permanently });
+        const mcpResult = mcpConfigUri
+          ? await maybeRemoveMergedMcpConfig(wsFolder.uri, mcpConfigUri)
+          : undefined;
+        const notes = [
+          formatHookConfigUpdateSummary(uninstallResult?.hookConfigUpdate),
+          formatMcpConfigUpdateSummary(mcpResult),
+        ].filter((note): note is string => !!note);
+        return { notes, removedMergedMcp: !!mcpResult?.changed };
+      },
+    };
+  }
+
+  function createUserCandidate(
+    resource: UserResource,
+    wsFolder: vscode.WorkspaceFolder,
+  ): UninstallCandidate | undefined {
+    if (resource.isBuiltIn || resource.isReadOnly) {
+      return undefined;
+    }
+    const target = getUninstallTarget(resource.kind, resource.fullPath);
+    return {
+      name: resource.name,
+      kind: resource.kind,
+      fullPath: resource.fullPath,
+      ...target,
+      remove: async (permanently) => {
+        const resourceUri = vscode.Uri.file(resource.fullPath);
+        const targetUri = vscode.Uri.file(target.targetFsPath);
+        const pluginRootFsPath =
+          resource.kind === "plugin"
+            ? getPluginRootFsPathFromManifestPath(resource.fullPath)
+            : undefined;
+        if (
+          !isDeletableWithin(resource.rootFsPath, targetUri.fsPath) ||
+          !isRealPathStrictlyInside(resource.rootFsPath, targetUri.fsPath)
+        ) {
+          throw new Error(
+            `Refused to delete ${targetUri.fsPath} outside ${resource.rootFsPath}`,
+          );
         }
+        const hookConfigUpdate =
+          resource.kind === "hook" &&
+          !isFileBackedHookResourcePath(resource.fullPath)
+            ? await updateHookConfigForUninstall(wsFolder.uri, resourceUri)
+            : undefined;
         try {
-          let uninstallResult:
-            | Awaited<ReturnType<typeof uninstallSkillByPath>>
-            | Awaited<ReturnType<typeof uninstallSkill>>
-            | undefined;
-          let mcpUninstallSummary: string | undefined;
-          let mcpConfigUri: vscode.Uri | undefined;
-          let detectedKind: ResourceKind | undefined;
-          if (relativePath) {
-            const normalizedRelativePath = relativePath.replace(/\\/g, "/");
-            detectedKind = detectResourceKindFromPath(normalizedRelativePath);
-            if (detectedKind === "mcp") {
-              mcpConfigUri = path.isAbsolute(relativePath)
-                ? vscode.Uri.file(path.normalize(relativePath))
-                : vscode.Uri.joinPath(
-                    wsFolder.uri,
-                    ...normalizedRelativePath.split("/").filter(Boolean),
-                  );
-            }
-          }
-          // relativePath がある場合はそれを使って削除（より確実）
-          if (relativePath) {
-            uninstallResult = await uninstallSkillByPath(
-              relativePath,
-              wsFolder.uri,
-            );
-          } else {
-            uninstallResult = await uninstallSkill(skillName, wsFolder.uri);
-          }
-
-          if (detectedKind === "mcp" && mcpConfigUri) {
-            const mcpUninstallResult = await maybeRemoveMergedMcpConfig(
-              wsFolder.uri,
-              mcpConfigUri,
-            );
-            mcpUninstallSummary =
-              formatMcpConfigUpdateSummary(mcpUninstallResult);
-          }
-
-          const config = vscode.workspace.getConfiguration("resourceNinja");
-          if (config.get<boolean>("autoUpdateInstruction")) {
-            await updateInstructionFile(wsFolder.uri, context);
-          }
-
-          vscode.window.showInformationMessage(
-            messages.uninstallSuccess(skillName),
-          );
-          const hookConfigSummary = formatHookConfigUpdateSummary(
-            uninstallResult?.hookConfigUpdate,
-          );
-          if (hookConfigSummary) {
-            logger.info(`[Resource Ninja] Hook config: ${hookConfigSummary}`);
-            vscode.window.showInformationMessage(hookConfigSummary);
-          }
-          if (mcpUninstallSummary) {
-            logger.info(`[Resource Ninja] MCP config: ${mcpUninstallSummary}`);
-            vscode.window.showInformationMessage(mcpUninstallSummary);
-          }
-          workspaceProvider.refresh();
-          browseProvider.refresh();
+          await vscode.workspace.fs.delete(targetUri, {
+            recursive: target.isDirectory,
+            useTrash: !permanently,
+          });
         } catch (error) {
-          vscode.window.showErrorMessage(
-            messages.uninstallFailed(String(error)),
+          if (
+            hookConfigUpdate?.changed &&
+            (await restoreHookConfigFromBackup(hookConfigUpdate))
+          ) {
+            throw new Error(
+              isJapanese()
+                ? `${String(error)} hooks.json はバックアップから復元しました。`
+                : `${String(error)} hooks.json was restored from backup.`,
+            );
+          }
+          throw error;
+        }
+        if (pluginRootFsPath) {
+          await unregisterPluginLocations(
+            [targetUri.fsPath],
+            path.basename(pluginRootFsPath),
           );
         }
+        if (!target.isDirectory) {
+          try {
+            await vscode.workspace.fs.delete(
+              vscode.Uri.file(
+                path.normalize(
+                  getResourceMetadataPath(resource.fullPath, resource.kind),
+                ),
+              ),
+              { useTrash: !permanently },
+            );
+          } catch {
+            // Sidecar metadata is optional.
+          }
+        }
+        const hookSummary = formatHookConfigUpdateSummary(hookConfigUpdate);
+        return { notes: hookSummary ? [hookSummary] : [] };
+      },
+    };
+  }
+
+  /** The install options that write the resource back to where it was removed from. */
+  function findReinstallOptions(
+    skill: Skill,
+    candidate: UninstallCandidate,
+    wsFolder: vscode.WorkspaceFolder,
+  ): InstallSkillOptions | undefined {
+    const config = vscode.workspace.getConfiguration("resourceNinja");
+    const wanted = normalizeResourceRootIdentity(
+      candidate.kind === "skill" || candidate.kind === "plugin"
+        ? candidate.targetFsPath
+        : candidate.fullPath,
+    );
+    const parent = path.dirname(candidate.targetFsPath);
+    const attempts: InstallSkillOptions[] = [
+      ...HARNESS_INSTALL_SCOPES.map((targetScope) => ({ targetScope })),
+      { targetScope: "workspace" },
+      { targetScope: "globalHome" },
+      { targetScope: "userData" },
+      { targetScope: "custom", customTargetUri: vscode.Uri.file(parent) },
+      {
+        targetScope: "custom",
+        customTargetUri: vscode.Uri.file(path.dirname(parent)),
+      },
+    ];
+    return attempts.find((options) => {
+      try {
+        return (
+          normalizeResourceRootIdentity(
+            getResourceTargetUri(wsFolder.uri, config, skill, options).fsPath,
+          ) === wanted
+        );
+      } catch {
+        return false;
       }
+    });
+  }
+
+  /** Whether the resource can be installed again as it is now, and how. */
+  async function classifyUninstall(
+    candidate: UninstallCandidate,
+    index: SkillIndex,
+    wsFolder: vscode.WorkspaceFolder,
+    listFiles: (revision: SourceRevision) => Promise<RevisionFile[]>,
+    checkEdits: boolean,
+  ): Promise<{
+    candidate: UninstallCandidate;
+    safety: UninstallSafety;
+    plan?: ReinstallPlan;
+  }> {
+    const unavailable = { candidate, safety: "unavailable" as const };
+    const metaResult = await readJsonObject<SkillMeta>(
+      vscode.Uri.file(
+        getResourceMetadataPath(candidate.fullPath, candidate.kind),
+      ),
+    );
+    if (metaResult.status !== "loaded") {
+      return unavailable;
+    }
+    const meta = metaResult.value;
+    stripSkillMetaLocalPaths(meta as unknown as Record<string, unknown>);
+    const source = normalizeSkillMetaSource(meta);
+    if (
+      meta.reinstallDisabled ||
+      source === "local" ||
+      source === "unknown" ||
+      !getIndexSources(index).some((entry) => entry.id === source)
+    ) {
+      return unavailable;
+    }
+    const skill =
+      candidate.kind === "skill"
+        ? findIndexedSkillForInstalledMeta(index, { ...meta, source })
+        : getIndexResources(index).find(
+            (entry: Skill) =>
+              getResourceKind(entry) === candidate.kind &&
+              entry.source === source &&
+              entry.path === meta.remotePath,
+          );
+    if (!skill) {
+      return unavailable;
+    }
+    const options = findReinstallOptions(skill, candidate, wsFolder);
+    if (!options) {
+      return { candidate, safety: "unverified" };
+    }
+    const plan: ReinstallPlan = {
+      candidate,
+      skill,
+      options,
+      meta: {
+        name: meta.name || candidate.name,
+        source,
+        remotePath: meta.remotePath,
+        installedAt: meta.installedAt,
+        sourceRevision: meta.sourceRevision,
+      },
+    };
+    if (!checkEdits) {
+      return { candidate, safety: "reinstallable", plan };
+    }
+    const target = normalizeResourceRootIdentity(candidate.targetFsPath);
+    const unsaved = vscode.workspace.textDocuments.some(
+      (document) =>
+        document.isDirty &&
+        document.uri.scheme === "file" &&
+        (normalizeResourceRootIdentity(document.uri.fsPath) === target ||
+          (candidate.isDirectory &&
+            isDocumentInsideDirectory(
+              candidate.targetFsPath,
+              document.uri.fsPath,
+            ))),
+    );
+    // 独自の説明（When to Use）は入れ直すと消えるので、編集とみなす
+    const edits =
+      unsaved || meta.customWhenToUse
+        ? "edited"
+        : await detectLocalEdits({
+          target: vscode.Uri.file(candidate.targetFsPath),
+          isDirectory: candidate.isDirectory,
+          revision: parseSourceRevision(meta.sourceRevision),
+          listFiles,
+        });
+    return {
+      candidate,
+      safety:
+        edits === "clean"
+          ? "reinstallable"
+          : edits === "edited"
+            ? "edited"
+            : "unverified",
+      plan,
+    };
+  }
+
+  async function runUninstall(candidates: UninstallCandidate[]): Promise<void> {
+    const wsFolder = vscode.workspace.workspaceFolders?.[0];
+    if (!wsFolder) {
+      vscode.window.showErrorMessage(messages.noWorkspace());
+      return;
+    }
+    // A selected folder already takes the selected items inside it.
+    const targets = candidates.filter(
+      (candidate, position) =>
+        candidates.findIndex(
+          (other) =>
+            normalizeResourceRootIdentity(other.targetFsPath) ===
+            normalizeResourceRootIdentity(candidate.targetFsPath),
+        ) === position &&
+        !candidates.some(
+          (other) =>
+            other !== candidate &&
+            other.isDirectory &&
+            normalizeResourceRootIdentity(other.targetFsPath) !==
+              normalizeResourceRootIdentity(candidate.targetFsPath) &&
+            isDocumentInsideDirectory(
+              other.targetFsPath,
+              candidate.targetFsPath,
+            ),
+        ),
+    );
+    if (targets.length === 0) {
+      return;
+    }
+    const ja = isJapanese();
+    const mode = getUninstallConfirmationMode(
+      vscode.workspace
+        .getConfiguration("resourceNinja")
+        .get("uninstallConfirmation"),
+    );
+    const trashAvailable = !vscode.env.remoteName;
+    const index = skillIndex ?? (await loadSkillIndex(context));
+    let resolver: ReturnType<typeof createRevisionResolver> | undefined;
+    const listFiles = async (revision: SourceRevision) => {
+      if (getLowGitHubQuota()) {
+        throw new Error("GitHub quota is low");
+      }
+      resolver ??= createRevisionResolver(await getGitHubToken());
+      return resolver.listFiles(revision);
+    };
+    const checked = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: ja ? "入れ直せるか確認中..." : "Checking whether it can be reinstalled...",
+      },
+      async () => {
+        const results = [];
+        for (const candidate of targets) {
+          results.push(
+            await classifyUninstall(
+              candidate,
+              index,
+              wsFolder,
+              listFiles,
+              mode !== "never" || !trashAvailable,
+            ),
+          );
+        }
+        return results;
+      },
+    );
+
+    let chosen = checked;
+    if (
+      needsUninstallConfirmation(
+        mode,
+        checked.map((entry) => entry.safety),
+        trashAvailable,
+      )
+    ) {
+      const prompt = getUninstallPrompt(
+        checked.map((entry) => ({
+          name: entry.candidate.name,
+          safety: entry.safety,
+        })),
+        trashAvailable,
+        ja,
+      );
+      const answer = await vscode.window.showWarningMessage(
+        prompt.message,
+        { modal: true, ...(prompt.detail ? { detail: prompt.detail } : {}) },
+        prompt.confirmLabel,
+        ...(prompt.reinstallableOnlyLabel
+          ? [prompt.reinstallableOnlyLabel]
+          : []),
+      );
+      if (answer && answer === prompt.reinstallableOnlyLabel) {
+        chosen = checked.filter((entry) => entry.safety === "reinstallable");
+      } else if (answer !== prompt.confirmLabel) {
+        return;
+      }
+    }
+
+    const removed: typeof chosen = [];
+    const notes: string[] = [];
+    const failedNames: string[] = [];
+    let lastError = "";
+    let completed = 0;
+    let cancelled = false;
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: ja ? "アンインストール中..." : "Uninstalling...",
+        cancellable: chosen.length > 1,
+      },
+      async (progress, token) => {
+        for (const entry of chosen) {
+          if (token.isCancellationRequested) {
+            cancelled = true;
+            break;
+          }
+          progress.report({
+            message: `${entry.candidate.name} (${completed + 1}/${chosen.length})`,
+            increment: 100 / chosen.length,
+          });
+          try {
+            const report = await entry.candidate.remove(!trashAvailable);
+            notes.push(...report.notes);
+            if (entry.plan && report.removedMergedMcp) {
+              entry.plan.options = {
+                ...entry.plan.options,
+                mcpInstallMode: "mergeIntoWorkspace",
+              };
+            }
+            removed.push(entry);
+          } catch (error) {
+            logger.error(
+              `[Resource Ninja] Failed to uninstall ${entry.candidate.name}:`,
+              error,
+            );
+            failedNames.push(entry.candidate.name);
+            lastError = String(error);
+          }
+          completed++;
+        }
+      },
+    );
+
+    await refreshAfterUninstallChange(
+      wsFolder,
+      removed.some((entry) => entry.candidate.kind === "skill"),
+    );
+    if (chosen.length === 1 && failedNames.length === 1) {
+      showFailureWithActions(messages.uninstallFailed(lastError), () =>
+        runUninstall(candidates),
+      );
+    } else if (failedNames.length > 0 || cancelled) {
+      vscode.window.showWarningMessage(
+        `${getBatchFailureMessage(
+          ja ? "アンインストール" : "Uninstall",
+          removed.length,
+          cancelled ? completed : chosen.length,
+          failedNames,
+        )}${cancelled ? getBatchCancellationSuffix(completed, chosen.length) : ""}`,
+      );
+    }
+    if (notes.length > 0) {
+      logger.info(`[Resource Ninja] Uninstall: ${notes.join("; ")}`);
+      vscode.window.showInformationMessage(notes.join("\n"));
+    }
+    if (removed.length === 0) {
+      return;
+    }
+    const plans = removed
+      .map((entry) => entry.plan)
+      .filter((plan): plan is ReinstallPlan => !!plan);
+    const reinstall = ja ? "再インストール" : "Reinstall";
+    const single = removed[0].candidate.name;
+    void vscode.window
+      .showInformationMessage(
+        removed.length === 1
+          ? ja
+            ? `「${single}」をアンインストールしました`
+            : `Uninstalled "${single}"`
+          : ja
+            ? `${removed.length} 件をアンインストールしました`
+            : `Uninstalled ${removed.length} items`,
+        ...(plans.length > 0 ? [reinstall] : []),
+      )
+      .then(async (answer) => {
+        if (answer === reinstall) {
+          await reinstallRemoved(plans);
+        }
+      });
+  }
+
+  async function refreshAfterUninstallChange(
+    wsFolder: vscode.WorkspaceFolder,
+    changedSkills: boolean,
+  ): Promise<void> {
+    workspaceProvider.refresh();
+    userResourcesProvider.refresh();
+    browseProvider.refresh();
+    const config = vscode.workspace.getConfiguration(
+      "resourceNinja",
+      wsFolder.uri,
+    );
+    if (changedSkills && config.get<boolean>("autoUpdateInstruction")) {
+      await updateInstructionFile(wsFolder.uri, context);
+    }
+  }
+
+  /** The "Reinstall" button of the uninstall notification. */
+  async function reinstallRemoved(plans: ReinstallPlan[]): Promise<void> {
+    const wsFolder = vscode.workspace.workspaceFolders?.[0];
+    if (
+      !wsFolder ||
+      !(await confirmHookInstall(plans.map((plan) => plan.skill)))
+    ) {
+      return;
+    }
+    const ja = isJapanese();
+    const index = skillIndex ?? (await loadSkillIndex(context));
+    const upstream = await createUpstreamOptions();
+    const reassigned: Array<{ name: string; reassignedTo: string }> = [];
+    for (const plan of plans) {
+      const reassignedTo = await findReassignment(
+        index,
+        plan.meta,
+        plan.candidate.kind === "skill" ? plan.skill.name : undefined,
+        upstream,
+      );
+      if (reassignedTo) {
+        reassigned.push({ name: plan.candidate.name, reassignedTo });
+      }
+    }
+    if (
+      reassigned.length > 0 &&
+      !(await confirmReassignedReinstall(reassigned))
+    ) {
+      return;
+    }
+    const failedNames: string[] = [];
+    const pluginUris: vscode.Uri[] = [];
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: ja ? "再インストール中..." : "Reinstalling...",
+      },
+      async (progress) => {
+        for (const plan of plans) {
+          progress.report({
+            message: plan.candidate.name,
+            increment: 100 / plans.length,
+          });
+          try {
+            const result = await installSkill(plan.skill, wsFolder.uri, context, {
+              ...plan.options,
+              suppressRecoveryPrompt: true,
+            });
+            if (!installWasClean(result)) {
+              throw new Error(`Incomplete install: ${plan.candidate.name}`);
+            }
+            markRecentlyInstalled(plan.skill);
+            if (plan.candidate.kind === "plugin") {
+              pluginUris.push(result.destinationUri);
+            }
+          } catch (error) {
+            logger.error(
+              `[Resource Ninja] Failed to reinstall ${plan.candidate.name}:`,
+              error,
+            );
+            failedNames.push(plan.candidate.name);
+          }
+        }
+      },
+    );
+    await offerPluginLocationRegistration(pluginUris);
+    await refreshAfterUninstallChange(
+      wsFolder,
+      plans.some((plan) => plan.candidate.kind === "skill"),
+    );
+    if (failedNames.length > 0) {
+      // ごみ箱がない環境では完全に削除しているので、復元の案内は出さない
+      const recovery = vscode.env.remoteName
+        ? ""
+        : ja
+          ? "元のファイルはごみ箱から復元できます。"
+          : " You can restore the original files from the trash.";
+      showFailureWithActions(
+        ja
+          ? `再インストールに失敗しました: ${failedNames.join(", ")}。${recovery}`
+          : `Reinstall failed: ${failedNames.join(", ")}.${recovery}`,
+        () =>
+          reinstallRemoved(
+            plans.filter((plan) => failedNames.includes(plan.candidate.name)),
+          ),
+      );
+      return;
+    }
+    vscode.window.showInformationMessage(
+      plans.length === 1
+        ? ja
+          ? `「${plans[0].candidate.name}」を再インストールしました`
+          : `Reinstalled "${plans[0].candidate.name}"`
+        : ja
+          ? `${plans.length} 件を再インストールしました`
+          : `Reinstalled ${plans.length} items`,
+    );
+  }
+
+  async function pickCandidatesToUninstall(
+    entries: Array<{ candidate: UninstallCandidate; detail: string }>,
+  ): Promise<void> {
+    if (entries.length === 0) {
+      vscode.window.showInformationMessage(messages.noInstalledSkills());
+      return;
+    }
+    const ja = isJapanese();
+    const picked = await vscode.window.showQuickPick(
+      entries.map((entry) => ({
+        label: entry.candidate.name,
+        description: getResourceKindLabel(entry.candidate.kind, ja),
+        detail: entry.detail,
+        candidate: entry.candidate,
+      })),
+      {
+        canPickMany: true,
+        matchOnDescription: true,
+        matchOnDetail: true,
+        placeHolder: ja
+          ? "アンインストールするリソースを選択（複数選択可）"
+          : "Select resources to uninstall (multiple selection)",
+      },
+    );
+    if (picked && picked.length > 0) {
+      await runUninstall(picked.map((item) => item.candidate));
+    }
+  }
+
+  async function pickWorkspaceResourcesToUninstall(): Promise<void> {
+    const wsFolder = vscode.workspace.workspaceFolders?.[0];
+    if (!wsFolder) {
+      vscode.window.showErrorMessage(messages.noWorkspace());
+      return;
+    }
+    const resources = await workspaceProvider.getCurrentResources();
+    await pickCandidatesToUninstall(
+      resources
+        .filter((resource) => resource.isInstalled && !resource.isBuiltIn)
+        .map((resource) => ({
+          candidate: createWorkspaceCandidate(
+            { ...resource, kind: resource.kind || "skill" },
+            wsFolder,
+          ),
+          detail: resource.relativePath,
+        })),
+    );
+  }
+
+  const uninstallMultipleUserCmd = vscode.commands.registerCommand(
+    "resourceNinja.uninstallMultipleUserResources",
+    async () => {
+      const wsFolder = vscode.workspace.workspaceFolders?.[0];
+      if (!wsFolder) {
+        vscode.window.showErrorMessage(messages.noWorkspace());
+        return;
+      }
+      const resources = await userResourcesProvider.getCurrentResources();
+      await pickCandidatesToUninstall(
+        resources.flatMap((resource) => {
+          const candidate = createUserCandidate(resource, wsFolder);
+          return candidate
+            ? [{ candidate, detail: `${resource.scopeLabel} · ${resource.relativePath}` }]
+            : [];
+        }),
+      );
     },
   );
 
@@ -8482,7 +9106,7 @@ export async function activate(
       if (interactive) {
         void vscode.window.showInformationMessage(
           ja
-            ? "リモート環境のワークスペース skill は、この更新の対象外です。"
+            ? "リモート環境のワークスペーススキルは、この更新の対象外です。"
             : "Workspace skills in remote environments are not supported by this update.",
         );
       }
@@ -8602,7 +9226,7 @@ export async function activate(
         {
           location: vscode.ProgressLocation.Window,
           title: isJapanese()
-            ? "拡張機能アップデート後の skill 変更を確認中..."
+            ? "拡張機能アップデート後のスキルの変更を確認中..."
             : "Checking skill changes after extension upgrade...",
           cancellable: false,
         },
@@ -8615,7 +9239,7 @@ export async function activate(
       );
       void vscode.window.showWarningMessage(
         isJapanese()
-          ? "拡張機能アップデート後の skill 確認に失敗しました。手動で再確認してください。"
+          ? "拡張機能アップデート後のスキル確認に失敗しました。手動で再確認してください。"
           : "The skill update check after extension upgrade failed. Retry it manually.",
       );
       return false;
@@ -8632,7 +9256,7 @@ export async function activate(
       if (!summary.complete || summary.unverified > 0) {
         void vscode.window.showWarningMessage(
           ja
-            ? `アップデートを確認できない skill があります。変更なし ${summary.upToDate} 件、確認不能 ${summary.unverified} 件。再確認するには「ワークスペース skill の更新を確認」を実行してください。`
+            ? `アップデートを確認できないスキルがあります。変更なし ${summary.upToDate} 件、確認不能 ${summary.unverified} 件。再確認するには「ワークスペーススキルの更新を確認」を実行してください。`
             : `Some skills could not be checked for updates. ${summary.upToDate} unchanged, ${summary.unverified} not checkable. Run "Check Workspace Skill Updates" to retry.`,
         );
       } else if (!notices.blocked && !notices.scanLimited) {
@@ -8656,7 +9280,7 @@ export async function activate(
     if (summary.unverified > 0) {
       void vscode.window.showWarningMessage(
         isJapanese()
-          ? `確認できない skill が ${summary.unverified} 件あります。比較基準のない項目は手動で初回同期できます。`
+          ? `確認できないスキルが ${summary.unverified} 件あります。比較基準のない項目は手動で初回同期できます。`
           : `${summary.unverified} skill(s) could not be checked. Items without a baseline can be synced manually.`,
       );
     }
@@ -9744,8 +10368,8 @@ export async function activate(
       // 2段階確認
       const confirm1 = await vscode.window.showWarningMessage(
         isJapanese()
-          ? `⚠️ ${installed.length} 個のスキルを全て削除しますか？`
-          : `⚠️ Delete all ${installed.length} skills?`,
+          ? `${installed.length} 個のスキルをすべてアンインストールしますか？`
+          : `Uninstall all ${installed.length} skills?`,
         { modal: true },
         isJapanese() ? "続ける" : "Continue",
       );
@@ -9756,10 +10380,10 @@ export async function activate(
 
       const confirm2 = await vscode.window.showWarningMessage(
         isJapanese()
-          ? `全てのスキルをごみ箱へ移動します。必要な場合は復元できます。`
-          : `Move ALL skills to the trash? They can be restored if needed.`,
+          ? `すべてのスキルをごみ箱へ移動します。必要な場合は復元できます。`
+          : `Move ALL skills to Trash? They can be restored if needed.`,
         { modal: true },
-        isJapanese() ? "全て削除" : "Delete All",
+        isJapanese() ? "すべて移動" : "Move All",
       );
 
       if (!confirm2) {
@@ -9774,8 +10398,8 @@ export async function activate(
         {
           location: vscode.ProgressLocation.Notification,
           title: isJapanese()
-            ? "全スキルを削除中..."
-            : "Deleting all skills...",
+            ? "すべてのスキルをアンインストール中..."
+            : "Uninstalling all skills...",
           cancellable: true,
         },
         async (progress, token) => {
@@ -9811,7 +10435,7 @@ export async function activate(
         const total = cancelled ? completed : installed.length;
         vscode.window.showWarningMessage(
           `${getBatchFailureMessage(
-            isJapanese() ? "スキル一括削除" : "Skill uninstall",
+            isJapanese() ? "すべてアンインストール" : "Uninstall all",
             success,
             total,
             failedSkills,
@@ -9820,8 +10444,8 @@ export async function activate(
       } else {
         vscode.window.showInformationMessage(
           isJapanese()
-            ? `${success} 個のスキルを削除しました`
-            : `Deleted ${success} skills`,
+            ? `${success} 個のスキルをアンインストールしました`
+            : `Uninstalled ${success} skills`,
         );
       }
     },
@@ -9923,10 +10547,10 @@ export async function activate(
         title: isJapanese()
           ? isPluginPick
             ? "プラグイン中身の選択"
-            : "おすすめセット対象の選択"
+            : "バンドル対象の選択"
           : isPluginPick
             ? "Select Plugin Contents"
-            : "Select Curated Set Resources",
+            : "Select Bundle Resources",
       });
 
       if (!pickedItems || pickedItems.length === 0) {
@@ -9996,10 +10620,10 @@ export async function activate(
         isJapanese()
           ? isPluginPick
             ? `「${bundle.name}」から選択した ${selectedItems.length} 個の中身をインストールしますか？\n${selectedKindSummary}\nこれはプラグイン本体ではなく、インデックス済み中身の選択 install です。${hasMcpConfig ? "\nMCP config は選択した方法で処理します。" : ""}${destinationNotice}`
-            : `おすすめセット「${bundle.name}」から選択した ${selectedItems.length} 個のリソースをインストールしますか？\n${selectedKindSummary}\nこれは curated なおすすめまとめ install ショートカットです。${hasMcpConfig ? "\nMCP config は選択した方法で処理します。" : ""}${destinationNotice}`
+            : `バンドル「${bundle.name}」から選択した ${selectedItems.length} 個のリソースをインストールしますか？\n${selectedKindSummary}${hasMcpConfig ? "\nMCP config は選択した方法で処理します。" : ""}${destinationNotice}`
           : isPluginPick
             ? `Install ${selectedItems.length} selected contents from "${bundle.name}"?\n${selectedKindSummary}\nThis installs indexed contents only, not the plugin package itself.${hasMcpConfig ? "\nMCP config files will use the selected activation mode." : ""}${destinationNotice}`
-            : `Install ${selectedItems.length} selected resources from curated set "${bundle.name}"?\n${selectedKindSummary}\nThis is a curated install shortcut.${hasMcpConfig ? "\nMCP config files will use the selected activation mode." : ""}${destinationNotice}`,
+            : `Install ${selectedItems.length} selected resources from bundle "${bundle.name}"?\n${selectedKindSummary}${hasMcpConfig ? "\nMCP config files will use the selected activation mode." : ""}${destinationNotice}`,
         { modal: true },
         isJapanese() ? "インストール" : "Install",
       );
@@ -10317,108 +10941,10 @@ export async function activate(
     },
   );
 
-  // Command: Uninstall multiple skills (QuickPick)
+  // Command: Uninstall multiple resources (QuickPick)
   const uninstallMultipleCmd = vscode.commands.registerCommand(
     "resourceNinja.uninstallMultiple",
-    async () => {
-      const wsFolder = vscode.workspace.workspaceFolders?.[0];
-      if (!wsFolder) {
-        vscode.window.showErrorMessage(messages.noWorkspace());
-        return;
-      }
-
-      const installed = await getInstalledSkills(wsFolder.uri);
-      if (installed.length === 0) {
-        vscode.window.showInformationMessage(messages.noInstalledSkills());
-        return;
-      }
-
-      const selected = await vscode.window.showQuickPick(
-        installed.map((name: string) => ({
-          label: name,
-          picked: false,
-        })),
-        {
-          canPickMany: true,
-          placeHolder: isJapanese()
-            ? "削除するスキルを選択（複数選択可）"
-            : "Select skills to uninstall (multiple selection)",
-        },
-      );
-
-      if (!selected || selected.length === 0) {
-        return;
-      }
-
-      const confirm = await vscode.window.showWarningMessage(
-        isJapanese()
-          ? `${selected.length}個のスキルをごみ箱へ移動します。必要な場合は復元できます。`
-          : `Move ${selected.length} skills to the trash? They can be restored if needed.`,
-        { modal: true },
-        isJapanese() ? "ごみ箱へ移動" : "Move to Trash",
-      );
-
-      if (!confirm) {
-        return;
-      }
-
-      let success = 0;
-      let completed = 0;
-      let cancelled = false;
-      const failedSkills: string[] = [];
-      await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: isJapanese() ? "スキルを削除中..." : "Deleting skills...",
-          cancellable: true,
-        },
-        async (progress, token) => {
-          for (const item of selected) {
-            if (token.isCancellationRequested) {
-              cancelled = true;
-              break;
-            }
-            progress.report({
-              message: `${item.label} (${completed + 1}/${selected.length})`,
-              increment: 100 / selected.length,
-            });
-            try {
-              await uninstallSkill(item.label, wsFolder.uri);
-              success++;
-            } catch (error) {
-              logger.error(`Failed to uninstall ${item.label}:`, error);
-              failedSkills.push(item.label);
-            }
-            completed++;
-          }
-        },
-      );
-
-      const config = vscode.workspace.getConfiguration("resourceNinja");
-      if (success > 0 && config.get<boolean>("autoUpdateInstruction")) {
-        await updateInstructionFile(wsFolder.uri, context);
-      }
-
-      workspaceProvider.refresh();
-      browseProvider.refresh();
-      if (failedSkills.length > 0 || cancelled) {
-        const total = cancelled ? completed : selected.length;
-        vscode.window.showWarningMessage(
-          `${getBatchFailureMessage(
-            isJapanese() ? "スキル選択削除" : "Selected skill uninstall",
-            success,
-            total,
-            failedSkills,
-          )}${cancelled ? getBatchCancellationSuffix(completed, selected.length) : ""}${getReinstallTrashRecoverySuffix(failedSkills.length)}`,
-        );
-      } else {
-        vscode.window.showInformationMessage(
-          isJapanese()
-            ? `${success} 個のスキルを削除しました`
-            : `Deleted ${success} skills`,
-        );
-      }
-    },
+    pickWorkspaceResourcesToUninstall,
   );
 
   // Command: Reinstall multiple skills (QuickPick)
@@ -10717,13 +11243,14 @@ export async function activate(
           {
             location: vscode.ProgressLocation.Notification,
             title: messages.updatingIndex(),
-            cancellable: false,
+            cancellable: true,
           },
-          async (progress) =>
+          async (progress, token) =>
             runExclusiveSourceUpdate(() =>
               updateIndexFromSourcesWithResult(context, skillIndex!, progress, {
                 forceScan: true,
                 sourceIds,
+                isCancelled: () => token.isCancellationRequested,
               }),
             ),
         );
@@ -10739,6 +11266,8 @@ export async function activate(
         }
         const indexBeforeManualUpdate = skillIndex;
         skillIndex = updateResult.index;
+        // Show the new list right away instead of after the result notification is closed.
+        browseProvider.refresh();
         if (indexBeforeManualUpdate) {
           await forgetRecoveredSourceFailures(
             indexBeforeManualUpdate,
@@ -10764,8 +11293,16 @@ export async function activate(
           );
         }
 
-        if (updateResult.failures.length === 0) {
-          await vscode.window.showInformationMessage(
+        if (updateResult.cancelled) {
+          void vscode.window.showInformationMessage(
+            withChanges(
+              isJapanese()
+                ? `インデックスの更新を中止しました（更新 ${updateResult.succeeded.length} 件、未更新 ${updateResult.skipped.length} 件）`
+                : `Index update cancelled (${updateResult.succeeded.length} updated, ${updateResult.skipped.length} not updated)`,
+            ),
+          );
+        } else if (updateResult.failures.length === 0) {
+          void vscode.window.showInformationMessage(
             withChanges(messages.indexUpdated(oldCount, newCount, diffText)),
           );
         } else {
@@ -10821,6 +11358,9 @@ export async function activate(
               }
               skillIndex = retryResult.index;
               browseProvider.refresh();
+              if (retryResult.cancelled) {
+                return;
+              }
               if (retryResult.failures.length === 0) {
                 const retryCount = getIndexResources(skillIndex).length;
                 const retryDiff = retryCount - oldCount;
@@ -10868,6 +11408,9 @@ export async function activate(
             }
             skillIndex = retryResult.index;
             browseProvider.refresh();
+            if (retryResult.cancelled) {
+              return;
+            }
             if (retryResult.failures.length === 0) {
               const retryCount = getIndexResources(skillIndex).length;
               const retryDiff = retryCount - oldCount;
@@ -10897,7 +11440,9 @@ export async function activate(
             }
           });
         } else {
-          vscode.window.showErrorMessage(messages.updateFailed(errorMessage));
+          showFailureWithActions(messages.updateFailed(errorMessage), () =>
+            vscode.commands.executeCommand("resourceNinja.updateIndex"),
+          );
         }
         return undefined;
       }
@@ -10939,16 +11484,20 @@ export async function activate(
           {
             location: vscode.ProgressLocation.Notification,
             title: messages.updatingSource(item.source?.name || sourceId),
-            cancellable: false,
+            cancellable: true,
           },
-          async (progress) => {
+          async (progress, token) => {
             const indexBefore = skillIndex!;
             skillIndex = await updateIndexFromSingleSource(
               context,
               indexBefore,
               sourceId,
               progress,
-              { forceScan: true, allowEmptyResult },
+              {
+                forceScan: true,
+                allowEmptyResult,
+                isCancelled: () => token.isCancellationRequested,
+              },
             );
             await forgetRecoveredSourceFailures(indexBefore, skillIndex);
           },
@@ -10977,6 +11526,9 @@ export async function activate(
       try {
         await runSourceIndexUpdate(false);
       } catch (error: unknown) {
+        if (error instanceof vscode.CancellationError) {
+          return;
+        }
         if (isEmptySourceScanError(error)) {
           const applyAction = isJapanese()
             ? "空の結果を反映"
@@ -11038,7 +11590,12 @@ export async function activate(
             }
           });
         } else {
-          vscode.window.showErrorMessage(messages.updateFailed(errorMessage));
+          showFailureWithActions(messages.updateFailed(errorMessage), () =>
+            vscode.commands.executeCommand(
+              "resourceNinja.updateSourceIndex",
+              item,
+            ),
+          );
         }
       }
     },
@@ -11107,11 +11664,12 @@ export async function activate(
           {
             location: vscode.ProgressLocation.Notification,
             title: messages.scanningRepo(),
-            cancellable: false,
+            cancellable: true,
           },
-          async () => {
+          async (_progress, token) => {
             return await addSource(context, skillIndex!, repoUrl, {
               allowRepositoryChange,
+              isCancelled: () => token.isCancellationRequested,
             });
           },
         );
@@ -11127,6 +11685,9 @@ export async function activate(
       try {
         await runAddSource(false);
       } catch (error: unknown) {
+        if (error instanceof vscode.CancellationError) {
+          return;
+        }
         if (isSourceRepositoryChangedError(error)) {
           const approveAction = isJapanese()
             ? "別リポジトリへの差し替えを承認"
@@ -11172,8 +11733,9 @@ export async function activate(
         } else if (errorMessage.includes("No resources found")) {
           vscode.window.showWarningMessage(messages.noSkillsInRepo());
         } else {
-          vscode.window.showErrorMessage(
-            messages.addSourceFailed(errorMessage),
+          logger.error("[Resource Ninja] Failed to add source:", error);
+          showFailureWithActions(messages.addSourceFailed(errorMessage), () =>
+            vscode.commands.executeCommand("resourceNinja.addSource", repoUrl),
           );
         }
       }
@@ -11183,10 +11745,14 @@ export async function activate(
   // Command: Web search (improved with continuous search and preview)
   const webSearchCmd = vscode.commands.registerCommand(
     "resourceNinja.webSearch",
-    async () => {
+    async (initialQuery?: unknown) => {
       // 連続検索のためのループ
       let continueSearch = true;
-      let recoveryQuery: string | undefined;
+      // 検索 0 件の案内などから、入力済みの語で始められる
+      let recoveryQuery: string | undefined =
+        typeof initialQuery === "string" && initialQuery.trim()
+          ? initialQuery.trim()
+          : undefined;
       const retryAfterAuthRecovery = createOneShotGitHubAuthRetry();
       while (continueSearch) {
         const query =
@@ -11202,17 +11768,33 @@ export async function activate(
         }
 
         try {
+          let cancelled = false;
           const results = await vscode.window.withProgress(
             {
               location: vscode.ProgressLocation.Notification,
               title: messages.searchingGitHub(),
-              cancellable: false,
+              cancellable: true,
             },
-            async () => {
+            async (_progress, progressToken) => {
+              const controller = new AbortController();
+              progressToken.onCancellationRequested(() => {
+                cancelled = true;
+                controller.abort();
+              });
               const token = await getGitHubToken();
-              return await searchGitHub(query, token);
+              try {
+                return await searchGitHub(query, token, controller.signal);
+              } catch (error) {
+                if (cancelled) {
+                  return [];
+                }
+                throw error;
+              }
             },
           );
+          if (cancelled) {
+            return;
+          }
 
           if (results.length === 0) {
             const retry = await vscode.window.showInformationMessage(
@@ -11253,14 +11835,6 @@ export async function activate(
           let selectMore = true;
           while (selectMore) {
             const items: WebSearchQuickPickItem[] = [
-              // 新しい検索オプションを先頭に
-              {
-                label: `$(search) ${messages.actionNewSearch()}`,
-                description: "",
-                detail: "",
-                result: sortedResults[0],
-                action: "new-search",
-              },
               // 検索結果（スター数・組織情報でハイライト）
               ...sortedResults.map((r) => {
                 // ラベルにバッジを追加
@@ -11271,10 +11845,10 @@ export async function activate(
                 }
 
                 if (r.stars && r.stars >= 100) {
-                  badges.push(`⭐${r.stars}`);
+                  badges.push(`$(star-full) ${r.stars}`);
                 }
                 if (r.isOrg) {
-                  badges.push("🏢");
+                  badges.push("$(organization)");
                 }
 
                 if (badges.length > 0) {
@@ -11290,6 +11864,14 @@ export async function activate(
                   buttons: [openGitHubButton, copyUrlButton],
                 };
               }),
+              // Enter で再検索にならないよう、新しい検索は末尾に置く
+              {
+                label: `$(search) ${messages.actionNewSearch()}`,
+                description: "",
+                detail: "",
+                result: sortedResults[0],
+                action: "new-search",
+              },
             ];
 
             // createQuickPick API でボタン対応
@@ -11471,7 +12053,10 @@ export async function activate(
               continue;
             }
           } else {
-            vscode.window.showErrorMessage(messages.searchFailed(errorMessage));
+            logger.error("[Resource Ninja] GitHub search failed:", error);
+            showFailureWithActions(messages.searchFailed(errorMessage), () =>
+              vscode.commands.executeCommand("resourceNinja.webSearch", query),
+            );
           }
           continueSearch = false;
         }
@@ -12216,7 +12801,7 @@ export async function activate(
                 ? `リソース出力の更新は Agent Skills Ninja に委譲されています: ${instructionTarget}`
                 : `Resource output updates are delegated to Agent Skills Ninja: ${instructionTarget}`
               : isJapanese()
-                ? `リソース出力を更新しました: ${instructionTarget}`
+                ? `リソース出力を再生成しました: ${instructionTarget}`
                 : `Resource output updated: ${instructionTarget}`,
         );
       } catch (error) {
@@ -12290,7 +12875,7 @@ export async function activate(
                 ? `グローバル リソース出力の更新は Agent Skills Ninja に委譲されています: ${instructionTarget}`
                 : `Global resource output updates are delegated to Agent Skills Ninja: ${instructionTarget}`
               : isJapanese()
-                ? `グローバル リソース出力を更新しました: ${instructionTarget}`
+                ? `グローバル リソース出力を再生成しました: ${instructionTarget}`
                 : `Global resource output updated: ${instructionTarget}`,
         );
       } catch (error) {
@@ -12905,6 +13490,7 @@ ${fileUri.fsPath}`,
     reinstallUserResourceCmd,
     reinstallUserResourceGroupCmd,
     deleteUserResourceCmd,
+    uninstallMultipleUserCmd,
     deletePluginResourcesCmd,
     openSkillFileCmd,
     updateIndexCmd,
@@ -13081,7 +13667,7 @@ ${fileUri.fsPath}`,
       const details = isJapanese() ? "詳細" : "Details";
       const action = await vscode.window.showWarningMessage(
         isJapanese()
-          ? `中断された skill 更新の復旧記録が ${records.length} 件見つかりました。処理中の別ウィンドウがある可能性もあります。ファイルは変更していません。`
+          ? `中断されたスキル更新の復旧記録が ${records.length} 件見つかりました。処理中の別ウィンドウがある可能性もあります。ファイルは変更していません。`
           : `${records.length} interrupted skill update recovery record(s) were found. Another window may still be updating. No files were changed.`,
         details,
       );
@@ -13142,8 +13728,8 @@ async function checkVersionAndRefreshMetadata(
       await updateInstructionFile(workspaceUri, context);
       vscode.window.showInformationMessage(
         isJapanese()
-          ? "🥷 出力フォーマット設定が更新されました。リソース出力を新フォーマットで再生成しました。"
-          : "🥷 Output format setting migrated. Regenerated resource output with the new format.",
+          ? "出力フォーマット設定が更新されました。リソース出力を新フォーマットで再生成しました。"
+          : "Output format setting migrated. Regenerated resource output with the new format.",
       );
     } catch (error) {
       logger.error(
@@ -13201,8 +13787,8 @@ async function checkVersionAndRefreshMetadata(
       // 通知
       vscode.window.showInformationMessage(
         isJapanese()
-          ? `🥷 v${EXTENSION_VERSION} にアップデートしました。${updatedCount} 個のスキルのメタデータを更新しました。`
-          : `🥷 Updated to v${EXTENSION_VERSION}. Refreshed metadata for ${updatedCount} skill(s).`,
+          ? `v${EXTENSION_VERSION} にアップデートしました。${updatedCount} 個のスキルのメタデータを更新しました。`
+          : `Updated to v${EXTENSION_VERSION}. Refreshed metadata for ${updatedCount} skill(s).`,
       );
     }
   } catch (error) {
@@ -13226,8 +13812,8 @@ async function checkVersionAndRefreshMetadata(
  */
 async function promptForSkillUpdate(skillCount: number): Promise<boolean> {
   const message = isJapanese()
-    ? `🥷 配布元に変更のある ${skillCount} 個のリモート skill があります。変更分だけ更新しますか？保存済みのローカル編集や未保存の項目はスキップします。共有・同期の検出は完全ではありません。`
-    : `🥷 ${skillCount} remote skill(s) have upstream changes. Update only the changed skills? Saved local edits and unsaved files are skipped. Sharing and synchronization detection is incomplete.`;
+    ? `配布元に変更のある ${skillCount} 個のリモートスキルがあります。変更分だけ更新しますか？保存済みのローカル編集や未保存の項目はスキップします。共有・同期の検出は完全ではありません。`
+    : `${skillCount} remote skill(s) have upstream changes. Update only the changed skills? Saved local edits and unsaved files are skipped. Sharing and synchronization detection is incomplete.`;
 
   const result = await vscode.window.showInformationMessage(
     message,

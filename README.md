@@ -61,7 +61,7 @@ Managed output follows a ref-first model by default: keep **Use Ref Output** on 
 
 - Search resources by keyword (local & GitHub)
 - Filter QuickPick search results by resource kind: skills, agents, instructions, prompts, hooks, MCP config resources, plugins, or Cursor rules
-- **Curated Install Sets** are curated, selectable install shortcuts. Use **Plugin** rows to install a whole plugin package. **Pick from a Plugin** shows indexed plugin contents only, so you can choose child resources without installing the whole plugin package; each child resource also remains visible under its own resource kind with plugin origin shown in the row details. Installed views group plugin-derived resources under **Plugin Origins**.
+- **Bundles** are curated, selectable sets. Use **Plugin** rows to install a whole plugin package. **Pick from a Plugin** shows indexed plugin contents only, so you can choose child resources without installing the whole plugin package; each child resource also remains visible under its own resource kind with plugin origin shown in the row details. Installed views group plugin-derived resources under **Plugin Origins**.
 - Official plugin-distributed sources can expose both the plugin package row and the child resource rows, even when the upstream manifest lives at the repository root or another marketplace-style top-level layout instead of `plugins/<name>/`.
 - Remote rows show installed state in text and color for every resource kind, including agents, hooks, MCP config resources, plugins, and Cursor rules.
 - MCP config rows distinguish review copies from `.vscode/mcp.json` merges with staged / merged status in row details and tooltips.
@@ -300,22 +300,29 @@ When the install fails you can pick **Reinstall**, **Update Index** (the indexed
 | `Agent Resources Ninja: Update Index`                                 | Update index from all sources                                                  |
 | `Agent Resources Ninja: Search on GitHub`                             | Search resources on GitHub                                                     |
 | `Agent Resources Ninja: Add Source Repository`                        | Add new source repository                                                      |
-| `Agent Resources Ninja: Remove Source Repository`                     | Remove source repository                                                       |
-| `Agent Resources Ninja: Uninstall Resource`                           | Uninstall a resource                                                           |
 | `Agent Resources Ninja: Show Workspace Resources`                     | Show workspace resources                                                       |
 | `Agent Resources Ninja: Create New Resource`                          | Create a local skill, agent, prompt, instruction, hook, or MCP config resource |
-| `Agent Resources Ninja: Register Local Skill in Instruction File`     | Register a local skill in the instruction file                                 |
-| `Agent Resources Ninja: Unregister Local Skill from Instruction File` | Unregister a local skill from the instruction file                             |
-| `Agent Resources Ninja: Reinstall All Workspace Skills`               | Reinstall installed skills from latest source metadata                         |
-| `Agent Resources Ninja: Uninstall All Workspace Skills`               | Uninstall all installed workspace skills (with confirmation)                   |
-| `Agent Resources Ninja: Uninstall Selected Skills`                    | Select multiple installed skills to uninstall                                  |
-| `Agent Resources Ninja: Reinstall Selected Skills`                    | Select multiple installed skills to reinstall                                  |
 | `Agent Resources Ninja: Install Multiple Resources`                   | Check several remote resources and install them in one go                      |
-| `Agent Resources Ninja: Update Resource Output`                       | Regenerate the current scope's managed output manually                         |
+| `Agent Resources Ninja: Regenerate Resource Output`                   | Regenerate the current scope's managed output manually                         |
 | `Agent Resources Ninja: Open Resource Output...`                      | Choose the managed scope to open from Command Palette                          |
-| `Agent Resources Ninja: Open Resource Folder`                         | Open installed resource folder in OS                                           |
 
 View toolbars and empty-state links keep their current-scope behavior: the workspace view opens the workspace output directly, and the User / Global Resource Home view opens the configured global output directly. The Command Palette command stays explicit and shows a scope QuickPick.
+
+### Tree Actions
+
+These act on rows, so they are in the views' menus and row icons, not in the Command Palette.
+
+| Action                                      | Where                                                                   |
+| ------------------------------------------- | ----------------------------------------------------------------------- |
+| Uninstall Resource (`Ctrl` / `Shift` for several) | Row trash icon or right-click in the installed views              |
+| Select and Uninstall                        | `...` menu of the installed views                                       |
+| Uninstall All Workspace Skills              | `...` menu of the workspace view (always asks)                          |
+| Reinstall All / Selected Workspace Skills   | `...` menu of the workspace view                                        |
+| Open Resource File / Folder, Reinstall      | Row icons in the installed views                                        |
+| Register / Unregister Local Skill           | Local skill rows in the workspace view                                  |
+| Remove Source Repository                    | Source rows in Remote Resources                                         |
+
+Uninstalled resources go to the Trash. With `resourceNinja.uninstallConfirmation` at `auto`, you are asked only when reinstalling could not restore the resource (local edits, not available from its source, or unverifiable), and the notification offers **Reinstall**.
 
 ### Quick Start
 
@@ -567,6 +574,7 @@ Use `additionalSkillRoots` when workspace skills are stored outside the primary 
 |  40   | `resourceNinja.instructionBlock.includeExplicitOnlySkills`      | `false`                | Include manual-only skills (`disable-model-invocation: true`) in generated instruction blocks                                        |
 |  41   | `resourceNinja.legacyUserProfileInstallTarget`                  | `false`                | Offer the old VS Code User Profile (`%APPDATA%\Code\User\instructions`, `User\prompts`) for new installs and new files               |
 |  42   | `resourceNinja.autoDetectWorkspaceSkillRoots`                   | `true`                 | List `.github/skills`, `.agents/skills` and `.claude/skills` that already hold a `SKILL.md`, display and install target only         |
+|  43   | `resourceNinja.uninstallConfirmation`                           | `auto`                 | When to ask before uninstalling (`auto` / `always` / `never`)                                                                        |
 
 ### Install destinations
 
@@ -667,7 +675,7 @@ Optional shared metadata is available through `resourceNinja.useSharedSourcesMan
 - **Your own sources are not deleted by silence.** Because sharing is off by default, sources added beforehand are absent from the shared file. A missing source counts as removed only if this extension had previously seen it in the file.
 - **A paused sync says so.** If a shared file cannot be read, syncing for it stops and a notification appears once per file with **Show Coexistence Status** and **Show Details**, and again if the reason changes. Local resources keep working while it is paused. Repair or remove the file to resume; run `Resource NINJA: Show Coexistence Status` to see the current state and the reason.
 
-Generated instruction files contain a managed section. In `coexistenceMode = auto` this uses `agent-ninja-START` / `agent-ninja-END`. In `independent` mode it uses the legacy `resource-ninja-START` / `resource-ninja-END` markers. Edit outside that managed section, or disable auto-update if you need full manual control over the file. To reset the generated section safely, use `Resource NINJA: Remove Managed Marker Block` and then regenerate it with `Update Resource Output`.
+Generated instruction files contain a managed section. In `coexistenceMode = auto` this uses `agent-ninja-START` / `agent-ninja-END`. In `independent` mode it uses the legacy `resource-ninja-START` / `resource-ninja-END` markers. Edit outside that managed section, or disable auto-update if you need full manual control over the file. To reset the generated section safely, use `Resource NINJA: Remove Managed Marker Block` and then regenerate it with `Regenerate Resource Output`.
 
 Diagnostics: `Resource NINJA: Show Coexistence Status` / `Resource NINJA: Recompute Coexistence Ownership` / `Resource NINJA: Remove Managed Marker Block`.
 

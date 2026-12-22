@@ -137,7 +137,7 @@ test("edit when-to-use prompt distinguishes automatic update disabled", () => {
   assert.match(editWhenToUseSource, /自動更新は無効です/);
   assert.match(
     editWhenToUseSource,
-    /Update Resource Output to refresh \$\{instructionTarget\}/,
+    /Regenerate Resource Output to refresh \$\{instructionTarget\}/,
   );
 });
 
@@ -162,7 +162,7 @@ test("edit when-to-use success distinguishes metadata-only save", () => {
   assert.match(editWhenToUseSource, /\$\{instructionTarget\} を更新しました/);
   assert.match(
     editWhenToUseSource,
-    /Automatic instruction updates are disabled; run Update Resource Output/,
+    /Automatic instruction updates are disabled; run Regenerate Resource Output/,
   );
   assert.match(editWhenToUseSource, /Instruction file sync target is disabled/);
 });
@@ -182,7 +182,7 @@ test("update instruction success includes configured target", () => {
   );
   assert.match(
     updateInstructionSource,
-    /リソース出力を更新しました: \$\{instructionTarget\}/,
+    /リソース出力を再生成しました: \$\{instructionTarget\}/,
   );
 });
 
@@ -408,10 +408,10 @@ test("global instruction command titles identify global target", () => {
     nlsJa["command.openGlobalInstructionFile"],
     /グローバル リソース出力/,
   );
-  assert.match(nlsJa["command.updateInstruction"], /リソース出力を更新/);
+  assert.match(nlsJa["command.updateInstruction"], /リソース出力を再生成/);
   assert.match(
     nlsJa["command.updateGlobalInstruction"],
-    /グローバル リソース出力を更新/,
+    /グローバル リソース出力を再生成/,
   );
 });
 

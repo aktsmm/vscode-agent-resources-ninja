@@ -167,16 +167,11 @@ test("the plugin and curated-set pick checks destinations before it asks to inst
 });
 
 test("Browse multi-select does not turn the selection array into another command's argument", () => {
-  assert.match(
-    extensionSource,
-    /createTreeView\(\s*"resourceNinja\.browseView",\s*\{[^}]*canSelectMany: true/,
-    "Browse is the multi-select view",
-  );
-  for (const id of ["installedView", "userResourcesView"]) {
-    assert.doesNotMatch(
+  for (const id of ["browseView", "installedView", "userResourcesView"]) {
+    assert.match(
       extensionSource,
-      new RegExp(`createTreeView\\(\\s*"resourceNinja\\.${id}",\\s*\\{[^}]*canSelectMany`),
-      `${id} stays single-select`,
+      new RegExp(`createTreeView\\(\\s*"resourceNinja\\.${id}",\\s*\\{[^}]*canSelectMany: true`),
+      `${id} is a multi-select view`,
     );
   }
 
@@ -185,16 +180,25 @@ test("Browse multi-select does not turn the selection array into another command
   const pkg = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"),
   );
-  const browseCommands = new Set(
+  const multiSelectCommands = new Set(
     (pkg.contributes.menus["view/item/context"] || [])
-      .filter((entry) => /view == resourceNinja\.browseView/.test(entry.when))
+      .filter((entry) =>
+        /view == resourceNinja\.(browseView|installedView|userResourcesView)/.test(
+          entry.when,
+        ),
+      )
       .map((entry) => entry.command),
   );
-  assert.ok(browseCommands.size > 0);
+  assert.ok(multiSelectCommands.size > 0);
+  const readsSelectionOnPurpose = new Set([
+    "resourceNinja.installSelectedResources",
+    "resourceNinja.uninstall",
+    "resourceNinja.deleteUserResource",
+  ]);
   const offenders = [];
-  for (const id of browseCommands) {
-    if (id === "resourceNinja.installSelectedResources") {
-      continue; // reads the selection on purpose
+  for (const id of multiSelectCommands) {
+    if (readsSelectionOnPurpose.has(id)) {
+      continue;
     }
     const match = extensionSource.match(
       new RegExp(`registerCommand\\(\\s*"${id.replace(/\./g, "\\.")}",\\s*(async\\s*)?\\(([^)]*)\\)`),

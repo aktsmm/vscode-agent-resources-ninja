@@ -57,7 +57,7 @@
 
 - リソースをキーワード検索（ローカル＆GitHub）
 - QuickPick 検索結果を resource kind（skills、agents、instructions、prompts、hooks、MCP config、plugins、Cursor rules）で絞り込み
-- **おすすめまとめインストール** は curated な選択式インストールのショートカットです。プラグインをまるごとインストールしたい場合は **プラグイン** の行を使います。**プラグイン中身を選択** はインデックス済みの plugin 中身だけをまとめて表示し、プラグイン本体を入れずに子リソースを選んでインストールできます。子リソースは各 resource kind にも表示され、行の詳細で plugin 由来が分かります。Installed 側の view では plugin 由来リソースを **プラグイン由来** にまとめて表示します。
+- **バンドル** は curated な選択式のまとまりです。プラグインをまるごとインストールしたい場合は **プラグイン** の行を使います。**プラグイン中身を選択** はインデックス済みの plugin 中身だけをまとめて表示し、プラグイン本体を入れずに子リソースを選んでインストールできます。子リソースは各 resource kind にも表示され、行の詳細で plugin 由来が分かります。Installed 側の view では plugin 由来リソースを **プラグイン由来** にまとめて表示します。
 - 公式の plugin 配布 source は、upstream の manifest が `plugins/<name>/` 配下ではなく repository root や marketplace 向け top-level layout に置かれていても、plugin package 行と child resource 行の両方を表示できます。
 - Remote Resources の行では agents、hooks、MCP config、plugins、Cursor rules などすべての resource kind でインストール済み状態を文字と色で表示します。
 - MCP config の行は、確認用コピーなのか `.vscode/mcp.json` へマージ済みなのかを staged / merged 状態として詳細と tooltip に表示します。
@@ -295,22 +295,29 @@ v1 で可搬なのは skills と MCP サーバーだけです。agents、hooks�
 | `Agent Resources Ninja: インデックスを更新`                                  | 全ソースからインデックスを更新                                                |
 | `Agent Resources Ninja: GitHub で検索`                                       | GitHub でリソースを検索                                                       |
 | `Agent Resources Ninja: ソースリポジトリを追加`                              | 新しいソースリポジトリを追加                                                  |
-| `Agent Resources Ninja: ソースリポジトリを削除`                              | ソースリポジトリを削除                                                        |
-| `Agent Resources Ninja: リソースをアンインストール`                          | リソースをアンインストール                                                    |
 | `Agent Resources Ninja: ワークスペースリソースを表示`                        | ワークスペースリソースを表示                                                  |
 | `Agent Resources Ninja: 新規リソース作成`                                    | ローカルの skill、agent、prompt、instruction、hook、MCP config リソースを作成 |
-| `Agent Resources Ninja: ローカル skill をインストラクションファイルに登録`   | ローカル skill を instruction file に登録                                     |
-| `Agent Resources Ninja: ローカル skill をインストラクションファイルから削除` | ローカル skill を instruction file から登録解除                               |
-| `Agent Resources Ninja: ワークスペース skill をすべて再インストール`         | インストール済み skill をソースメタデータから再インストール                   |
-| `Agent Resources Ninja: ワークスペース skill をすべて削除`                   | インストール済み workspace skills を全削除（確認ダイアログあり）              |
-| `Agent Resources Ninja: 選択した skill を削除`                               | 複数のインストール済み skill を選択して削除                                   |
-| `Agent Resources Ninja: 選択した skill を再インストール`                     | 複数のインストール済み skill を選択して再インストール                         |
 | `Agent Resources Ninja: 複数のリソースをインストール`                        | リモートのリソースを複数チェックして、まとめてインストール                    |
-| `Agent Resources Ninja: リソース出力を更新`                                  | 現在のスコープの生成リソース出力を手動再生成                                  |
+| `Agent Resources Ninja: リソース出力を再生成`                                | 現在のスコープの生成リソース出力を手動再生成                                  |
 | `Agent Resources Ninja: リソース出力を開く...`                               | Command Palette から開く対象の managed scope を選択                           |
-| `Agent Resources Ninja: リソースフォルダを開く`                              | インストール済みリソースのフォルダを開く                                      |
 
 view のツールバーと empty state のリンクは現在の view 文脈をそのまま使います。workspace view は workspace 出力を直接開き、ユーザー / グローバル リソース view は configured な global 出力を直接開きます。Command Palette のコマンドだけが明示選択用の QuickPick を出します。
+
+### ツリーの操作
+
+行を対象にする操作は、コマンドパレットではなくビューのメニューと行のアイコンにあります。
+
+| 操作                                                 | 場所                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------ |
+| アンインストール（`Ctrl` / `Shift` で複数選択）      | インストール済みビューの行のごみ箱アイコンか右クリック |
+| 選択してアンインストール                             | インストール済みビューの `...` メニュー                |
+| ワークスペーススキルをすべてアンインストール         | ワークスペースビューの `...` メニュー（常に確認）      |
+| ワークスペーススキルの再インストール（全部・選択）   | ワークスペースビューの `...` メニュー                  |
+| リソースファイル / フォルダを開く、再インストール    | インストール済みビューの行のアイコン                   |
+| ローカルスキルのインストラクションファイル登録・解除 | ワークスペースビューのローカルスキルの行               |
+| ソースリポジトリを削除                               | リモートリソースのソースの行                           |
+
+アンインストールしたリソースはごみ箱へ移動します。`resourceNinja.uninstallConfirmation` が `auto` のときは、入れ直して元に戻せない場合（編集あり、配布元にない、確認できない）だけ確認し、通知に **再インストール** を出します。
 
 ### クイックスタート
 
@@ -562,6 +569,7 @@ workspace skill を主 Workspace Skill Directory 以外に置く場合は、`add
 |  40  | `resourceNinja.instructionBlock.includeExplicitOnlySkills`      | `false`                | 手動専用 skill（`disable-model-invocation: true`）を生成する instruction block に含める                                       |
 |  41  | `resourceNinja.legacyUserProfileInstallTarget`                  | `false`                | 旧 VS Code User Profile（`%APPDATA%\Code\User\instructions`、`User\prompts`）を新規インストール／新規作成の候補として表示する |
 |  42  | `resourceNinja.autoDetectWorkspaceSkillRoots`                   | `true`                 | `SKILL.md` がある `.github/skills`・`.agents/skills`・`.claude/skills` を表示とインストール先の候補に出す（生成物・更新は対象外） |
+|  43  | `resourceNinja.uninstallConfirmation`                           | `auto`                 | アンインストール前に確認するか（`auto` / `always` / `never`）                                                                     |
 
 ### インストール先
 
@@ -662,7 +670,7 @@ remote source 一覧と cache を両拡張で共有したい場合は、`resourc
 - **載っていないことを削除とみなしません。** 共有は既定で無効なため、有効化前に追加した source は共有ファイルに存在しません。「載っていない」を削除とみなすのは、この拡張が以前そのファイルで見た source だけです。
 - **同期が止まったことを黙っていません。** 共有ファイルを読めない場合はそのファイルの同期を停止し、ファイルごとに 1 回だけ **共存ステータスを表示** と **詳細を表示** 付きの通知を出します（理由が変われば再度通知します）。停止中もローカルのリソースはそのまま使えます。再開するには対象ファイルを修復または削除してください。現在の状態と理由は `Resource NINJA: Show Coexistence Status` で確認できます。
 
-生成される同期先ファイルには管理セクションが入ります。`coexistenceMode = auto` では `agent-ninja-START` / `agent-ninja-END`、`independent` モードでは従来の `resource-ninja-START` / `resource-ninja-END` を使います。手動編集は管理セクション外で行うか、ファイル全体を手動管理したい場合は自動更新を無効にしてください。生成済みセクションを安全にリセットしたいときは、`Resource NINJA: 管理マーカーブロックを削除` を実行してから `Update Resource Output` で再生成してください。
+生成される同期先ファイルには管理セクションが入ります。`coexistenceMode = auto` では `agent-ninja-START` / `agent-ninja-END`、`independent` モードでは従来の `resource-ninja-START` / `resource-ninja-END` を使います。手動編集は管理セクション外で行うか、ファイル全体を手動管理したい場合は自動更新を無効にしてください。生成済みセクションを安全にリセットしたいときは、`Resource NINJA: 管理マーカーブロックを削除` を実行してから `リソース出力を再生成` で再生成してください。
 
 診断コマンド: `Resource NINJA: Show Coexistence Status` / `Resource NINJA: Recompute Coexistence Ownership` / `Resource NINJA: Remove Managed Marker Block`。
 

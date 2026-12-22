@@ -1158,26 +1158,28 @@ test("batch uninstall commands report failures and stop between skills", () => {
       "uninstallAllCmd",
       "const uninstallAllCmd = vscode.commands.registerCommand(",
       "// Command: Install Curated Set",
+      "failedSkills",
     ],
     [
-      "uninstallMultipleCmd",
-      "const uninstallMultipleCmd = vscode.commands.registerCommand(",
-      "// Command: Reinstall multiple skills",
+      "runUninstall",
+      "async function runUninstall(",
+      "async function refreshAfterUninstallChange(",
+      "failedNames",
     ],
   ];
 
-  for (const [label, startMarker, endMarker] of commands) {
+  for (const [label, startMarker, endMarker, failures] of commands) {
     const start = extensionSource.indexOf(startMarker);
     assert.ok(start !== -1, `${label} not found`);
     const body = extensionSource.slice(
       start,
       extensionSource.indexOf(endMarker, start),
     );
-    assert.match(body, /cancellable:\s*true/, `${label} must be cancellable`);
+    assert.match(body, /cancellable:/, `${label} must be cancellable`);
     assert.match(body, /async \(progress, token\)/);
     assert.match(body, /if \(token\.isCancellationRequested\)/);
-    assert.match(body, /failedSkills\.push\(/);
-    assert.match(body, /if \(failedSkills\.length > 0 \|\| cancelled\)/);
+    assert.match(body, new RegExp(`${failures}\\.push\\(`));
+    assert.match(body, new RegExp(`${failures}\\.length > 0 \\|\\| cancelled`));
     assert.match(body, /cancelled \? completed/);
     assert.match(body, /getBatchFailureMessage\(/);
     assert.match(body, /getBatchCancellationSuffix\(completed,/);

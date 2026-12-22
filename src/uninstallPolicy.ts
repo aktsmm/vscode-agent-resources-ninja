@@ -1,0 +1,262 @@
+// アンインストールの確認を出すかどうかを決める。
+// 設定値・状態・文言は姉妹拡張 Agent Skills Ninja と同じにする。
+
+import * as vscode from "vscode";
+import {
+  matchesGitBlob,
+  type RevisionFile,
+  type SourceRevision,
+} from "./resourceRevision";
+import { isOwnMetadataSidecarFileName } from "./resourceKinds";
+
+export type UninstallConfirmationMode = "auto" | "always" | "never";
+
+/**
+ * reinstallable: 配布元から同じ内容を入れ直せる / edited: 編集されている /
+ * unavailable: 配布元に無い / unverified: 確認できない
+ */
+export type UninstallSafety =
+  | "reinstallable"
+  | "edited"
+  | "unavailable"
+  | "unverified";
+
+export type LocalEditState = "clean" | "edited" | "unverified";
+
+const MAX_COMPARED_FILES = 2000;
+const MAX_LISTED_NAMES = 10;
+const IGNORED_FILE_NAMES = new Set([".ds_store", "thumbs.db"]);
+
+export function getUninstallConfirmationMode(
+  value: unknown,
+): UninstallConfirmationMode {
+  return value === "always" || value === "never" ? value : "auto";
+}
+
+export function needsUninstallConfirmation(
+  mode: UninstallConfirmationMode,
+  safeties: readonly UninstallSafety[],
+  trashAvailable: boolean,
+): boolean {
+  if (!trashAvailable || mode === "always") {
+    return true;
+  }
+  return mode === "auto" && safeties.some((safety) => safety !== "reinstallable");
+}
+
+/** 入れ直せない理由。入れ直せる場合は空。 */
+function getLossReason(
+  name: string,
+  safety: UninstallSafety,
+  isJa: boolean,
+): string {
+  switch (safety) {
+    case "edited":
+      return isJa
+        ? `「${name}」は編集されています。入れ直しても編集内容は戻りません。`
+        : `"${name}" has local edits. Reinstalling will not restore them.`;
+    case "unavailable":
+      return isJa
+        ? `「${name}」は配布元にないため、入れ直せません。`
+        : `"${name}" is not available from its source and cannot be reinstalled.`;
+    case "unverified":
+      return isJa
+        ? `「${name}」を入れ直せるか確認できませんでした。`
+        : `Could not confirm that "${name}" can be reinstalled.`;
+    default:
+      return "";
+  }
+}
+
+export function getUninstallConfirmationMessage(
+  name: string,
+  safety: UninstallSafety,
+  isJa: boolean,
+): string {
+  const reason = getLossReason(name, safety, isJa);
+  if (!reason) {
+    return isJa
+      ? `「${name}」をごみ箱へ移動しますか？`
+      : `Move "${name}" to Trash?`;
+  }
+  return isJa
+    ? `${reason}ごみ箱へ移動しますか？`
+    : `${reason} Move it to Trash?`;
+}
+
+export interface UninstallPrompt {
+  message: string;
+  detail?: string;
+  confirmLabel: string;
+  /** 入れ直せるものだけを移動するボタン。複数選択で両方が混ざるときだけ出す。 */
+  reinstallableOnlyLabel?: string;
+}
+
+/**
+ * 確認ダイアログの文言。1 件は理由を示し、複数件は 1 回の確認で入れ直せないものの
+ * 名前を示す。ごみ箱が使えないときは完全削除になることを伝える。
+ */
+export function getUninstallPrompt(
+  items: ReadonlyArray<{ name: string; safety: UninstallSafety }>,
+  trashAvailable: boolean,
+  isJa: boolean,
+): UninstallPrompt {
+  const single = items.length === 1;
+  const lost = items.filter((item) => item.safety !== "reinstallable");
+  const listed = lost
+    .slice(0, MAX_LISTED_NAMES)
+    .map((item) => item.name)
+    .join(", ");
+  const rest = lost.length - MAX_LISTED_NAMES;
+  const more = rest > 0 ? (isJa ? ` ほか ${rest} 件` : ` and ${rest} more`) : "";
+  const detail = [
+    ...(!single && lost.length > 0
+      ? [
+          isJa
+            ? `入れ直せないか、元に戻らない可能性があるもの: ${listed}${more}`
+            : `These cannot be restored by reinstalling, or may not be: ${listed}${more}`,
+        ]
+      : []),
+    ...(trashAvailable
+      ? []
+      : [
+          // 完全削除の確認は本文で理由が消えるので、1 件のときは詳細に残す
+          ...(single && lost.length > 0
+            ? [getLossReason(lost[0].name, lost[0].safety, isJa)]
+            : []),
+          isJa
+            ? "この環境ではごみ箱を使えないため、元に戻せません。"
+            : "The Trash is not available here, so this cannot be undone.",
+        ]),
+  ].join("\n");
+
+  const message = !trashAvailable
+    ? single
+      ? isJa
+        ? `「${items[0].name}」を完全に削除しますか？`
+        : `Delete "${items[0].name}" permanently?`
+      : isJa
+        ? `${items.length} 件を完全に削除しますか？`
+        : `Delete ${items.length} items permanently?`
+    : single
+      ? getUninstallConfirmationMessage(items[0].name, items[0].safety, isJa)
+      : isJa
+        ? `${items.length} 件をごみ箱へ移動しますか？`
+        : `Move ${items.length} items to Trash?`;
+
+  return {
+    message,
+    ...(detail ? { detail } : {}),
+    confirmLabel: !trashAvailable
+      ? isJa
+        ? "完全に削除"
+        : "Delete Permanently"
+      : !single && lost.length > 0
+        ? isJa
+          ? "すべて移動"
+          : "Move All"
+        : isJa
+          ? "ごみ箱へ移動"
+          : "Move to Trash",
+    ...(!single && lost.length > 0 && lost.length < items.length
+      ? {
+          reinstallableOnlyLabel: !trashAvailable
+            ? isJa
+              ? "入れ直せるものだけ削除"
+              : "Delete Only Reinstallable"
+            : isJa
+              ? "入れ直せるものだけ移動"
+              : "Move Only Reinstallable",
+        }
+      : {}),
+  };
+}
+
+/** 改行コードと BOM だけの違いは編集とみなさない。 */
+function matchesContent(bytes: Uint8Array, sha: string): boolean {
+  if (matchesGitBlob(bytes, sha)) {
+    return true;
+  }
+  const normalized = Buffer.from(bytes)
+    .toString("utf8")
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n");
+  return matchesGitBlob(Buffer.from(normalized, "utf8"), sha);
+}
+
+/**
+ * インストール時に記録した revision とローカルを比べる。消しただけのファイルは
+ * 入れ直せば戻るので編集とみなさず、追加・変更されたファイルだけを編集とする。
+ */
+export async function detectLocalEdits(input: {
+  target: vscode.Uri;
+  isDirectory: boolean;
+  revision: SourceRevision | undefined;
+  listFiles: (revision: SourceRevision) => Promise<RevisionFile[]>;
+}): Promise<LocalEditState> {
+  const { target, isDirectory, revision } = input;
+  if (!revision) {
+    return "unverified";
+  }
+  try {
+    if (!isDirectory) {
+      if (revision.kind !== "blob") {
+        return "unverified";
+      }
+      const bytes = await vscode.workspace.fs.readFile(target);
+      return matchesContent(bytes, revision.contentSha) ? "clean" : "edited";
+    }
+    const expected = new Map<string, string>();
+    if (revision.kind === "blob") {
+      expected.set("SKILL.md", revision.contentSha);
+    } else {
+      const files = await input.listFiles({
+        ...revision,
+        ref: revision.commitSha,
+      });
+      for (const file of files) {
+        expected.set(file.path, file.sha);
+      }
+    }
+    let seen = 0;
+    const visit = async (
+      directory: vscode.Uri,
+      prefix: string,
+    ): Promise<LocalEditState> => {
+      for (const [name, type] of await vscode.workspace.fs.readDirectory(
+        directory,
+      )) {
+        const relativePath = prefix ? `${prefix}/${name}` : name;
+        const uri = vscode.Uri.joinPath(directory, name);
+        if (type === vscode.FileType.Directory) {
+          const state = await visit(uri, relativePath);
+          if (state !== "clean") {
+            return state;
+          }
+          continue;
+        }
+        if (
+          IGNORED_FILE_NAMES.has(name.toLowerCase()) ||
+          (!prefix && isOwnMetadataSidecarFileName(name))
+        ) {
+          continue;
+        }
+        if (++seen > MAX_COMPARED_FILES) {
+          return "unverified";
+        }
+        const sha = expected.get(relativePath);
+        if (
+          type !== vscode.FileType.File ||
+          !sha ||
+          !matchesContent(await vscode.workspace.fs.readFile(uri), sha)
+        ) {
+          return "edited";
+        }
+      }
+      return "clean";
+    };
+    return await visit(target, "");
+  } catch {
+    return "unverified";
+  }
+}

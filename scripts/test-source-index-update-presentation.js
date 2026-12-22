@@ -235,11 +235,11 @@ test("renders complete source update notifications in Japanese and English", () 
   );
   assert.strictEqual(
     ja.sourceIndexUpdated("Anthropic", 10, 12, "+2"),
-    "✅ Anthropic を更新しました: 10 → 12 リソース (+2)",
+    "Anthropic を更新しました: 10 → 12 リソース (+2)",
   );
   assert.strictEqual(
     en.sourceIndexUpdated("Anthropic", 10, 12, "+2"),
-    "✅ Updated Anthropic: 10 → 12 resource(s) (+2)",
+    "Updated Anthropic: 10 → 12 resource(s) (+2)",
   );
 });
 

@@ -510,11 +510,16 @@ function extractLicenseFromContent(content: string): string | null {
 /**
  * GitHub API リクエストを実行（認証付き）
  */
-async function githubFetch(url: string, token?: string): Promise<Response> {
+async function githubFetch(
+  url: string,
+  token?: string,
+  signal?: AbortSignal,
+): Promise<Response> {
   const effectiveToken = token || (await getGitHubToken());
   return fetchGitHubWithOptionalAuthRetry(url, {
     accept: "application/vnd.github.v3+json",
     token: effectiveToken,
+    signal,
   });
 }
 
@@ -2042,6 +2047,8 @@ export interface SourceIndexUpdateAllResult {
   succeeded: Source[];
   failures: Array<{ entry: Source; error: unknown }>;
   skipped: Source[];
+  /** The user cancelled before every source was scanned. */
+  cancelled?: boolean;
 }
 
 export function hasForeignScanner(
@@ -2125,6 +2132,8 @@ export async function updateIndexFromSourcesWithResult(
     allowEmptyResult?: boolean;
     /** Restrict the run to these sources, used when resuming after a rate limit. */
     sourceIds?: readonly string[];
+    /** Checked before each source; the remaining ones are kept as they were. */
+    isCancelled?: () => boolean;
   },
 ): Promise<SourceIndexUpdateAllResult> {
   assertMutableIndexShape(currentIndex, "update all sources");
@@ -2180,8 +2189,17 @@ export async function updateIndexFromSourcesWithResult(
     }
   }
 
+  let cancelled = false;
   for (let sourceIndex = 0; sourceIndex < scanOrder.length; sourceIndex += 1) {
     const source = scanOrder[sourceIndex];
+    if (options?.isCancelled?.()) {
+      cancelled = true;
+      skipped = scanOrder.slice(sourceIndex);
+      for (const skippedSource of skipped) {
+        preserveExistingSource(skippedSource);
+      }
+      break;
+    }
     try {
       progress?.report({
         message: messages.updatingSource(source.name),
@@ -2333,7 +2351,7 @@ export async function updateIndexFromSourcesWithResult(
     indexedAt,
   );
 
-  return { index: savedIndex, succeeded, failures, skipped };
+  return { index: savedIndex, succeeded, failures, skipped, cancelled };
 }
 
 /**
@@ -2344,7 +2362,12 @@ export async function updateIndexFromSingleSource(
   currentIndex: SkillIndex,
   sourceId: string,
   progress?: vscode.Progress<{ message?: string; increment?: number }>,
-  options?: { forceScan?: boolean; allowEmptyResult?: boolean },
+  options?: {
+    forceScan?: boolean;
+    allowEmptyResult?: boolean;
+    /** Checked before saving, so a cancelled update changes nothing. */
+    isCancelled?: () => boolean;
+  },
 ): Promise<SkillIndex> {
   assertMutableIndexShape(currentIndex, `update source ${sourceId}`);
   resetGitHubCredentialBlocklist();
@@ -2493,6 +2516,9 @@ export async function updateIndexFromSingleSource(
   };
 
   // 保存
+  if (options?.isCancelled?.()) {
+    throw new vscode.CancellationError();
+  }
   const savedIndex = applyScannedSources(
     await readLatestIndex(context, currentIndex),
     updatedIndex,
@@ -2511,7 +2537,11 @@ export async function addSource(
   context: vscode.ExtensionContext,
   currentIndex: SkillIndex,
   repoUrl: string,
-  options?: { allowRepositoryChange?: boolean },
+  options?: {
+    allowRepositoryChange?: boolean;
+    /** Checked before saving, so a cancelled add changes nothing. */
+    isCancelled?: () => boolean;
+  },
 ): Promise<{ index: SkillIndex; addedSkills: number }> {
   assertMutableIndexShape(currentIndex, "add source");
   resetGitHubCredentialBlocklist();
@@ -2540,6 +2570,10 @@ export async function addSource(
   );
   if (!result) {
     throw new Error("No resources found in repository");
+  }
+
+  if (options?.isCancelled?.()) {
+    throw new vscode.CancellationError();
   }
 
   // 既存のソースをチェック
@@ -2671,6 +2705,7 @@ export async function removeSource(
 export async function searchGitHub(
   query: string,
   token?: string,
+  signal?: AbortSignal,
 ): Promise<
   Array<{
     kind: ResourceKind;
@@ -2766,11 +2801,12 @@ export async function searchGitHub(
     const seen = new Set<string>();
 
     for (const searchQuery of searchQueries) {
+      signal?.throwIfAborted();
       try {
         const searchUrl = `https://api.github.com/search/code?q=${encodeURIComponent(
           searchQuery,
         )}&per_page=100`;
-        const response = await githubFetch(searchUrl, token);
+        const response = await githubFetch(searchUrl, token, signal);
 
         if (!response.ok) {
           if (response.status === 401 || response.status === 403) {
@@ -2799,6 +2835,7 @@ export async function searchGitHub(
           }
         }
       } catch (error) {
+        signal?.throwIfAborted();
         if (searchQueries.indexOf(searchQuery) === 0) {
           throw error;
         }
@@ -2904,13 +2941,14 @@ export async function searchGitHub(
   // リポジトリ情報を並列取得（最大10並列）
   const REPO_BATCH_SIZE = 10;
   for (let i = 0; i < uniqueRepos.length; i += REPO_BATCH_SIZE) {
+    signal?.throwIfAborted();
     const batch = uniqueRepos.slice(i, i + REPO_BATCH_SIZE);
     await Promise.all(
       batch.map(async (repoName) => {
         if (repoInfoCache.has(repoName)) return;
         try {
           const repoApiUrl = `https://api.github.com/repos/${repoName}`;
-          const repoResponse = await githubFetch(repoApiUrl, token);
+          const repoResponse = await githubFetch(repoApiUrl, token, signal);
           if (repoResponse.ok) {
             const repoData = (await repoResponse.json()) as {
               stargazers_count: number;
@@ -3085,6 +3123,7 @@ export async function searchGitHub(
   }> = [];
 
   for (let i = 0; i < topResults.length; i += BATCH_SIZE) {
+    signal?.throwIfAborted();
     const batch = topResults.slice(i, i + BATCH_SIZE);
     const batchResults = await Promise.all(batch.map(fetchSkillContent));
     fetchedResults.push(...batchResults);

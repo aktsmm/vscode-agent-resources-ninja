@@ -485,14 +485,8 @@ export class WorkspaceSkillsProvider implements vscode.TreeDataProvider<SkillTre
 
     if (!element) {
       if (this.workspaceSkills.length === 0) {
-        return [
-          new SkillTreeItem(
-            messages.noResourcesFound(),
-            messages.installResourcesHint(messages.searchCommandTitle()),
-            vscode.TreeItemCollapsibleState.None,
-            "placeholder",
-          ),
-        ];
+        // 行を返さないことで、次の操作のボタンがある welcome view を出す
+        return [];
       }
 
       const items: SkillTreeItem[] = [];
@@ -864,13 +858,13 @@ export class WorkspaceSkillsProvider implements vscode.TreeDataProvider<SkillTre
       : "";
     const incompleteInfo = skill.incomplete
       ? isJapanese()
-        ? `\n⚠ 不完全: SKILL.md の実体を取得できていません。再インストールしてください。`
-        : `\n⚠ Incomplete: SKILL.md content was not downloaded. Reinstall this resource.`
+        ? `\n不完全: SKILL.md の実体を取得できていません。再インストールしてください。`
+        : `\nIncomplete: SKILL.md content was not downloaded. Reinstall this resource.`
       : "";
     const metadataInfo = skill.metadataStatus
       ? isJapanese()
-        ? `\n⚠ インストールメタデータを${skill.metadataStatus === "invalid" ? "解析" : "読み取り"}できないため、リモート操作を無効にしました。`
-        : `\n⚠ Install metadata is ${skill.metadataStatus}; remote actions are disabled.`
+        ? `\nインストールメタデータを${skill.metadataStatus === "invalid" ? "解析" : "読み取り"}できないため、リモート操作を無効にしました。`
+        : `\nInstall metadata is ${skill.metadataStatus}; remote actions are disabled.`
       : "";
     const reinstallDisabledInfo = skill.reinstallDisabled
       ? isJapanese()
@@ -1341,7 +1335,7 @@ export class BrowseSkillsProvider implements vscode.TreeDataProvider<SkillTreeIt
         const description = [
           sourceTypeLabel,
           resourceSummary,
-          isJa ? "おすすめまとめ install" : "Curated install shortcut",
+          isJa ? "バンドル" : "Bundle",
           isJa && bundle.description_ja
             ? bundle.description_ja
             : bundle.description,
@@ -1746,7 +1740,7 @@ export class BrowseSkillsProvider implements vscode.TreeDataProvider<SkillTreeIt
     }
 
     const bundleItem = new SkillTreeItem(
-      isJapanese() ? "おすすめまとめインストール" : "Curated Install Sets",
+      isJapanese() ? "バンドル" : "Bundles",
       `${bundles.length} sets`,
       vscode.TreeItemCollapsibleState.Collapsed,
       "bundleSection",
@@ -2049,8 +2043,8 @@ export class SkillTreeItem extends vscode.TreeItem {
             : "\nPick indexed contents only from this plugin. Install the full plugin package from the Plugin resource kind row."
           : contextValue === "bundle"
             ? isJa
-              ? "\nこれは curated なおすすめまとめ install ショートカットです。"
-              : "\nThis is a curated install shortcut."
+              ? "\nバンドルのリソースをまとめて選んでインストールします。"
+              : "\nPick and install the resources of this bundle together."
             : "";
       this.tooltip = `${bundle.name}\n${
         isJa && bundle.description_ja

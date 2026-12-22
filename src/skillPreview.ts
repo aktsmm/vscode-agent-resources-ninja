@@ -390,6 +390,7 @@ export function getWebviewContent(
   isFavorite: boolean,
   nonce: string,
   isInIndex: boolean = true,
+  isInstalled: boolean = false,
 ): string {
   const previewContent =
     getResourceKind(skill) === "mcp" ||
@@ -567,8 +568,8 @@ export function getWebviewContent(
     <h1 class="title">${safeSkillName}</h1>
     <div class="actions">
       ${favoriteButton}
-      <button class="btn-primary" data-command="install">
-        ${messages.actionInstall()}
+      <button class="btn-primary" data-command="${isInstalled ? "openInstalled" : "install"}">
+        ${isInstalled ? (isJapanese() ? "開く" : "Open") : messages.actionInstall()}
       </button>
       ${addSourceButton}
       <button class="btn-primary" data-command="openGitHub">
@@ -594,7 +595,7 @@ export function getWebviewContent(
   </div>
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
-    const allowedCommands = new Set(['install', 'addSource', 'openGitHub', 'toggleFavorite']);
+    const allowedCommands = new Set(['install', 'openInstalled', 'addSource', 'openGitHub', 'toggleFavorite']);
     document.querySelectorAll('.header button[data-command]').forEach((button) => {
       button.addEventListener('click', () => {
         const command = button.dataset.command;
@@ -613,6 +614,17 @@ export function getWebviewContent(
  */
 export function getSkillId(skill: Skill): string {
   return skill.url || `${getResourceKind(skill)}:${skill.source}/${skill.path}`;
+}
+
+let installedResourceResolver:
+  | ((skill: Skill) => Promise<vscode.Uri | undefined>)
+  | undefined;
+
+/** 導入済みかどうかを調べる関数。導入済みならプレビューのボタンを「開く」にする。 */
+export function setInstalledResourceResolver(
+  resolver: typeof installedResourceResolver,
+): void {
+  installedResourceResolver = resolver;
 }
 
 /**
@@ -684,6 +696,15 @@ export async function showSkillPreview(
       return;
     }
 
+    const installedUri = await installedResourceResolver?.(installTargetSkill);
+    if (
+      !previewPanel ||
+      activePanel !== previewPanel ||
+      requestId !== previewRequestCounter
+    ) {
+      return;
+    }
+
     const nonce = getNonce();
     activePanel.webview.html = getWebviewContent(
       skill,
@@ -691,6 +712,7 @@ export async function showSkillPreview(
       isFavorite,
       nonce,
       isInIndex,
+      !!installedUri,
     );
 
     // メッセージハンドラー
@@ -698,6 +720,12 @@ export async function showSkillPreview(
     previewMessageListener = activePanel.webview.onDidReceiveMessage(
       async (message) => {
         switch (message.command) {
+          case "openInstalled": {
+            if (installedUri) {
+              await vscode.commands.executeCommand("vscode.open", installedUri);
+            }
+            break;
+          }
           case "install": {
             // インデックスにない場合は先にソースを追加
             if (!isInIndex) {
@@ -834,6 +862,7 @@ export async function showSkillPreview(
               newIsFavorite,
               newNonce,
               isInIndex,
+              !!installedUri,
             );
             break;
           }

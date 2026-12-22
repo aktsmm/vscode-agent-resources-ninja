@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Uninstall Without Needless Prompts / 無駄な確認のないアンインストール** - A new setting `resourceNinja.uninstallConfirmation` (`auto` by default, `always`, `never`). In `auto`, a resource that reinstalling would restore exactly (registered source, listed, not edited) moves to the Trash without asking, and the notification offers **Reinstall**; edited, local, removed or unverifiable resources are confirmed with the reason. Without a Trash (remote windows) you are always asked and the files are deleted for good / 新しい設定 `resourceNinja.uninstallConfirmation`（既定 `auto`、`always`、`never`）。`auto` では、入れ直せば元に戻るもの（配布元が登録済みで一覧にあり、未編集）は確認せずごみ箱へ移し、通知に **再インストール** を出します。編集済み・自作・上流から削除・確認できないものは理由を示して確認します。ごみ箱を使えない環境（リモート接続先）では必ず確認し、完全に削除します。
+- **Uninstall Several Resources / まとめてアンインストール** - `Ctrl` / `Shift` selection works in both installed views, and **Select and Uninstall** in their `...` menu covers every kind. One confirmation names what cannot be restored and offers to move only the rest / 両方のインストール済みビューで `Ctrl` / `Shift` の複数選択ができ、`...` メニューの **選択してアンインストール** は全種別が対象です。確認は 1 回で、元に戻せないものの名前を示し、戻せるものだけを移すこともできます。
+
 - **Search Installed Resources / インストール済みリソースを検索** - A search button on the workspace and User / Global views searches every installed resource of every kind by name, description and source in every workspace folder, shows its kind and location, and opens or previews it / ワークスペースと User / Global の両ビューに検索ボタンを追加しました。全ワークスペースフォルダーを含む全種別のインストール済みリソースを名前・説明・ソースで検索し、種別と場所を表示して、開くかプレビューできます。
 - **Malformed Sidecar Values Are Ignored / サイドカーの壊れた値は無視** - A non-text name, source or description in `.skill-meta.json` no longer breaks the installed views or search / `.skill-meta.json` の name・source・description などが文字列でなくても、インストール済みビューと検索が壊れないようにしました。
 
@@ -17,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI Installs and Hooks Ask First / AI からのインストールと hook は確認する** - The install and add-source language model tools now show their own confirmation. Installing a hook, from the UI or by AI, states that its commands will run on this machine without asking again / AI 向けのインストール・ソース追加ツールは専用の確認を表示します。hook のインストールは、UI からでも AI からでも、そのコマンドが以後確認なしにこの PC で実行されることを示します。
 
 ### Changed
+
+- **Clearer, Consistent Wording / 表記をそろえる** - "Uninstall" for resources ("Delete" only for files and sources), **Bundles** instead of Curated Install Sets, **Regenerate Resource Output**, **Edit When to Use**, Japanese settings headings, 「スキル」「共存」「ファイル マネージャー」, and no decorative emoji in notifications and tooltips, matching Agent Skills Ninja / リソースは「アンインストール」（「削除」はファイルとソースだけ）、「おすすめセット」は **バンドル**、**出力を再生成**、**使いどころ（When to Use）を編集**、設定見出しの日本語化、「スキル」「共存」「ファイル マネージャー」にそろえ、通知とツールチップの装飾絵文字をなくしました。Agent Skills Ninja と同じ表記です。
+
+- **Easier Search and Recovery / 検索と失敗時の操作を改善** - Searches keep the score order and show "top 100 of N"; no match offers **Search on GitHub** and **Update Index**; "New search" moves below GitHub results; favorite actions show add or remove; installed rows open (double-click and preview button) instead of reinstalling; failures offer **Show Details** and **Retry**; index updates, adding a source and GitHub search can be cancelled; empty views show action buttons (with **Open Folder** when no folder is open) / 検索は一致度順を保ち「上位 100 / N 件」を表示します。0 件のときは **GitHub で検索** と **インデックスを更新** を出し、GitHub 検索の「新しい検索」は結果の下へ、お気に入りは追加／解除を状態に合わせて表示します。導入済みの行（ダブルクリックとプレビューのボタン）は再インストールではなく開きます。失敗には **詳細を表示** と **再試行** を付け、インデックス更新・ソース追加・GitHub 検索は中止できます。空の一覧には次の操作のボタン（フォルダー未オープン時は **フォルダーを開く**）を出します。
 
 - **The Missing-Resource Warning Appears Once / 「インデックスに見つからない」警告は一度だけ** - Each missing item is warned about once, not again in other folders or later startups, and **Update** is not offered when updating cannot help (renamed, removed or unregistered source) / 同じ項目の警告は一度だけで、別のフォルダや次の起動では出しません。更新しても解決しない場合（改名・削除・ソース未登録）は **更新** を出しません。
 

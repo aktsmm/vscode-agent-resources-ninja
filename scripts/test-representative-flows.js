@@ -358,7 +358,7 @@ test("uninstall offers cleanup of merged MCP servers", () => {
   assert.match(extensionSource, /Delete staged file only/);
   assert.match(
     extensionSource,
-    /uninstallResult = await uninstallSkillByPath\([\s\S]*if \(detectedKind === "mcp" && mcpConfigUri\) \{[\s\S]*maybeRemoveMergedMcpConfig\(/,
+    /await uninstallSkillByPath\([\s\S]*?maybeRemoveMergedMcpConfig\(wsFolder\.uri, mcpConfigUri\)/,
   );
 });
 
@@ -436,14 +436,14 @@ test("reinstall updates only affected known sources when index entries are missi
   );
 });
 
-test("double click command installs uninstalled rows and reinstalls installed remote rows", () => {
+test("double click command installs uninstalled rows and opens installed rows", () => {
   assert.match(
     extensionSource,
     /const isInstalled = browseProvider\.isSkillInstalled\(skill\)/,
   );
   assert.match(
     extensionSource,
-    /isInstalled\s*\?\s*"resourceNinja\.reinstall"\s*:\s*"resourceNinja\.installDefault"/,
+    /executeCommand\("vscode\.open", installedUri\)[\s\S]{0,300}?"resourceNinja\.installDefault"/,
   );
   assert.match(
     treeProviderSource,

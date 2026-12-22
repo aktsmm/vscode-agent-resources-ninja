@@ -400,8 +400,7 @@ test("language model resource actions are kind-aware and ambiguity-safe", () => 
 
 test("bundle install uses selectable resource checklist", () => {
   assert.match(extensionSource, /canPickMany:\s*true/);
-  assert.match(extensionSource, /Select Curated Set Resources/);
-  assert.doesNotMatch(extensionSource, /Select Bundle Resources/);
+  assert.match(extensionSource, /Select Bundle Resources/);
   assert.match(extensionSource, /getResourceKindIcon\(kind\)/);
   assert.match(extensionSource, /selectedKindSummary/);
   assert.match(
@@ -908,7 +907,7 @@ test("explicit source refresh works from both remote layouts", () => {
   );
   assert.match(
     indexUpdaterSource,
-    /options\?: \{ forceScan\?: boolean[;,\s]/,
+    /options\?: \{\s*forceScan\?: boolean[;,\s]/,
     "Single-source updater should expose a forceScan option for explicit refreshes",
   );
   assert.match(
@@ -1835,7 +1834,7 @@ test("workspace uninstall paths move resources to the trash", () => {
     );
     assert.match(
       functionSource,
-      /workspace\.fs\.delete\(skillPath, \{[\s\S]*?recursive: true,[\s\S]*?useTrash: true/,
+      /workspace\.fs\.delete\(skillPath, \{[\s\S]*?recursive: true,[\s\S]*?useTrash: !options\.permanently/,
       `${functionName} must preserve a trash-based recovery path`,
     );
   }
@@ -2481,7 +2480,7 @@ test("plugin grouped resources can be installed as a selectable set", () => {
   assert.match(treeProviderSource, /getPluginPackageCandidates/);
   assert.match(treeProviderSource, /getPluginPackageId/);
   assert.match(treeProviderSource, /getPluginPackageLabel/);
-  assert.strictEqual(nls["command.installBundle"], "Install Curated Set");
+  assert.strictEqual(nls["command.installBundle"], "Install Bundle");
   assert.strictEqual(
     nls["command.installPluginResources"],
     "Pick & Install from Plugin",
@@ -2792,7 +2791,6 @@ test("workspace resource menus distinguish skill-only actions from generic resou
 
   for (const command of [
     "resourceNinja.uninstallAll",
-    "resourceNinja.uninstallMultiple",
     "resourceNinja.reinstallMultiple",
   ]) {
     assert.match(
@@ -2805,11 +2803,11 @@ test("workspace resource menus distinguish skill-only actions from generic resou
   assert.strictEqual(nls["command.reinstall"], "Reinstall Resource");
   assert.strictEqual(
     nls["command.uninstallMultiple"],
-    "Uninstall Selected Skills",
+    "Select and Uninstall",
   );
-  assert.strictEqual(nls["command.editWhenToUse"], "Edit Skill When To Use");
+  assert.strictEqual(nls["command.editWhenToUse"], "Edit When to Use");
   assert.match(nlsJa["command.reinstall"], /リソース/);
-  assert.match(nlsJa["command.uninstallMultiple"], /skill/);
+  assert.match(nlsJa["command.uninstallMultiple"], /アンインストール/);
 
   assert.match(whenFor("resourceNinja.uninstall"), /installedResource/);
   assert.match(whenFor("resourceNinja.uninstall"), /installedRemoteResource/);
@@ -2833,9 +2831,9 @@ test("workspace resource menus distinguish skill-only actions from generic resou
   );
   assert.match(
     extensionSource,
-    /When To Use editing is only available for skill entries/,
+    /When to Use editing is only available for skills/,
   );
-  assert.match(extensionSource, /Edit When To Use for/);
+  assert.match(extensionSource, /Edit When to Use for/);
   assert.match(extensionSource, /remote install metadata is missing/);
   assert.doesNotMatch(
     extensionSource,

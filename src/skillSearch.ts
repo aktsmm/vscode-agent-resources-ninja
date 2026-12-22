@@ -151,6 +151,8 @@ function calculateSearchScore(skill: Skill, keywords: string[]): number {
   return score;
 }
 
+export const MAX_SEARCH_RESULTS = 100;
+
 /**
  * スキルを検索してQuickPickアイテムに変換
  */
@@ -159,26 +161,42 @@ export function searchSkills(
   query: string,
   kindFilter?: ResourceKind,
 ): SkillQuickPickItem[] {
+  return searchSkillsWithTotal(index, query, kindFilter).items;
+}
+
+/** 表示は上位 100 件まで。`total` は打ち切る前の一致件数。 */
+export function searchSkillsWithTotal(
+  index: SkillIndex | undefined,
+  query: string,
+  kindFilter?: ResourceKind,
+): { items: SkillQuickPickItem[]; total: number } {
   // インデックスが未ロードまたは不正な場合は例外を投げず空結果を返す
   const indexResources = getIndexResources(index).filter(isRecord);
   const indexSources = getIndexSources(index).filter(isRecord);
   if (!index || indexResources.length === 0) {
-    return [];
+    return { items: [], total: 0 };
   }
   const lowerQuery = query.toLowerCase().trim();
   const resources = kindFilter
     ? indexResources.filter((skill) => getResourceKind(skill) === kindFilter)
     : indexResources;
+  const toResult = (matched: Skill[]) => {
+    const visibleResources = matched.slice(0, MAX_SEARCH_RESULTS);
+    const duplicateNameCounts = getDuplicateNameCounts(visibleResources);
+    return {
+      items: visibleResources.map((skill) =>
+        skillToQuickPickItem(skill, indexSources, duplicateNameCounts),
+      ),
+      total: matched.length,
+    };
+  };
 
   // クエリが空の場合はソースタイプ順でソートして返す
   if (!lowerQuery) {
-    const sorted = [...resources].sort((a, b) => {
-      return compareSearchTieBreakers(a, b, indexSources);
-    });
-    const visibleResources = sorted.slice(0, 100);
-    const duplicateNameCounts = getDuplicateNameCounts(visibleResources);
-    return visibleResources.map((skill) =>
-      skillToQuickPickItem(skill, indexSources, duplicateNameCounts),
+    return toResult(
+      [...resources].sort((a, b) =>
+        compareSearchTieBreakers(a, b, indexSources),
+      ),
     );
   }
 
@@ -193,7 +211,7 @@ export function searchSkills(
     }))
     .filter(({ score }) => score > 0);
 
-  // ソート: ソースタイプ優先 → スコア順 → 名前順
+  // ソート: 一致度の高い順 → ソースタイプ → 名前順
   scoredSkills.sort((a, b) => {
     // まずスコアで比較（高い順）
     if (b.score !== a.score) return b.score - a.score;
@@ -201,12 +219,7 @@ export function searchSkills(
     return compareSearchTieBreakers(a.skill, b.skill, indexSources);
   });
 
-  // 最大100件に制限
-  const visibleResources = scoredSkills.slice(0, 100).map(({ skill }) => skill);
-  const duplicateNameCounts = getDuplicateNameCounts(visibleResources);
-  return visibleResources.map((skill) =>
-    skillToQuickPickItem(skill, indexSources, duplicateNameCounts),
-  );
+  return toResult(scoredSkills.map(({ skill }) => skill));
 }
 
 /**

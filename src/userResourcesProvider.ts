@@ -287,18 +287,8 @@ export class UserResourcesProvider implements vscode.TreeDataProvider<UserResour
             ),
           ];
         }
-        return [
-          new UserResourceTreeItem(
-            isJapanese()
-              ? "User / Global Resource Home にリソースが見つかりません"
-              : "No resources found in User / Global Resource Home",
-            isJapanese()
-              ? "Remote Resources からインストールするか、Settings で Global Resource Home の場所を確認してください"
-              : "Install from Remote Resources or check Settings for the selected Global Resource Home location",
-            vscode.TreeItemCollapsibleState.None,
-            "placeholder",
-          ),
-        ];
+        // 行を返さないことで、次の操作のボタンがある welcome view を出す
+        return [];
       }
 
       const scopes = Array.from(
@@ -922,13 +912,13 @@ export class UserResourceTreeItem extends vscode.TreeItem {
         : "";
       const incompleteLine = resource.incomplete
         ? isJapanese()
-          ? `\n⚠ 不完全: SKILL.md の実体を取得できていません。再インストールしてください。`
-          : `\n⚠ Incomplete: SKILL.md content was not downloaded. Reinstall this resource.`
+          ? `\n不完全: SKILL.md の実体を取得できていません。再インストールしてください。`
+          : `\nIncomplete: SKILL.md content was not downloaded. Reinstall this resource.`
         : "";
       const metadataLine = resource.metadataStatus
         ? isJapanese()
-          ? `\n⚠ インストールメタデータを${resource.metadataStatus === "invalid" ? "解析" : "読み取り"}できないため、リモート操作を無効にしました。`
-          : `\n⚠ Install metadata is ${resource.metadataStatus}; remote actions are disabled.`
+          ? `\nインストールメタデータを${resource.metadataStatus === "invalid" ? "解析" : "読み取り"}できないため、リモート操作を無効にしました。`
+          : `\nInstall metadata is ${resource.metadataStatus}; remote actions are disabled.`
         : "";
       const reinstallDisabledLine = resource.reinstallDisabled
         ? isJapanese()

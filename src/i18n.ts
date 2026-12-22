@@ -6,7 +6,7 @@ import * as vscode from "vscode";
 // 日本語メッセージ
 const jaMessages = {
   noWorkspace: "ワークスペースを開いてください",
-  installSuccess: "✅ {0} をインストールしました",
+  installSuccess: "{0} をインストールしました",
   installFailed: "インストール失敗: {0}",
   installing: "{0} をインストール中...",
   installTargetPlaceholder: "{0} のインストール先を選択",
@@ -19,28 +19,28 @@ const jaMessages = {
   installTargetCustomLabel: "カスタム",
   installTargetCustomDescription: "保存先フォルダーを選択",
   installTargetOpenLabel: "インストール先にする",
-  uninstallSuccess: "✅ {0} をアンインストールしました",
+  uninstallSuccess: "{0} をアンインストールしました",
   uninstallFailed: "アンインストール失敗: {0}",
-  selectSkillToUninstall: "アンインストールする skill を選択",
+  selectSkillToUninstall: "アンインストールするスキルを選択",
   searchPlaceholder: "リソース名またはキーワードを入力...",
   searchCommandTitle: "リソースを検索",
   commandPaletteSearchTitle: "Agent Resources Ninja: リソースを検索",
   installConfirm: '"{0}" をインストールしますか？',
-  noInstalledSkills: "インストール済み skill はありません",
-  installedSkillsPlaceholder: "インストール済み skill",
+  noInstalledSkills: "インストール済みのスキルはありません",
+  installedSkillsPlaceholder: "インストール済みのスキル",
   skillNotFound: "SKILL.md が見つかりません: {0}",
   invalidSkillInfo: "リソース情報が不正です",
   updatingIndex: "リソースインデックスを更新中...",
   updatingSource: "{0} を更新中...",
-  indexUpdated: "✅ インデックスを更新しました ({0} → {1} リソース, {2})",
+  indexUpdated: "インデックスを更新しました ({0} → {1} リソース, {2})",
   updateFailed: "更新失敗: {0}",
   staleSourceIndexUpdating: "古いソースインデックスを更新中...",
   staleSourceIndexUpdated:
-    "✅ ソースインデックスを更新しました ({0}/{1} ソース)",
+    "ソースインデックスを更新しました ({0}/{1} ソース)",
   staleSourceIndexPartialFailed:
     "ソースインデックスの更新結果: {0}/{2} 件更新、{1} 件失敗、{5} 件未試行。失敗: {3}。理由: {4}",
   sourceIndexResourcesUpdatedProgress: "{0} 件のリソースを更新",
-  sourceIndexUpdated: "✅ {0} を更新しました: {1} → {2} リソース ({3})",
+  sourceIndexUpdated: "{0} を更新しました: {1} → {2} リソース ({3})",
   sourceIndexSourceUnavailable:
     "ソース {0} を自動更新できません: {1} 同じ原因では再通知せず、後で自動的に再確認します。",
   sourceIndexFailureEmptyScan:
@@ -110,14 +110,14 @@ const jaMessages = {
   repoUrlPlaceholder: "https://github.com/owner/repo",
   invalidRepoUrl: "有効な GitHub リポジトリ URL を入力してください",
   scanningRepo: "リポジトリ内のリソースをスキャン中...",
-  sourceAdded: "✅ ソースを追加しました ({0} リソース発見)",
+  sourceAdded: "ソースを追加しました ({0} リソース発見)",
   addSourceFailed: "ソース追加失敗: {0}",
   noSkillsInRepo: "このリポジトリにはリソースが見つかりませんでした",
   selectSourceToRemove: "削除するソースを選択",
   confirmRemoveSource:
     '"{0}" を削除しますか？このソースのすべてのリソースがインデックスから削除されます。インストール済みファイルは削除されません。',
   actionRemove: "削除",
-  sourceRemoved: "✅ ソースを削除しました ({0} リソース)",
+  sourceRemoved: "ソースを削除しました ({0} リソース)",
   removeSourceFailed: "ソース削除失敗: {0}",
   webSearchPrompt: "GitHub でリソースを検索",
   webSearchPlaceholder: "keyword... or username keyword...",
@@ -151,7 +151,7 @@ const jaMessages = {
   resetConfirmAll:
     "Resource Ninja のキャッシュ、すべての設定、GitHub Token をリセットします。この操作は元に戻せません。続行しますか？",
   resetConfirmAction: "リセットする",
-  resetComplete: "✅ 初期化が完了しました。VS Codeを再起動してください。",
+  resetComplete: "初期化が完了しました。VS Codeを再起動してください。",
   githubTokenCleared:
     "SecretStorage と legacy 設定の GitHub トークンを削除しました。環境変数と gh CLI の認証は変更していません。",
   githubTokenNotStored:
@@ -181,7 +181,7 @@ const jaMessages = {
   noneLabel: "なし",
   starsLabel: "スター",
   organizationLabel: "組織",
-  standaloneWarningTitle: "⚠️ 警告:",
+  standaloneWarningTitle: "警告:",
   standaloneWarningBody: "このスキルは他のスキルと組み合わせて動作します。",
   requiresLabel: "必要スキル:",
   bundleLabel: "バンドル:",
@@ -199,8 +199,8 @@ const jaMessages = {
   favorites: "お気に入り",
   noFavorites: "お気に入りはありません",
   openOnGitHub: "GitHub で開く",
-  popularSkill: "⭐ 人気スキル",
-  orgManagedSkill: "☑ 組織管理",
+  popularSkill: "人気スキル",
+  orgManagedSkill: "組織管理",
   starsCount: "{0} スター",
   addSourceFromSearch: "このリポジトリをソースに追加",
   selectCategory: "カテゴリを選択",
@@ -208,21 +208,21 @@ const jaMessages = {
   recentlyInstalled: "最近インストールしたリソース",
   noRecentSkills: "最近インストールしたリソースはありません",
   skillsInCategory: "{0} のリソース ({1}件)",
-  localSkillRegistered: "✅ {0} をインストラクションファイルに登録しました",
-  localSkillUnregistered: "✅ {0} をインストラクションファイルから削除しました",
+  localSkillRegistered: "{0} をインストラクションファイルに登録しました",
+  localSkillUnregistered: "{0} のインストラクションファイル登録を解除しました",
   localSkillAlreadyRegistered: "{0} は既に登録されています",
   createSkillPrompt: "スキル名を入力してください",
   createSkillPlaceholder: "my-awesome-skill",
-  skillCreated: "✅ {0} を作成しました",
+  skillCreated: "{0} を作成しました",
   noLocalSkills: "ローカルリソースが見つかりません",
   emptyResourceEntries:
     'リソース項目はまだありません。"{0}" を使って workspace または global のリソースをインストールしてください。',
   emptySkillEntries:
-    'skill 項目はまだありません。"{0}" を使って workspace skill をインストールしてください。agents、prompts、instructions、hooks はそれぞれのネイティブ view に表示されます。',
+    'スキルはまだありません。"{0}" を使ってワークスペーススキルをインストールしてください。agents、prompts、instructions、hooks はそれぞれのネイティブビューに表示されます。',
   noResourcesFound: "リソースが見つかりません",
   installResourcesHint: "「{0}」でインストールしてください",
   instructionFileUpdatedOnSettingChange:
-    "✅ 設定変更によりリソース出力を更新しました",
+    "設定変更によりリソース出力を更新しました",
   resourceOutputUpdateFailed:
     "リソースの変更は完了しましたが、出力の更新に失敗しました ({0})。Agent Resources Ninja の出力を確認してください。",
   pluginLocationRegisterPrompt:
@@ -232,7 +232,7 @@ const jaMessages = {
   pluginLocationRegisterAction: "chat.pluginLocations に登録",
   pluginLocationSkipAction: "登録しない",
   pluginLocationRegistered:
-    "✅ {0} 個の plugin フォルダーのパスをユーザー設定の chat.pluginLocations に追加しました",
+    "{0} 個の plugin フォルダーのパスをユーザー設定の chat.pluginLocations に追加しました",
   pluginLocationOpenSettingAction: "chat.pluginLocations を開く",
   pluginLocationRegisterFailed:
     "chat.pluginLocations の更新に失敗しました: {0}",
@@ -243,7 +243,7 @@ const jaMessages = {
   invocationFilterAll: "すべて表示",
   viewOptionsTitle: "絞り込みと並べ替え",
   viewOptionsPlaceholder: "選ぶとすぐ反映されます（Esc で閉じる）",
-  viewOptionsFilterHeading: "呼び出しモードで絞り込み（skill のみ）",
+  viewOptionsFilterHeading: "呼び出しモードで絞り込み（スキルのみ）",
   viewOptionsSortHeading: "並べ替え",
   viewOptionsSelected: "選択中",
   sortDefaultLocal: "既定の順序",
@@ -310,7 +310,7 @@ type MessageDictionary = Readonly<Record<MessageKey, string>>;
 // 英語メッセージ（デフォルト）
 const enMessages: MessageDictionary = {
   noWorkspace: "Please open a workspace",
-  installSuccess: "✅ {0} installed successfully",
+  installSuccess: "{0} installed successfully",
   installFailed: "Installation failed: {0}",
   installing: "Installing {0}...",
   installTargetPlaceholder: "Select where to install {0}",
@@ -323,7 +323,7 @@ const enMessages: MessageDictionary = {
   installTargetCustomLabel: "Custom",
   installTargetCustomDescription: "Choose a destination folder",
   installTargetOpenLabel: "Use as install target",
-  uninstallSuccess: "✅ {0} uninstalled successfully",
+  uninstallSuccess: "{0} uninstalled successfully",
   uninstallFailed: "Uninstall failed: {0}",
   selectSkillToUninstall: "Select skill to uninstall",
   searchPlaceholder: "Enter resource name or keyword...",
@@ -336,14 +336,14 @@ const enMessages: MessageDictionary = {
   invalidSkillInfo: "Invalid resource information",
   updatingIndex: "Updating resource index...",
   updatingSource: "Updating {0}...",
-  indexUpdated: "✅ Index updated ({0} → {1} resources, {2})",
+  indexUpdated: "Index updated ({0} → {1} resources, {2})",
   updateFailed: "Update failed: {0}",
   staleSourceIndexUpdating: "Updating stale source indexes...",
-  staleSourceIndexUpdated: "✅ Updated source indexes ({0}/{1} sources)",
+  staleSourceIndexUpdated: "Updated source indexes ({0}/{1} sources)",
   staleSourceIndexPartialFailed:
     "Source index update result: {0}/{2} updated, {1} failed, {5} not attempted. Failed: {3}. Reason: {4}",
   sourceIndexResourcesUpdatedProgress: "Updated {0} resource(s)",
-  sourceIndexUpdated: "✅ Updated {0}: {1} → {2} resource(s) ({3})",
+  sourceIndexUpdated: "Updated {0}: {1} → {2} resource(s) ({3})",
   sourceIndexSourceUnavailable:
     "Source {0} cannot be updated automatically: {1} This cause is not shown again, and the source is checked again automatically later.",
   sourceIndexFailureEmptyScan:
@@ -413,14 +413,14 @@ const enMessages: MessageDictionary = {
   repoUrlPlaceholder: "https://github.com/owner/repo",
   invalidRepoUrl: "Please enter a valid GitHub repository URL",
   scanningRepo: "Scanning repository for resources...",
-  sourceAdded: "✅ Source added ({0} resources found)",
+  sourceAdded: "Source added ({0} resources found)",
   addSourceFailed: "Failed to add source: {0}",
   noSkillsInRepo: "No resources found in this repository",
   selectSourceToRemove: "Select source to remove",
   confirmRemoveSource:
     'Remove "{0}"? All resources from this source will be removed from the index. Installed files will not be deleted.',
   actionRemove: "Remove",
-  sourceRemoved: "✅ Source removed ({0} resources)",
+  sourceRemoved: "Source removed ({0} resources)",
   removeSourceFailed: "Failed to remove source: {0}",
   webSearchPrompt: "Search resources on GitHub",
   webSearchPlaceholder: "keyword... or username keyword...",
@@ -454,7 +454,7 @@ const enMessages: MessageDictionary = {
   resetConfirmAll:
     "Reset the Resource Ninja cache, all settings, and the GitHub token. This cannot be undone. Continue?",
   resetConfirmAction: "Reset",
-  resetComplete: "✅ Reset complete. Please restart VS Code.",
+  resetComplete: "Reset complete. Please restart VS Code.",
   githubTokenCleared:
     "Removed the GitHub token from SecretStorage and the legacy setting. Environment variables and gh CLI authentication were not changed.",
   githubTokenNotStored:
@@ -484,7 +484,7 @@ const enMessages: MessageDictionary = {
   noneLabel: "None",
   starsLabel: "Stars",
   organizationLabel: "Organization",
-  standaloneWarningTitle: "⚠️ Warning:",
+  standaloneWarningTitle: "Warning:",
   standaloneWarningBody: "This skill requires other skills to work properly.",
   requiresLabel: "Requires:",
   bundleLabel: "Bundle:",
@@ -502,8 +502,8 @@ const enMessages: MessageDictionary = {
   favorites: "Favorites",
   noFavorites: "No favorites yet",
   openOnGitHub: "Open on GitHub",
-  popularSkill: "⭐ Popular",
-  orgManagedSkill: "☑ Organization",
+  popularSkill: "Popular",
+  orgManagedSkill: "Organization",
   starsCount: "{0} stars",
   addSourceFromSearch: "Add this repository to sources",
   selectCategory: "Select Category",
@@ -511,12 +511,12 @@ const enMessages: MessageDictionary = {
   recentlyInstalled: "Recently Installed Resources",
   noRecentSkills: "No recently installed resources",
   skillsInCategory: "{0} resources ({1})",
-  localSkillRegistered: "✅ {0} registered in the instruction file",
-  localSkillUnregistered: "✅ {0} removed from the instruction file",
+  localSkillRegistered: "{0} registered in the instruction file",
+  localSkillUnregistered: "{0} removed from the instruction file",
   localSkillAlreadyRegistered: "{0} is already registered",
   createSkillPrompt: "Enter skill name",
   createSkillPlaceholder: "my-awesome-skill",
-  skillCreated: "✅ {0} created",
+  skillCreated: "{0} created",
   noLocalSkills: "No local resources found",
   emptyResourceEntries:
     'No resource entries listed yet. Use "{0}" to install workspace or global resources.',
@@ -525,7 +525,7 @@ const enMessages: MessageDictionary = {
   noResourcesFound: "No resources found",
   installResourcesHint: "Use '{0}' to install resources",
   instructionFileUpdatedOnSettingChange:
-    "✅ Resource output updated due to setting change",
+    "Resource output updated due to setting change",
   resourceOutputUpdateFailed:
     "The resource change completed, but resource output update failed ({0}). Check the Agent Resources Ninja output channel.",
   pluginLocationRegisterPrompt:
@@ -535,7 +535,7 @@ const enMessages: MessageDictionary = {
   pluginLocationRegisterAction: "Register in chat.pluginLocations",
   pluginLocationSkipAction: "Skip",
   pluginLocationRegistered:
-    "✅ Added {0} plugin folder paths to chat.pluginLocations in your user settings",
+    "Added {0} plugin folder paths to chat.pluginLocations in your user settings",
   pluginLocationOpenSettingAction: "Open chat.pluginLocations",
   pluginLocationRegisterFailed: "Failed to update chat.pluginLocations: {0}",
   pluginLocationUnsupportedVersion:

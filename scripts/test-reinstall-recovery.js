@@ -741,7 +741,8 @@ async function main() {
     assert.strictEqual(removes, 1);
     await handler(skill, { ...expected, rootFsPath: "C:\\old" });
     assert.strictEqual(removes, 1);
-    assert.match(extensionSource, /reinstallBrowseGlobalHomeReference\(skill,\s*referenceTarget\)/);
+    // Double-clicking an installed row opens it instead of reinstalling.
+    assert.match(extensionSource, /executeCommand\("vscode\.open", installedUri\)/);
     assert.match(extensionSource, /reinstallBrowseGlobalHomeReference\(\s*item\.skill,\s*item\.globalHomeReferenceTarget/);
     assert.match(extensionSource, /await beforeRemove\?\.\(\);[\s\S]*?await deleteInstalledResourceByPath\(/);
   });

@@ -1,0 +1,230 @@
+#!/usr/bin/env node
+
+// Uninstall confirmation rules (shared with the skill-only sibling extension)
+// and the local-edit check against the recorded source revision.
+
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const Module = require("node:module");
+const os = require("node:os");
+const path = require("node:path");
+const ts = require("typescript");
+
+function requireTypeScriptModule(filePath, stubs = {}) {
+  const source = fs.readFileSync(filePath, "utf8");
+  const output = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+    },
+    fileName: filePath,
+  }).outputText;
+  const loaded = new Module(filePath, module);
+  loaded.filename = filePath;
+  loaded.paths = Module._nodeModulePaths(path.dirname(filePath));
+  const originalLoad = Module._load;
+  Module._load = function patched(request, parent, isMain) {
+    if (Object.prototype.hasOwnProperty.call(stubs, request)) {
+      return stubs[request];
+    }
+    return originalLoad(request, parent, isMain);
+  };
+  try {
+    loaded._compile(output, filePath);
+  } finally {
+    Module._load = originalLoad;
+  }
+  return loaded.exports;
+}
+
+const blobSha = (text) => {
+  const bytes = Buffer.from(text, "utf8");
+  return crypto
+    .createHash("sha1")
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest("hex");
+};
+
+const vscode = {
+  Uri: {
+    file: (fsPath) => ({ fsPath }),
+    joinPath: (base, name) => ({ fsPath: path.join(base.fsPath, name) }),
+  },
+  FileType: { File: 1, Directory: 2 },
+  workspace: {
+    fs: {
+      readFile: (uri) => fs.promises.readFile(uri.fsPath),
+      readDirectory: async (uri) =>
+        (await fs.promises.readdir(uri.fsPath, { withFileTypes: true })).map(
+          (entry) => [entry.name, entry.isDirectory() ? 2 : 1],
+        ),
+    },
+  },
+};
+
+const src = path.join(__dirname, "..", "src");
+const policy = requireTypeScriptModule(path.join(src, "uninstallPolicy.ts"), {
+  vscode,
+  "./resourceRevision": {
+    matchesGitBlob: (bytes, sha) =>
+      crypto
+        .createHash("sha1")
+        .update(`blob ${bytes.byteLength}\0`)
+        .update(bytes)
+        .digest("hex") === sha,
+  },
+  "./resourceKinds": {
+    isOwnMetadataSidecarFileName: (name) => name === ".skill-meta.json",
+  },
+});
+
+async function main() {
+  const {
+    needsUninstallConfirmation: needs,
+    getUninstallPrompt,
+    detectLocalEdits,
+    getUninstallConfirmationMode,
+  } = policy;
+
+  assert.equal(getUninstallConfirmationMode("bogus"), "auto");
+  assert.equal(needs("auto", ["reinstallable", "reinstallable"], true), false);
+  for (const safety of ["edited", "unavailable", "unverified"]) {
+    assert.equal(needs("auto", ["reinstallable", safety], true), true, safety);
+    assert.equal(needs("never", [safety], true), false, safety);
+  }
+  assert.equal(needs("always", ["reinstallable"], true), true);
+  assert.equal(needs("never", ["reinstallable"], false), true, "no trash asks");
+
+  const item = (name, safety) => ({ name, safety });
+  assert.equal(
+    getUninstallPrompt([item("a", "edited")], true, true).message,
+    "「a」は編集されています。入れ直しても編集内容は戻りません。ごみ箱へ移動しますか？",
+  );
+  assert.equal(
+    getUninstallPrompt([item("a", "unavailable")], true, false).message,
+    '"a" is not available from its source and cannot be reinstalled. Move it to Trash?',
+  );
+  const mixed = getUninstallPrompt(
+    [item("keep", "reinstallable"), item("mine", "unavailable")],
+    true,
+    true,
+  );
+  assert.equal(mixed.confirmLabel, "すべて移動");
+  assert.equal(mixed.reinstallableOnlyLabel, "入れ直せるものだけ移動");
+  assert.match(mixed.detail, /mine/);
+  assert.doesNotMatch(mixed.detail, /keep/);
+  const allLost = getUninstallPrompt(
+    [item("x", "edited"), item("y", "unverified")],
+    true,
+    false,
+  );
+  assert.equal(allLost.reinstallableOnlyLabel, undefined);
+  const forever = getUninstallPrompt([item("a", "reinstallable")], false, true);
+  assert.equal(forever.message, "「a」を完全に削除しますか？");
+  assert.equal(forever.confirmLabel, "完全に削除");
+  assert.match(forever.detail, /ごみ箱を使えない/);
+  const editedForever = getUninstallPrompt([item("a", "edited")], false, true);
+  assert.match(editedForever.detail, /編集されています/);
+  assert.equal(
+    getUninstallPrompt(
+      [item("a", "reinstallable"), item("b", "edited")],
+      false,
+      false,
+    ).reinstallableOnlyLabel,
+    "Delete Only Reinstallable",
+  );
+
+  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "rn-uninstall-"));
+  try {
+    const skill = path.join(root, "skill");
+    await fs.promises.mkdir(path.join(skill, "scripts"), { recursive: true });
+    await fs.promises.writeFile(path.join(skill, "SKILL.md"), "# a\r\nb\r\n");
+    await fs.promises.writeFile(path.join(skill, "scripts", "run.ps1"), "go\n");
+    await fs.promises.writeFile(path.join(skill, ".skill-meta.json"), "{}");
+    const revision = {
+      kind: "tree",
+      commitSha: "c".repeat(40),
+      ref: "main",
+    };
+    let requestedRef;
+    const listFiles = async (target) => {
+      requestedRef = target.ref;
+      return [
+        { path: "SKILL.md", sha: blobSha("# a\nb\n") },
+        { path: "scripts/run.ps1", sha: blobSha("go\n") },
+        { path: "deleted-locally.md", sha: blobSha("x") },
+      ];
+    };
+    const check = (overrides = {}) =>
+      detectLocalEdits({
+        target: vscode.Uri.file(skill),
+        isDirectory: true,
+        revision,
+        listFiles,
+        ...overrides,
+      });
+    // CRLF, the sidecar and files removed locally are not edits.
+    assert.equal(await check(), "clean");
+    assert.equal(requestedRef, revision.commitSha, "listing is pinned");
+    assert.equal(
+      await check({
+        listFiles: async () => {
+          throw new Error("offline");
+        },
+      }),
+      "unverified",
+    );
+    assert.equal(await check({ revision: undefined }), "unverified");
+    await fs.promises.writeFile(path.join(skill, "notes.md"), "mine");
+    assert.equal(await check(), "edited", "an added file is an edit");
+    await fs.promises.rm(path.join(skill, "notes.md"));
+    await fs.promises.writeFile(path.join(skill, "SKILL.md"), "# changed\n");
+    assert.equal(await check(), "edited");
+
+    // A single file is verified offline against its recorded blob.
+    const agent = path.join(root, "a.agent.md");
+    await fs.promises.writeFile(agent, "body\n");
+    const single = (contentSha) =>
+      detectLocalEdits({
+        target: vscode.Uri.file(agent),
+        isDirectory: false,
+        revision: { kind: "blob", contentSha },
+        listFiles: async () => assert.fail("no listing needed"),
+      });
+    assert.equal(await single(blobSha("body\n")), "clean");
+    assert.equal(await single(blobSha("other")), "edited");
+  } finally {
+    await fs.promises.rm(root, { recursive: true, force: true });
+  }
+
+  // Both installed views offer multi-select and the bulk uninstall menu.
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"),
+  );
+  const titles = manifest.contributes.menus["view/title"];
+  assert.ok(
+    titles.some(
+      (entry) =>
+        entry.command === "resourceNinja.uninstallMultipleUserResources" &&
+        entry.when === "view == resourceNinja.userResourcesView",
+    ),
+  );
+  assert.deepEqual(
+    manifest.contributes.configuration.properties[
+      "resourceNinja.uninstallConfirmation"
+    ].enum,
+    ["auto", "always", "never"],
+  );
+  const extension = fs.readFileSync(path.join(src, "extension.ts"), "utf8");
+  assert.match(extension, /entry\.candidate\.remove\(!trashAvailable\)/);
+  // A custom "When to Use" lives only in the sidecar, so reinstalling would lose it.
+  assert.match(extension, /unsaved \|\| meta\.customWhenToUse\s*\?\s*"edited"/);
+  console.log("PASS uninstall confirmation and local edit detection");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

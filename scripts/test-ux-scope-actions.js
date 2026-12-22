@@ -129,11 +129,11 @@ test("workspace bulk skill commands are labeled as workspace scoped", () => {
   );
   assert.strictEqual(
     nlsJa["command.reinstallAll"],
-    "ワークスペース skill をすべて再インストール",
+    "ワークスペーススキルをすべて再インストール",
   );
   assert.strictEqual(
     nlsJa["command.uninstallAll"],
-    "ワークスペース skill をすべて削除",
+    "ワークスペーススキルをすべてアンインストール",
   );
 });
 
@@ -195,16 +195,13 @@ test("user global resources expose reinstall actions", () => {
   assert.match(extensionSource, /resourceNinja\.reinstallUserResourceGroup/);
 });
 
-test("bundle-facing language is install set language", () => {
-  assert.strictEqual(nls["command.installBundle"], "Install Curated Set");
-  assert.strictEqual(
-    nlsJa["command.installBundle"],
-    "おすすめセットをインストール",
-  );
-  assert.match(treeProviderSource, /Curated Install Sets/);
-  assert.match(treeProviderSource, /おすすめまとめインストール/);
+test("bundle-facing language is bundle language", () => {
+  assert.strictEqual(nls["command.installBundle"], "Install Bundle");
+  assert.strictEqual(nlsJa["command.installBundle"], "バンドルをインストール");
+  assert.match(treeProviderSource, /"Bundles"/);
+  assert.match(treeProviderSource, /"バンドル"/);
   assert.match(treeProviderSource, /formatResourceKindCountSummary/);
-  assert.doesNotMatch(extensionSource, /Select Bundle Resources/);
+  assert.match(extensionSource, /Select Bundle Resources/);
   assert.doesNotMatch(extensionSource, /Bundle インストール対象/);
 });
 
@@ -314,7 +311,7 @@ test("every surface that lists an installed resource shows the incomplete state"
   );
   assert.match(
     treeProviderSource,
-    /skill\.incomplete[\s\S]{0,200}?⚠ (Incomplete|不完全)/,
+    /skill\.incomplete[\s\S]{0,200}?(Incomplete|不完全):/,
     "treeProvider must explain the incomplete state in the tooltip",
   );
 
@@ -336,7 +333,7 @@ test("every surface that lists an installed resource shows the incomplete state"
   );
   assert.match(
     userResourcesProviderSource,
-    /resource\.incomplete[\s\S]{0,200}?⚠ (Incomplete|不完全)/,
+    /resource\.incomplete[\s\S]{0,200}?(Incomplete|不完全):/,
     "userResourcesProvider must explain the incomplete state in the tooltip",
   );
 
@@ -609,11 +606,11 @@ test("install set success reports skipped resources", () => {
   assert.match(extensionSource, /スキップ/);
 });
 
-test("docs explain install sets and plugin grouping", () => {
-  assert.match(readme, /Curated Install Sets/);
+test("docs explain bundles and plugin grouping", () => {
+  assert.match(readme, /\*\*Bundles\*\*/);
   assert.match(readme, /Pick from a Plugin/);
   assert.match(readme, /Plugin Origins/);
-  assert.match(readmeJa, /おすすめまとめインストール/);
+  assert.match(readmeJa, /\*\*バンドル\*\*/);
   assert.match(readmeJa, /プラグイン中身を選択/);
   assert.match(readmeJa, /プラグイン由来/);
 });
@@ -739,7 +736,7 @@ test("user-facing terminology prefers global resource home", () => {
     extensionSource,
     /label: isJa \? "グローバル リソース" : "Global Resource Home"/,
   );
-  assert.match(userResourcesProviderSource, /Global Resource Home/);
+  assert.match(nls["viewsWelcome.userResources"], /Global Resource Home/);
   assert.match(readme, /Global Resource Home/);
   assert.match(readmeJa, /グローバル リソース|Global Resource Home/);
 });
@@ -799,21 +796,23 @@ test("every known global home is named in the docs and the setting text", () => 
 });
 
 test("user global resource empty state gives next action", () => {
-  assert.match(
-    userResourcesProviderSource,
-    /No resources found in User \/ Global Resource Home/,
-  );
-  assert.match(userResourcesProviderSource, /Install from Remote Resources/);
-  assert.match(userResourcesProviderSource, /check Settings/);
-  assert.match(userResourcesProviderSource, /Global Resource Home location/);
+  // Returning no rows lets the welcome view show its action buttons.
+  assert.match(userResourcesProviderSource, /welcome view/);
+  for (const bundle of [nls, nlsJa]) {
+    assert.match(
+      bundle["viewsWelcome.userResources"],
+      /command:resourceNinja\.search\)/,
+    );
+    assert.match(
+      bundle["viewsWelcome.noFolder"],
+      /command:vscode\.openFolder\)/,
+    );
+  }
 });
 
-test("workspace empty state search hint uses localized runtime copy", () => {
-  assert.match(treeProviderSource, /messages\.noResourcesFound\(\)/);
-  assert.match(
-    treeProviderSource,
-    /messages\.installResourcesHint\(messages\.searchCommandTitle\(\)\)/,
-  );
+test("workspace empty state offers next actions through the welcome view", () => {
+  assert.match(treeProviderSource, /welcome view/);
+  assert.match(nls["viewsWelcome.workspace"], /command:resourceNinja\.search\)/);
   assert.doesNotMatch(
     treeProviderSource,
     /Use 'Search Resources' to install resources/,

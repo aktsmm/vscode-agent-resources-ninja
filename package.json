@@ -478,7 +478,13 @@
     "viewsWelcome": [
       {
         "view": "resourceNinja.installedView",
-        "contents": "%viewsWelcome.workspace%"
+        "contents": "%viewsWelcome.workspace%",
+        "when": "workbenchState != empty"
+      },
+      {
+        "view": "resourceNinja.installedView",
+        "contents": "%viewsWelcome.noFolder%",
+        "when": "workbenchState == empty"
       },
       {
         "view": "resourceNinja.userResourcesView",
@@ -595,6 +601,12 @@
       {
         "command": "resourceNinja.uninstallMultiple",
         "title": "%command.uninstallMultiple%",
+        "category": "Agent Resources Ninja",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "resourceNinja.uninstallMultipleUserResources",
+        "title": "%command.uninstallMultipleUserResources%",
         "category": "Agent Resources Ninja",
         "icon": "$(checklist)"
       },
@@ -972,6 +984,10 @@
           "when": "false"
         },
         {
+          "command": "resourceNinja.uninstallMultipleUserResources",
+          "when": "false"
+        },
+        {
           "command": "resourceNinja.reinstallMultiple",
           "when": "false"
         },
@@ -1147,8 +1163,13 @@
         },
         {
           "command": "resourceNinja.uninstallMultiple",
-          "when": "view == resourceNinja.installedView && resourceNinja.hasInstalledSkills",
+          "when": "view == resourceNinja.installedView",
           "group": "actions@2"
+        },
+        {
+          "command": "resourceNinja.uninstallMultipleUserResources",
+          "when": "view == resourceNinja.userResourcesView",
+          "group": "actions@1"
         },
         {
           "command": "resourceNinja.reinstallMultiple",
@@ -1447,6 +1468,22 @@
     "configuration": {
       "title": "Agent Resources Ninja",
       "properties": {
+        "resourceNinja.uninstallConfirmation": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "always",
+            "never"
+          ],
+          "enumDescriptions": [
+            "%config.uninstallConfirmation.auto%",
+            "%config.uninstallConfirmation.always%",
+            "%config.uninstallConfirmation.never%"
+          ],
+          "default": "auto",
+          "order": 43,
+          "markdownDescription": "%config.uninstallConfirmation.markdownDescription%"
+        },
         "resourceNinja.autoUpdateInstruction": {
           "type": "boolean",
           "default": true,

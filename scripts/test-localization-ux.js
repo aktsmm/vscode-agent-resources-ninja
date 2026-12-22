@@ -562,13 +562,13 @@ test("open output labels and welcome copy use output terminology", () => {
   assert.match(outputCopy, /Open Resource Output\.\.\./);
   assert.match(outputCopy, /Open Resource Output/);
   assert.match(outputCopy, /Open Global Resource Output/);
-  assert.match(outputCopy, /Update Resource Output/);
-  assert.match(outputCopy, /Update Global Resource Output/);
+  assert.match(outputCopy, /Regenerate Resource Output/);
+  assert.match(outputCopy, /Regenerate Global Resource Output/);
   assert.match(outputCopy, /リソース出力を開く\.\.\./);
   assert.match(outputCopy, /リソース出力を開く/);
   assert.match(outputCopy, /グローバル リソース出力を開く/);
-  assert.match(outputCopy, /リソース出力を更新/);
-  assert.match(outputCopy, /グローバル リソース出力を更新/);
+  assert.match(outputCopy, /リソース出力を再生成/);
+  assert.match(outputCopy, /グローバル リソース出力を再生成/);
   assert.doesNotMatch(outputCopy, /Open Instruction File/);
   assert.doesNotMatch(outputCopy, /Open Global Instruction File/);
   assert.doesNotMatch(outputCopy, /インストラクションファイルを開く/);
