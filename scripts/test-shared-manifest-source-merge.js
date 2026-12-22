@@ -1187,6 +1187,16 @@ test("shared sources round trip: additions survive, removals propagate", async (
       addedSourceIds: ["mine"],
     });
     assert.deepStrictEqual(fileIds(), ["mine", "sibling"]);
+
+    // a source removed elsewhere before we ever loaded it stays removed, even
+    // when a bundled preset brings it back into our view
+    writeSibling(["sibling"]);
+    await flowStore.syncSharedStoresFromSkillIndex(context, index(["sibling"]));
+    await flowStore.syncSharedStoresFromSkillIndex(context, index(["sibling", "mine"]));
+    assert.deepStrictEqual(fileIds(), ["sibling"]);
+    assert.ok(
+      context.globalState.get("resourceNinja.removedSourceIds").includes("mine"),
+    );
   } finally {
     useSharedResourceIndex = true;
     fs.rmSync(manifestPath, { force: true });

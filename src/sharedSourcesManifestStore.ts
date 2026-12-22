@@ -337,6 +337,43 @@ export interface SharedSourcesRewriteOptions {
   baseIds?: ReadonlySet<string>;
   /** Ids the user explicitly added; they are written even if they were in the base. */
   addedIds?: ReadonlySet<string>;
+  /** Bundled presets: each extension curates its own, so theirs is left alone. */
+  presetIds?: ReadonlySet<string>;
+}
+
+const PRESET_CURATION_KEYS = ["includePaths", "excludePaths", "scanner"] as const;
+
+/** Preset curation this extension published before and has since corrected. */
+const SUPERSEDED_PRESET_CURATION: Readonly<
+  Record<string, Partial<Record<(typeof PRESET_CURATION_KEYS)[number], string>>>
+> = {
+  "google-skills": { includePaths: JSON.stringify(["skills/"]) },
+};
+
+/**
+ * The shared entry is what the sibling extension scans with, so publishing our
+ * narrower or wider curation over an existing preset entry would change what it
+ * indexes. Only a value we published ourselves and later fixed is replaced.
+ */
+function keepPresetCuration(
+  next: Record<string, unknown>,
+  existing: Record<string, unknown>,
+  sourceId: string,
+): void {
+  for (const key of PRESET_CURATION_KEYS) {
+    const current = existing[key];
+    if (
+      current !== undefined &&
+      SUPERSEDED_PRESET_CURATION[sourceId]?.[key] === JSON.stringify(current)
+    ) {
+      continue;
+    }
+    if (current === undefined) {
+      delete next[key];
+    } else {
+      next[key] = current;
+    }
+  }
 }
 
 function isNewerTimestamp(left: unknown, right: unknown): boolean {
@@ -413,6 +450,9 @@ export function mergeSourceEntriesForRewrite(
     if (isNewerTimestamp(inspected.known.lastIndexedAt, own.lastIndexedAt)) {
       next.lastIndexedAt = inspected.known.lastIndexedAt;
       next.lastIndexedBy = inspected.known.lastIndexedBy;
+    }
+    if (options.presetIds?.has(rawId)) {
+      keepPresetCuration(next, inspected.known, rawId);
     }
     merged.push(next);
     emittedIds.add(rawId);
@@ -635,6 +675,7 @@ export async function writeSharedSourcesManifest(
         {
           removedIds: options?.removedIds,
           addedIds: options?.addedIds,
+          presetIds: options?.presetIds,
           baseIds,
         },
       );

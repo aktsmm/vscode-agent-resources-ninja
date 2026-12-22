@@ -50,13 +50,25 @@
       "source": "aktsmm-Agent-Skills",
       "from": "project-workspace",
       "to": "poc-workspace",
-      "date": "2026-12-14"
+      "date": "2026-12-15"
     },
     {
       "source": "aktsmm-Agent-Skills",
       "from": "customer-workspace",
       "to": "project-workspace",
-      "date": "2026-12-14"
+      "date": "2026-12-15"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "x-hashtag-research",
+      "to": "x-post-research",
+      "date": "2026-09-24"
+    },
+    {
+      "source": "aktsmm-Agent-Skills",
+      "from": "report-poc-to-requester",
+      "to": "reply-test-to-requester",
+      "date": "2026-11-12"
     },
     {
       "source": "github-awesome-copilot",
@@ -186,6 +198,7 @@
       "url": "https://github.com/danielmiessler/LifeOS",
       "type": "community",
       "includePaths": ["LifeOS/install/skills"],
+      "excludePaths": ["LifeOS/install/skills/HillClimb/Intents"],
       "description": "LifeOS Skills (PAI successor)",
       "description_ja": "LifeOS Skills (PAI successor)"
     },
@@ -207,7 +220,7 @@
     {
       "id": "prps-agentic",
       "name": "PRPs Agentic Engineering",
-      "url": "https://github.com/Wirasm/PRPs-agentic-eng",
+      "url": "https://github.com/Wirasm/prp",
       "type": "community",
       "branch": "development",
       "excludePaths": ["AGENTS.md", "CLAUDE.md"],
@@ -244,7 +257,7 @@
       "name": "Google Skills (Official)",
       "url": "https://github.com/google/skills",
       "type": "official",
-      "includePaths": ["skills/"],
+      "includePaths": ["skills/", "plugins/"],
       "description": "Official Google Agent Skills for Google Cloud and Google products",
       "description_ja": "Google Cloud と Google プロダクト向けの Google 公式 Agent Skills"
     },
@@ -11664,6 +11677,18 @@
       "description_ja": "Developer Growth Analysis"
     },
     {
+      "kind": "mcp",
+      "name": "developer-knowledge",
+      "source": "google-skills",
+      "path": "plugins/cloud/google-cloud-developer/mcp.json",
+      "categories": ["mcp"],
+      "description": "MCP configuration for developer-knowledge",
+      "description_ja": "",
+      "pluginRoot": "plugins/cloud/google-cloud-developer",
+      "pluginManifestPath": "plugins/cloud/google-cloud-developer/plugin.json",
+      "pluginManifestKind": "plugin"
+    },
+    {
       "kind": "skill",
       "name": "developing-genkit-dart",
       "source": "google-skills",
@@ -13641,6 +13666,45 @@
       "description_ja": ""
     },
     {
+      "kind": "skill",
+      "name": "finding-google-skills",
+      "source": "google-skills",
+      "path": "plugins/cloud/google-cloud-developer/skills/finding-google-skills",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Google platform decision and setup guidance, loaded on demand from Google's skill catalog. Use when a developer is choosing or setting up part of their stack, such as where to run a service, a database, storage, messaging, authentication, analytics, ads, or AI model serving, and a Google product is a reasonable candidate - whether or not a vendor is named - or when a request names a Google product or API. Brings in the matching Google skill so the answer can weigh Google options, their trade-offs, and when they are not the right fit. Skip when the stack is already settled on another provider and no Google product is named, or the task involves no platform choice.",
+      "description_ja": "",
+      "pluginRoot": "plugins/cloud/google-cloud-developer",
+      "pluginManifestPath": "plugins/cloud/google-cloud-developer/plugin.json",
+      "pluginManifestKind": "plugin"
+    },
+    {
+      "kind": "skill",
+      "name": "finding-google-skills",
+      "source": "google-skills",
+      "path": "plugins/health/google-health-developer/skills/finding-google-skills",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Google platform decision and setup guidance, loaded on demand from Google's skill catalog. Use when a developer is choosing or setting up part of their stack, such as where to run a service, a database, storage, messaging, authentication, analytics, ads, or AI model serving, and a Google product is a reasonable candidate - whether or not a vendor is named - or when a request names a Google product or API. Brings in the matching Google skill so the answer can weigh Google options, their trade-offs, and when they are not the right fit. Skip when the stack is already settled on another provider and no Google product is named, or the task involves no platform choice.",
+      "description_ja": "",
+      "pluginRoot": "plugins/health/google-health-developer",
+      "pluginManifestPath": "plugins/health/google-health-developer/plugin.json",
+      "pluginManifestKind": "plugin"
+    },
+    {
+      "kind": "skill",
+      "name": "finding-google-skills",
+      "source": "google-skills",
+      "path": "plugins/home/google-home-developer/skills/finding-google-skills",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Google platform decision and setup guidance, loaded on demand from Google's skill catalog. Use when a developer is choosing or setting up part of their stack, such as where to run a service, a database, storage, messaging, authentication, analytics, ads, or AI model serving, and a Google product is a reasonable candidate - whether or not a vendor is named - or when a request names a Google product or API. Brings in the matching Google skill so the answer can weigh Google options, their trade-offs, and when they are not the right fit. Skip when the stack is already settled on another provider and no Google product is named, or the task involves no platform choice.",
+      "description_ja": "",
+      "pluginRoot": "plugins/home/google-home-developer",
+      "pluginManifestPath": "plugins/home/google-home-developer/plugin.json",
+      "pluginManifestKind": "plugin"
+    },
+    {
       "name": "findymail-automation",
       "source": "composio-awesome",
       "path": "composio-skills/findymail-automation",
@@ -14318,6 +14382,19 @@
       "categories": [],
       "description": "Provides safety-critical validation, guardrails, and data reduction for gcloud CLI operations across Google Cloud Platform (GCP) services and infrastructure. Use when planning, generating, constructing, proposing, describing, or executing any gcloud CLI commands - including when answering questions about gcloud syntax, or formatting flags. Don't use when writing Google Cloud client library code or raw REST/gRPC API requests.",
       "description_ja": ""
+    },
+    {
+      "kind": "skill",
+      "name": "gcloud",
+      "source": "google-skills",
+      "path": "plugins/cloud/google-cloud-developer/skills/gcloud",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Provides safety-critical validation, guardrails, and data reduction for gcloud CLI operations across Google Cloud Platform (GCP) services and infrastructure. Use when planning, generating, constructing, proposing, describing, or executing any gcloud CLI commands - including when answering questions about gcloud syntax, or formatting flags. Don't use when writing Google Cloud client library code or raw REST/gRPC API requests.",
+      "description_ja": "",
+      "pluginRoot": "plugins/cloud/google-cloud-developer",
+      "pluginManifestPath": "plugins/cloud/google-cloud-developer/plugin.json",
+      "pluginManifestKind": "plugin"
     },
     {
       "kind": "skill",
@@ -15733,6 +15810,21 @@
       "description_ja": ""
     },
     {
+      "kind": "plugin",
+      "name": "google-cloud-developer",
+      "source": "google-skills",
+      "path": "plugins/cloud/google-cloud-developer",
+      "categories": ["plugins"],
+      "description": "Build, deploy, and manage Google Cloud with gcloud CLI safety, IAM/ADC authentication, project onboarding, and grounded docs. Includes Developer Knowledge MCP and on-demand skills for Cloud Run, GKE, BigQuery, Gemini platform, and more.",
+      "description_ja": "",
+      "license": "Apache-2.0",
+      "author": "Google LLC <https://cloud.google.com>",
+      "version": "1.1.29",
+      "pluginRoot": "plugins/cloud/google-cloud-developer",
+      "pluginManifestPath": "plugins/cloud/google-cloud-developer/plugin.json",
+      "pluginManifestKind": "agent-plugins"
+    },
+    {
       "kind": "skill",
       "name": "google-cloud-filestore-auditing",
       "source": "google-skills",
@@ -15804,6 +15896,19 @@
     },
     {
       "kind": "skill",
+      "name": "google-cloud-recipe-auth",
+      "source": "google-skills",
+      "path": "plugins/cloud/google-cloud-developer/skills/google-cloud-recipe-auth",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Provides expert guidance on Identity and Access Management (IAM) and authenticating and authorizing to Google Cloud services and APIs, covering human users, service identities, Application Default Credentials (ADC), and best practices for secure access.",
+      "description_ja": "",
+      "pluginRoot": "plugins/cloud/google-cloud-developer",
+      "pluginManifestPath": "plugins/cloud/google-cloud-developer/plugin.json",
+      "pluginManifestKind": "plugin"
+    },
+    {
+      "kind": "skill",
       "name": "google-cloud-recipe-foundation-builder",
       "source": "google-skills",
       "path": "skills/cloud/google-cloud-recipe-foundation-builder",
@@ -15821,6 +15926,19 @@
       "categories": [],
       "description": "Guides a developer's first steps on Google Cloud, covering account creation, billing setup, project management, and deploying a first resource. Use when a new developer wants to initialize their first Google Cloud project, configure billing, and verify deployment. Don't use for enterprise organization setup (use Google Cloud Setup guided flow for that instead). Don't use for complex multi-project architectures.",
       "description_ja": ""
+    },
+    {
+      "kind": "skill",
+      "name": "google-cloud-recipe-onboarding",
+      "source": "google-skills",
+      "path": "plugins/cloud/google-cloud-developer/skills/google-cloud-recipe-onboarding",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Guides a developer's first steps on Google Cloud, covering account creation, billing setup, project management, and deploying a first resource. Use when a new developer wants to initialize their first Google Cloud project, configure billing, and verify deployment. Don't use for enterprise organization setup (use Google Cloud Setup guided flow for that instead). Don't use for complex multi-project architectures.",
+      "description_ja": "",
+      "pluginRoot": "plugins/cloud/google-cloud-developer",
+      "pluginManifestPath": "plugins/cloud/google-cloud-developer/plugin.json",
+      "pluginManifestKind": "plugin"
     },
     {
       "kind": "skill",
@@ -16063,6 +16181,36 @@
       "categories": [],
       "description": "Provides recommendations for environmental sustainability, carbon footprint reduction, and energy efficiency based on the Sustainability pillar of the Google Cloud Well-Architected Framework (WAF). Use when the user asks to assess, design, or optimize Google Cloud workloads for sustainability—including the shared responsibility model, selecting low-carbon regions (CFE%), reducing resource and AI/ML energy waste, designing efficient software and storage lifecycles, or measuring and tracking emissions using Google Cloud Carbon Footprint. Don't use for financial cost reduction (use google-cloud-waf-cost-optimization), latency and throughput tuning (use google-cloud-waf-performance-optimization), or high availability and disaster recovery (use google-cloud-waf-reliability).",
       "description_ja": ""
+    },
+    {
+      "kind": "plugin",
+      "name": "google-health-developer",
+      "source": "google-skills",
+      "path": "plugins/health/google-health-developer",
+      "categories": ["plugins"],
+      "description": "Search and retrieve official Google Health API documentation on developers.google.com/health through the Google Health Developer MCP server.",
+      "description_ja": "",
+      "license": "Apache-2.0",
+      "author": "Google LLC <https://developers.google.com/health>",
+      "version": "1.0.4",
+      "pluginRoot": "plugins/health/google-health-developer",
+      "pluginManifestPath": "plugins/health/google-health-developer/plugin.json",
+      "pluginManifestKind": "agent-plugins"
+    },
+    {
+      "kind": "plugin",
+      "name": "google-home-developer",
+      "source": "google-skills",
+      "path": "plugins/home/google-home-developer",
+      "categories": ["plugins"],
+      "description": "Search official Google Home, Matter, and OpenThread documentation and query smart home user feedback integration diagnostics through the Google Home Developer MCP server.",
+      "description_ja": "",
+      "license": "Apache-2.0",
+      "author": "Google LLC <https://developers.home.google.com>",
+      "version": "1.0.4",
+      "pluginRoot": "plugins/home/google-home-developer",
+      "pluginManifestPath": "plugins/home/google-home-developer/plugin.json",
+      "pluginManifestKind": "agent-plugins"
     },
     {
       "name": "google-maps-automation",
@@ -16574,6 +16722,18 @@
       "description_ja": ""
     },
     {
+      "kind": "mcp",
+      "name": "HealthDevelopers",
+      "source": "google-skills",
+      "path": "plugins/health/google-health-developer/mcp.json",
+      "categories": ["mcp"],
+      "description": "MCP configuration for HealthDevelopers",
+      "description_ja": "",
+      "pluginRoot": "plugins/health/google-health-developer",
+      "pluginManifestPath": "plugins/health/google-health-developer/plugin.json",
+      "pluginManifestKind": "plugin"
+    },
+    {
       "name": "helcim-automation",
       "source": "composio-awesome",
       "path": "composio-skills/helcim-automation",
@@ -16665,6 +16825,18 @@
       "categories": [],
       "description": "Automate Highlevel tasks via Rube MCP (Composio). Always search tools first for current schemas.",
       "description_ja": ""
+    },
+    {
+      "kind": "mcp",
+      "name": "HomeDevelopers",
+      "source": "google-skills",
+      "path": "plugins/home/google-home-developer/mcp.json",
+      "categories": ["mcp"],
+      "description": "MCP configuration for HomeDevelopers",
+      "description_ja": "",
+      "pluginRoot": "plugins/home/google-home-developer",
+      "pluginManifestPath": "plugins/home/google-home-developer/plugin.json",
+      "pluginManifestKind": "plugin"
     },
     {
       "name": "honeybadger-automation",
@@ -25055,6 +25227,19 @@
       "categories": [],
       "description": "Searches, retrieves, and synthesizes official Google developer documentation across Google Cloud, AI/Gemini, Android, Chrome, Web, Flutter, Go, Firebase, and other Google developer platforms. Integrates with the Developer Knowledge MCP server (search_documents, get_documents, answer_query) or the Developer Knowledge REST API fallback. Use when searching for gcloud CLI commands, API syntax, IAM permissions, official documentation, architectural comparisons, or product choice overviews. Don't use for local filesystem lookups or non-Google documentation.",
       "description_ja": ""
+    },
+    {
+      "kind": "skill",
+      "name": "retrieving-developer-knowledge",
+      "source": "google-skills",
+      "path": "plugins/cloud/google-cloud-developer/skills/retrieving-developer-knowledge",
+      "invocation": "auto",
+      "categories": [],
+      "description": "Searches, retrieves, and synthesizes official Google developer documentation across Google Cloud, AI/Gemini, Android, Chrome, Web, Flutter, Go, Firebase, and other Google developer platforms. Integrates with the Developer Knowledge MCP server (search_documents, get_documents, answer_query) or the Developer Knowledge REST API fallback. Use when searching for gcloud CLI commands, API syntax, IAM permissions, official documentation, architectural comparisons, or product choice overviews. Don't use for local filesystem lookups or non-Google documentation.",
+      "description_ja": "",
+      "pluginRoot": "plugins/cloud/google-cloud-developer",
+      "pluginManifestPath": "plugins/cloud/google-cloud-developer/plugin.json",
+      "pluginManifestKind": "plugin"
     },
     {
       "name": "rev-ai-automation",

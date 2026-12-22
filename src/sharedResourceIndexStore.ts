@@ -76,10 +76,33 @@ export interface SourceRegistrationChanges {
   removedSourceIds?: readonly string[];
   /** Ids the user explicitly added. */
   addedSourceIds?: readonly string[];
+  /** Bundled preset ids, whose curation in the shared file is left alone. */
+  presetSourceIds?: readonly string[];
 }
 
 function readState(context: vscode.ExtensionContext, key: string): Set<string> {
   return readStoredIdSet(context.globalState?.get(key));
+}
+
+/**
+ * Mirrors the sibling extension: the file's ids become the base, and every id
+ * that left the base (or was removed here) is remembered as removed until it
+ * shows up in the file again, so no bundled preset or stale view revives it.
+ */
+async function recordSharedSourceState(
+  context: vscode.ExtensionContext,
+  fileIds: ReadonlySet<string>,
+  explicitlyRemoved: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const removed = new Set(
+    [
+      ...readState(context, REMOVED_SOURCE_IDS_KEY),
+      ...readState(context, SHARED_SOURCES_BASE_KEY),
+      ...explicitlyRemoved,
+    ].filter((id) => !fileIds.has(id)),
+  );
+  await writeState(context, REMOVED_SOURCE_IDS_KEY, removed);
+  await writeState(context, SHARED_SOURCES_BASE_KEY, fileIds);
 }
 
 async function writeState(
@@ -705,18 +728,13 @@ export async function syncSharedStoresFromSkillIndex(
         baseIds: new Set([...base, ...tombstones]),
         removedIds: pending,
         addedIds: added,
+        presetIds: new Set(changes.presetSourceIds ?? []),
       });
       if (writeResult?.status === "written") {
-        const ownIds = new Set(manifest.sources.map((source) => source.id));
-        // Ids another writer removed stay in the base while we still hold them,
-        // so the next save of a stale view cannot bring them back.
-        await writeState(
+        await recordSharedSourceState(
           context,
-          SHARED_SOURCES_BASE_KEY,
-          new Set([
-            ...(writeResult.entryIds ?? []),
-            ...[...base].filter((id) => ownIds.has(id)),
-          ]),
+          new Set(writeResult.entryIds ?? []),
+          pending,
         );
         if (pending.size > 0) {
           await writeState(
@@ -882,6 +900,24 @@ function withoutSources(
   };
 }
 
+/** A source removed elsewhere stays hidden while the shared file cannot be read. */
+function withoutRemovedSources(
+  context: vscode.ExtensionContext,
+  index: SkillIndex,
+): SkillIndex {
+  const removed = readState(context, REMOVED_SOURCE_IDS_KEY);
+  if (!index.sources.some((source) => removed.has(source.id))) {
+    return index;
+  }
+  return withoutSources(
+    {
+      ...index,
+      sources: index.sources.filter((source) => !removed.has(source.id)),
+    },
+    removed,
+  );
+}
+
 export async function loadSharedStoresIntoSkillIndex(
   context: vscode.ExtensionContext,
   currentIndex: SkillIndex,
@@ -919,19 +955,17 @@ export async function loadSharedStoresIntoSkillIndex(
       nextIndex = withoutSources({ ...nextIndex, sources }, droppedSourceIds);
 
       if (!options?.readOnly) {
-        droppedSourceIds.forEach((id) => tombstones.add(id));
-        fileIds.forEach((id) => {
-          if (!pending.has(id)) {
-            tombstones.delete(id);
-          }
-        });
-        await writeState(context, REMOVED_SOURCE_IDS_KEY, tombstones);
-        await writeState(context, SHARED_SOURCES_BASE_KEY, fileIds);
+        await recordSharedSourceState(
+          context,
+          new Set([...fileIds].filter((id) => !pending.has(id))),
+          pending,
+        );
       }
     } else if (result.status === "missing" && !options?.readOnly) {
+      nextIndex = withoutRemovedSources(context, nextIndex);
       try {
         const writeResult = await bootstrapSharedSourcesManifest(
-          currentIndex.sources.map((source) => ({ ...source })),
+          nextIndex.sources.map((source) => ({ ...source })),
         );
         if (writeResult.status === "written") {
           await writeState(
@@ -961,6 +995,7 @@ export async function loadSharedStoresIntoSkillIndex(
       logger.warn(
         `[Resource Ninja] Keeping local sources: the shared sources manifest was rejected (${result.reason}).`,
       );
+      nextIndex = withoutRemovedSources(context, nextIndex);
     }
   }
 

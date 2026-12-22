@@ -537,9 +537,53 @@ interface BundledIndexCacheEntry {
 
 let bundledIndexCache: BundledIndexCacheEntry | undefined;
 
+/** Preset ids of the last bundled catalog read, for shared-store writes. */
+let bundledSourceIds: string[] = [];
+
 /** Test seam: clears the parse the extension keeps for its own bundled index. */
 export function resetBundledSkillIndexCache(): void {
   bundledIndexCache = undefined;
+  bundledSourceIds = [];
+}
+
+/**
+ * Each extension curates its bundled presets itself. Applying ours after the
+ * shared merge keeps a sibling's include paths or scanner from changing what we
+ * index.
+ */
+function applyBundledCuration(
+  index: SkillIndex,
+  bundledIndex: SkillIndex | null,
+): SkillIndex {
+  if (!bundledIndex) {
+    return index;
+  }
+  const presets = new Map(
+    getIndexSources(bundledIndex).map((source) => [source.id, source]),
+  );
+  let changed = false;
+  const sources = index.sources.map((source) => {
+    const preset = presets.get(source.id);
+    if (
+      !preset ||
+      (areStringArraysEqual(source.includePaths, preset.includePaths) &&
+        areStringArraysEqual(source.excludePaths, preset.excludePaths) &&
+        (source.scanner === preset.scanner || !!source.foreignScanner))
+    ) {
+      return source;
+    }
+    changed = true;
+    const next: Source = {
+      ...source,
+      includePaths: preset.includePaths,
+      excludePaths: preset.excludePaths,
+    };
+    if (!source.foreignScanner) {
+      next.scanner = preset.scanner;
+    }
+    return next;
+  });
+  return changed ? { ...index, sources } : index;
 }
 
 async function readBundledIndexStamp(
@@ -620,6 +664,9 @@ export async function loadSkillIndex(
 
   let bundledIndex: SkillIndex | null = null;
   bundledIndex = await loadBundledSkillIndex(bundledIndexPath);
+  if (bundledIndex) {
+    bundledSourceIds = getIndexSources(bundledIndex).map((source) => source.id);
+  }
 
   let effectiveIndex: SkillIndex;
   let newlyBundledSources: Source[] = [];
@@ -722,7 +769,7 @@ export async function loadSkillIndex(
   const orphanedSkillCount = sanitizedSharedIndex.skills.filter(
     (skill) => removedIds.has(skill.source) && !sharedSourceIds.has(skill.source),
   ).length;
-  const sharedMergedIndex =
+  const sharedMergedIndex = applyBundledCuration(
     orphanedSkillCount === 0
       ? sanitizedSharedIndex
       : {
@@ -731,7 +778,9 @@ export async function loadSkillIndex(
             (skill) =>
               !removedIds.has(skill.source) || sharedSourceIds.has(skill.source),
           ),
-        };
+        },
+    bundledIndex,
+  );
   const sourcesToPublish = newlyBundledSources.filter(
     (source) => !sharedSourceIds.has(source.id) && !removedIds.has(source.id),
   );
@@ -1156,7 +1205,10 @@ export async function saveSkillIndex(
 ): Promise<void> {
   const runtimeIndex = normalizeSkillIndex(index, true);
   await persistLocalSkillIndex(context, index);
-  await syncSharedStoresFromSkillIndex(context, runtimeIndex, changes);
+  await syncSharedStoresFromSkillIndex(context, runtimeIndex, {
+    ...changes,
+    presetSourceIds: bundledSourceIds,
+  });
 }
 
 export const DEFAULT_BRANCH_NEGATIVE_CACHE_TTL_MS = 30_000;

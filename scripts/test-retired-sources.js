@@ -269,6 +269,36 @@ test("only an explicit removal deletes an entry", () => {
   );
 });
 
+test("a preset entry keeps the sibling's curation except a corrected value", () => {
+  const entry = (id, extra) => ({
+    id,
+    name: id,
+    url: `https://github.com/a/${id}`,
+    type: "official",
+    description: "",
+    ...extra,
+  });
+  const merged = manifestStore.mergeSourceEntriesForRewrite(
+    [
+      entry("oh-my-codex", { includePaths: ["skills"] }),
+      entry("composio-awesome", { scanner: "top-level-dirs" }),
+      entry("google-skills", { includePaths: ["skills/"] }),
+    ],
+    [
+      entry("oh-my-codex", { includePaths: ["plugins/oh-my-codex/"] }),
+      entry("composio-awesome", {}),
+      entry("google-skills", { includePaths: ["skills/", "plugins/"] }),
+    ],
+    {
+      presetIds: new Set(["oh-my-codex", "composio-awesome", "google-skills"]),
+    },
+  );
+
+  assert.deepStrictEqual(merged[0].includePaths, ["skills"]);
+  assert.strictEqual(merged[1].scanner, "top-level-dirs");
+  assert.deepStrictEqual(merged[2].includePaths, ["skills/", "plugins/"]);
+});
+
 test("the bundled index retires openai-codex and no longer ships it", () => {
   const bundled = JSON.parse(
     fs.readFileSync(
