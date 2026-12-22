@@ -257,6 +257,22 @@ test("bulk work stops only while the observed quota is nearly spent", () => {
   githubFetch.resetGitHubQuota();
   githubFetch.recordGitHubQuota("https://api.github.com/search/code", response(0), now);
   assert.strictEqual(githubFetch.getLowGitHubQuota(now), undefined);
+  githubFetch.recordGitHubQuota("https://api.github.com/repos/o/r", response(4000), now, true);
+  githubFetch.recordGitHubQuota("https://api.github.com/repos/o/r", response(1), now, false);
+  assert.strictEqual(
+    githubFetch.getLowGitHubQuota(now),
+    undefined,
+    "an anonymous fallback must not override the signed-in reading",
+  );
+});
+
+test("upstream names cannot put links into notifications", () => {
+  const text = notices.describeUnresolvedResource(
+    "demo",
+    { kind: "renamed", to: "[open](command:x)", via: "declaration", pathReused: false },
+    false,
+  );
+  assert.doesNotMatch(text, /\]\(command:/);
 });
 
 (async () => {

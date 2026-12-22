@@ -297,6 +297,7 @@ import {
   MAX_MISSING_CHECKS_PER_STARTUP,
   NOTICED_MISSING_RESOURCES_KEY,
   selectUnnoticedMissing,
+  toNoticeText,
 } from "./missingResourceNotices";
 import {
   findReassignment,
@@ -1779,11 +1780,13 @@ export async function activate(
     index: SkillIndex,
     sourceIds: Array<string | undefined>,
     reasonLabel?: string,
+    failures?: Map<string, unknown>,
   ): Promise<SkillIndex> {
     const refreshed = await refreshKnownSourceIndexes(
       index,
       sourceIds,
       reasonLabel,
+      failures,
     );
     await forgetRecoveredSourceFailures(index, refreshed);
     return refreshed;
@@ -1793,6 +1796,7 @@ export async function activate(
     index: SkillIndex,
     sourceIds: Array<string | undefined>,
     reasonLabel?: string,
+    failures?: Map<string, unknown>,
   ): Promise<SkillIndex> {
     const requestedIds = Array.from(
       new Set(sourceIds.filter(isKnownIndexedSourceId)),
@@ -1858,6 +1862,10 @@ export async function activate(
             increment: 100 / knownSourceIds.length,
           });
           try {
+            const quotaStop = getQuotaStopError();
+            if (quotaStop) {
+              throw quotaStop;
+            }
             nextIndex = await updateIndexFromSingleSource(
               context,
               nextIndex,
@@ -1870,6 +1878,13 @@ export async function activate(
               `[Resource Ninja] Failed to refresh source ${sourceId}:`,
               error,
             );
+            failures?.set(sourceId, error);
+            if (isGitHubResponseError(error) && error.kind === "rate-limit") {
+              for (const rest of knownSourceIds.slice(completed + 1)) {
+                failures?.set(rest, error);
+              }
+              break;
+            }
           }
           completed++;
         }
@@ -1916,23 +1931,39 @@ export async function activate(
     };
   }
 
-  /** A failed index refresh must not abort the reinstall that asked for it. */
+  /**
+   * A failed index refresh must not abort the reinstall that asked for it.
+   * `failures` receives every source that could not be refreshed.
+   */
   async function refreshIndexForRecovery(
     index: SkillIndex,
     sourceIds: Array<string | undefined>,
     reasonLabel?: string,
+    failures: Map<string, unknown> = new Map(),
   ): Promise<SkillIndex> {
+    let next = index;
     try {
-      return await refreshIndexForKnownSources(index, sourceIds, reasonLabel);
+      next = await refreshIndexForKnownSources(
+        index,
+        sourceIds,
+        reasonLabel,
+        failures,
+      );
     } catch (error) {
+      for (const id of sourceIds.filter(isKnownIndexedSourceId)) {
+        failures.set(id, error);
+      }
+    }
+    if (failures.size > 0) {
+      const [error] = failures.values();
       logger.warn("[Resource Ninja] Index refresh failed:", error);
       void vscode.window.showWarningMessage(
         isJapanese()
-          ? `インデックスを更新できませんでした: ${formatSourceUpdateFailureReason(error)}`
-          : `Could not update the index: ${formatSourceUpdateFailureReason(error)}`,
+          ? `インデックスを更新できませんでした（${failures.size} 件のソース）: ${formatSourceUpdateFailureReason(error)}`
+          : `Could not update the index (${failures.size} source(s)): ${formatSourceUpdateFailureReason(error)}`,
       );
-      return index;
     }
+    return next;
   }
 
   /** States what an index update cannot fix and proposes, never applies, a replacement. */
@@ -2094,7 +2125,7 @@ export async function activate(
       }
       if (updatable.length > 0) {
         const sourceIds = updatable.map((meta) => meta.source);
-        const names = updatable.map((meta) => meta.name);
+        const names = updatable.map((meta) => toNoticeText(meta.name));
         const listed = `${names.slice(0, 3).join(", ")}${names.length > 3 ? "..." : ""}`;
         const sourceSummary = getSourceRefreshSummary(index, sourceIds);
         const decision = await decideIndexRefreshRecovery({
@@ -2139,10 +2170,13 @@ export async function activate(
       logger.info(
         `[Resource Ninja] Held reassigned resources: ${reassigned.map((entry) => `${entry.name} -> ${entry.reassignedTo}`).join(", ")}`,
       );
+      const heldNames = reassigned
+        .map((entry) => toNoticeText(entry.name))
+        .join(", ");
       void vscode.window.showInformationMessage(
         isJapanese()
-          ? `改名・置き換えのため ${held.size} 件を保留しました: ${reassigned.map((entry) => entry.name).join(", ")}`
-          : `Held ${held.size} renamed or replaced item(s): ${reassigned.map((entry) => entry.name).join(", ")}`,
+          ? `改名・置き換えのため ${held.size} 件を保留しました: ${heldNames}`
+          : `Held ${held.size} renamed or replaced item(s): ${heldNames}`,
       );
     }
     return { index, held };
@@ -2200,7 +2234,7 @@ export async function activate(
       return;
     }
 
-    const names = updatable.map((meta) => meta.name);
+    const names = updatable.map((meta) => toNoticeText(meta.name));
     const listed = `${names.slice(0, 3).join(", ")}${names.length > 3 ? "..." : ""}`;
     const updateIndexAction = isJapanese()
       ? "インデックスを更新"
@@ -2214,6 +2248,7 @@ export async function activate(
     if (action !== updateIndexAction) {
       return;
     }
+    const failures = new Map<string, unknown>();
     const refreshed = await runExclusiveSourceUpdate(() =>
       refreshIndexForRecovery(
         skillIndex ?? index,
@@ -2221,6 +2256,7 @@ export async function activate(
         isJapanese()
           ? "見つからないインストール済みリソース"
           : "missing installed resources",
+        failures,
       ),
     );
     if (!refreshed) {
@@ -2229,11 +2265,16 @@ export async function activate(
     }
     skillIndex = refreshed;
     browseProvider.refresh();
+    // A source that failed to refresh says nothing about its resources.
     const stillMissing = updatable.filter(
-      (meta) => !findIndexedSkillForInstalledMeta(refreshed, meta),
+      (meta) =>
+        !failures.has(meta.source ?? "") &&
+        !findIndexedSkillForInstalledMeta(refreshed, meta),
     );
     if (stillMissing.length > 0) {
-      const missingNames = stillMissing.map((meta) => meta.name).join(", ");
+      const missingNames = stillMissing
+        .map((meta) => toNoticeText(meta.name))
+        .join(", ");
       void vscode.window.showInformationMessage(
         isJapanese()
           ? `更新後もインデックスにありません。上流で削除・改名された可能性があります: ${missingNames}`

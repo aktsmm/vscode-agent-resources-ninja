@@ -33,20 +33,31 @@ const GITHUB_TOKEN_FALLBACK_MAX_ATTEMPTS = 4;
 
 const QUOTA_OBSERVATION_TTL_MS = 5 * 60 * 1000;
 
-/** REST quota last reported for the credential in use. */
-let observedQuota:
-  | { remaining: number; limit: number; resetAt?: number; at: number }
-  | undefined;
+interface QuotaReading {
+  remaining: number;
+  limit: number;
+  resetAt?: number;
+  at: number;
+}
 
-/** A changed credential has its own quota, so the old reading is dropped. */
+/**
+ * REST quota last reported per kind of request. An anonymous fallback for one
+ * organization must not override the reading for the signed-in credential.
+ */
+let authenticatedQuota: QuotaReading | undefined;
+let anonymousQuota: QuotaReading | undefined;
+
+/** A changed credential has its own quota, so the old readings are dropped. */
 export function resetGitHubQuota(): void {
-  observedQuota = undefined;
+  authenticatedQuota = undefined;
+  anonymousQuota = undefined;
 }
 
 export function recordGitHubQuota(
   url: string,
   response: Pick<Response, "headers">,
   now: number = Date.now(),
+  authenticated: boolean = false,
 ): void {
   // Search has a separate, much smaller window that bulk work does not use.
   if (
@@ -66,12 +77,17 @@ export function recordGitHubQuota(
     return;
   }
   const reset = read("x-ratelimit-reset");
-  observedQuota = {
+  const reading: QuotaReading = {
     remaining,
     limit,
     resetAt: reset ? reset * 1000 : undefined,
     at: now,
   };
+  if (authenticated) {
+    authenticatedQuota = reading;
+  } else {
+    anonymousQuota = reading;
+  }
 }
 
 /**
@@ -82,11 +98,17 @@ export function recordGitHubQuota(
 export function getLowGitHubQuota(
   now: number = Date.now(),
 ): { resetAt?: string } | undefined {
-  const quota = observedQuota;
+  const isCurrent = (reading: QuotaReading | undefined): boolean =>
+    !!reading &&
+    now - reading.at <= QUOTA_OBSERVATION_TTL_MS &&
+    (reading.resetAt === undefined || reading.resetAt > now);
+  const quota = isCurrent(authenticatedQuota)
+    ? authenticatedQuota
+    : isCurrent(anonymousQuota)
+      ? anonymousQuota
+      : undefined;
   if (
     !quota ||
-    now - quota.at > QUOTA_OBSERVATION_TTL_MS ||
-    (quota.resetAt !== undefined && quota.resetAt <= now) ||
     quota.remaining > Math.max(10, Math.floor(quota.limit * 0.01))
   ) {
     return undefined;
@@ -125,7 +147,12 @@ export async function fetchGitHubWithTimeout(
 
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
-    recordGitHubQuota(url, response);
+    recordGitHubQuota(
+      url,
+      response,
+      Date.now(),
+      new Headers(init?.headers).has("authorization"),
+    );
     return response;
   } catch (error) {
     if (timedOut) {

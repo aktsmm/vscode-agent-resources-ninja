@@ -596,8 +596,10 @@ class SkillInstallTool implements vscode.LanguageModelTool<InstallToolInput> {
     } catch (error) {
       logger.warn("[Resource Ninja] Could not resolve the install target:", error);
     }
-    const name = skill?.name || requested;
-    const origin = skill ? ` (${skill.source}: ${skill.path})` : "";
+    const name = (skill?.name || requested).replace(/[[\]]/g, "");
+    const origin = skill
+      ? ` (${skill.source}: ${skill.path.replace(/[[\]]/g, "")})`
+      : "";
     const overwrite =
       options.input.overwrite === true
         ? localizeMcpText(

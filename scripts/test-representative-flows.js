@@ -427,7 +427,7 @@ test("reinstall updates only affected known sources when index entries are missi
   );
   assert.match(
     extensionSource,
-    /async function refreshIndexForRecovery\([\s\S]*?refreshIndexForKnownSources\(index, sourceIds, reasonLabel\)/,
+    /async function refreshIndexForRecovery\([\s\S]*?refreshIndexForKnownSources\(\s*index,\s*sourceIds,\s*reasonLabel,\s*failures,?\s*\)/,
     "a failed recovery refresh is reported instead of aborting the reinstall",
   );
   assert.match(

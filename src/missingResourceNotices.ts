@@ -59,21 +59,37 @@ export function isUnresolvableStatus(status: UpstreamStatus): boolean {
   return status.kind === "renamed" || status.kind === "removed";
 }
 
+/**
+ * Names and paths from third-party repositories go into notifications, which
+ * render `[label](command:...)` links, so link and control syntax is removed.
+ */
+export function toNoticeText(value: string): string {
+  return Array.from(value.slice(0, 200), (character) => {
+    const code = character.charCodeAt(0);
+    if (character === "[" || character === "]") {
+      return "";
+    }
+    return code < 32 || code === 127 ? " " : character;
+  }).join("");
+}
+
 export function describeUnresolvedResource(
   name: string,
   status: UpstreamStatus | "unregistered",
   ja: boolean,
 ): string {
+  const label = toNoticeText(name);
   if (status === "unregistered") {
-    return ja ? `${name}（ソース未登録）` : `${name} (source not registered)`;
+    return ja ? `${label}（ソース未登録）` : `${label} (source not registered)`;
   }
   if (status.kind === "renamed") {
+    const to = toNoticeText(status.to);
     return ja
-      ? `${name}（${status.to} に改名${status.pathReused ? "、元の場所は別の内容" : ""}）`
-      : `${name} (renamed to ${status.to}${status.pathReused ? "; the old path now holds something else" : ""})`;
+      ? `${label}（${to} に改名${status.pathReused ? "、元の場所は別の内容" : ""}）`
+      : `${label} (renamed to ${to}${status.pathReused ? "; the old path now holds something else" : ""})`;
   }
   if (status.kind === "removed") {
-    return ja ? `${name}（上流で削除）` : `${name} (removed upstream)`;
+    return ja ? `${label}（上流で削除）` : `${label} (removed upstream)`;
   }
-  return name;
+  return label;
 }
