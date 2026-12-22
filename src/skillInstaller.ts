@@ -1145,7 +1145,7 @@ function getResourceInstallRootUri(targetUri: vscode.Uri): vscode.Uri {
  * ここに含まれない絶対パスは、削除対象の親を root にすると必ず通ってしまうため
  * 拒否する。
  */
-function getUninstallAllowedRootUris(
+export function getUninstallAllowedRootUris(
   workspaceUri: vscode.Uri,
   config: vscode.WorkspaceConfiguration,
 ): vscode.Uri[] {

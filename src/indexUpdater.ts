@@ -2047,6 +2047,8 @@ export interface SourceIndexUpdateAllResult {
   succeeded: Source[];
   failures: Array<{ entry: Source; error: unknown }>;
   skipped: Source[];
+  /** Left unchanged without a failure: an empty result or an unsupported scanner. */
+  unchanged?: Source[];
   /** The user cancelled before every source was scanned. */
   cancelled?: boolean;
 }
@@ -2156,6 +2158,7 @@ export async function updateIndexFromSourcesWithResult(
   const succeeded: Source[] = [];
   const failures: Array<{ entry: Source; error: unknown }> = [];
   let skipped: Source[] = [];
+  const unchanged: Source[] = [];
 
   const sharedIndex = await readSharedResourceIndex();
   const scanOrder = options?.sourceIds
@@ -2210,6 +2213,7 @@ export async function updateIndexFromSourcesWithResult(
           `[Resource Ninja] Skipping ${source.id}: scanner "${source.foreignScanner}" is implemented by another shared-store writer.`,
         );
         preserveExistingSource(source);
+        unchanged.push(source);
         continue;
       }
 
@@ -2282,6 +2286,7 @@ export async function updateIndexFromSourcesWithResult(
           `[Resource Ninja] Kept the existing index for ${source.id}: the scan succeeded but returned no resources.`,
         );
         preserveExistingSource(source);
+        unchanged.push(source);
         scannedSourcesById.set(source.id, result.source);
         scannedSourceIds.push(source.id);
         succeeded.push(source);
@@ -2351,7 +2356,14 @@ export async function updateIndexFromSourcesWithResult(
     indexedAt,
   );
 
-  return { index: savedIndex, succeeded, failures, skipped, cancelled };
+  return {
+    index: savedIndex,
+    succeeded,
+    failures,
+    skipped,
+    unchanged,
+    cancelled,
+  };
 }
 
 /**
@@ -2542,7 +2554,7 @@ export async function addSource(
     /** Checked before saving, so a cancelled add changes nothing. */
     isCancelled?: () => boolean;
   },
-): Promise<{ index: SkillIndex; addedSkills: number }> {
+): Promise<{ index: SkillIndex; addedSkills: number; unsupported?: boolean }> {
   assertMutableIndexShape(currentIndex, "add source");
   resetGitHubCredentialBlocklist();
   // repoUrlが文字列かどうか検証
@@ -2556,7 +2568,7 @@ export async function addSource(
     (s) => normalizeGitHubRepoUrl(s.url) === normalizedRepoUrl,
   );
   if (knownSource && hasForeignScanner(knownSource)) {
-    return { index: currentIndex, addedSkills: 0 };
+    return { index: currentIndex, addedSkills: 0, unsupported: true };
   }
 
   const token = await getGitHubToken();
@@ -2585,7 +2597,7 @@ export async function addSource(
     existingSourceIndex >= 0 &&
     hasForeignScanner(latestIndex.sources[existingSourceIndex])
   ) {
-    return { index: latestIndex, addedSkills: 0 };
+    return { index: latestIndex, addedSkills: 0, unsupported: true };
   }
 
   let updatedSources: Source[];

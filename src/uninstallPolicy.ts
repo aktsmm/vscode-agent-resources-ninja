@@ -1,6 +1,7 @@
 // アンインストールの確認を出すかどうかを決める。
 // 設定値・状態・文言は姉妹拡張 Agent Skills Ninja と同じにする。
 
+import * as path from "path";
 import * as vscode from "vscode";
 import {
   matchesGitBlob,
@@ -97,7 +98,11 @@ export interface UninstallPrompt {
  * 名前を示す。ごみ箱が使えないときは完全削除になることを伝える。
  */
 export function getUninstallPrompt(
-  items: ReadonlyArray<{ name: string; safety: UninstallSafety }>,
+  items: ReadonlyArray<{
+    name: string;
+    safety: UninstallSafety;
+    nested?: readonly string[];
+  }>,
   trashAvailable: boolean,
   isJa: boolean,
 ): UninstallPrompt {
@@ -109,12 +114,24 @@ export function getUninstallPrompt(
     .join(", ");
   const rest = lost.length - MAX_LISTED_NAMES;
   const more = rest > 0 ? (isJa ? ` ほか ${rest} 件` : ` and ${rest} more`) : "";
+  const nested = items
+    .flatMap((item) =>
+      (item.nested ?? []).map((child) => `${item.name}/${child}`),
+    )
+    .join(", ");
   const detail = [
     ...(!single && lost.length > 0
       ? [
           isJa
             ? `入れ直せないか、元に戻らない可能性があるもの: ${listed}${more}`
             : `These cannot be restored by reinstalling, or may not be: ${listed}${more}`,
+        ]
+      : []),
+    ...(nested
+      ? [
+          isJa
+            ? `一緒にアンインストールされる内側のスキル: ${nested}`
+            : `Nested skills that are uninstalled too: ${nested}`,
         ]
       : []),
     ...(trashAvailable
@@ -170,6 +187,55 @@ export function getUninstallPrompt(
         }
       : {}),
   };
+}
+
+/**
+ * フォルダを消すと一緒に消える、独立したメタを持つ内側のスキルと管理ルート。
+ * フォルダ自体が管理ルートの場合は "." を含める。
+ */
+export async function listNestedInstalls(
+  target: vscode.Uri,
+  managedRootFsPaths: readonly string[],
+  includeMetadata: boolean,
+): Promise<string[]> {
+  const found = new Set<string>();
+  for (const root of managedRootFsPaths) {
+    const relative = path.relative(target.fsPath, root);
+    if (
+      relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative)
+    ) {
+      found.add(relative.replace(/\\/g, "/") || ".");
+    }
+  }
+  let seen = 0;
+  const visit = async (directory: vscode.Uri, prefix: string) => {
+    let entries: [string, vscode.FileType][];
+    try {
+      entries = await vscode.workspace.fs.readDirectory(directory);
+    } catch {
+      return;
+    }
+    for (const [name, type] of entries) {
+      if (++seen > MAX_COMPARED_FILES) {
+        return;
+      }
+      // リンクの先は消えないのでたどらない
+      if (type === vscode.FileType.Directory) {
+        await visit(
+          vscode.Uri.joinPath(directory, name),
+          prefix ? `${prefix}/${name}` : name,
+        );
+      } else if (prefix && name === ".skill-meta.json") {
+        found.add(prefix);
+      }
+    }
+  };
+  if (includeMetadata) {
+    await visit(target, "");
+  }
+  return [...found];
 }
 
 /** 改行コードと BOM だけの違いは編集とみなさない。 */

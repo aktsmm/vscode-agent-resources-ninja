@@ -642,6 +642,11 @@ async function testForeignScannerIsNotExecutedOrStamped() {
   assert.strictEqual(bulk.index.lastScannedAt, currentIndex.lastScannedAt);
   assert.deepStrictEqual(bulk.index.sources, currentIndex.sources);
   assert.deepStrictEqual(bulk.index.skills, currentIndex.skills);
+  assert.deepStrictEqual(
+    bulk.unchanged.map((source) => source.id),
+    ["foreign-source"],
+    "a source that was not scanned is named to the user",
+  );
 
   const single = await moduleExports.updateIndexFromSingleSource(
     { globalStorageUri: { fsPath: path.join("D:", "tmp", "storage") } },

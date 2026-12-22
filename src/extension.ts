@@ -71,6 +71,7 @@ import {
   stripSkillMetaLocalPaths,
   releaseCodexInstructionsLinkForRemovedFile,
   readJsonObject,
+  getUninstallAllowedRootUris,
 } from "./skillInstaller";
 import {
   HARNESS_INSTALL_SCOPES,
@@ -150,6 +151,7 @@ import {
   showAuthHelp,
   getGitHubAuthSourceLabel,
   fetchGitHubTextContent,
+  hasForeignScanner,
 } from "./indexUpdater";
 import { createOneShotGitHubAuthRetry } from "./authRecovery";
 import { messages, isJapanese } from "./i18n";
@@ -340,6 +342,7 @@ import {
   detectLocalEdits,
   getUninstallConfirmationMode,
   getUninstallPrompt,
+  listNestedInstalls,
   needsUninstallConfirmation,
   type UninstallSafety,
 } from "./uninstallPolicy";
@@ -683,6 +686,12 @@ function formatRateLimitResumeProgress(sourceCount: number): string {
   return isJapanese()
     ? `レート制限後の再開中: ${sourceCount} 件のソース`
     : `Resuming after the rate limit: ${sourceCount} source(s)`;
+}
+
+function formatUnsupportedSourceNotice(name: string): string {
+  return isJapanese()
+    ? `「${name}」は未対応の走査方式のため更新していません`
+    : `"${name}" uses a scanner this extension does not support, so it was not updated`;
 }
 
 function formatSourceUpdateBusyNotice(): string {
@@ -8458,6 +8467,51 @@ export async function activate(
     };
   }
 
+  /**
+   * Folders that other installs live in: managed roots, and nested skills with
+   * their own metadata. Removing such a folder removes those too.
+   */
+  async function findNestedInstalls(
+    candidates: ReadonlyArray<UninstallCandidate>,
+    wsFolder: vscode.WorkspaceFolder,
+  ): Promise<Map<UninstallCandidate, string[]>> {
+    const config = vscode.workspace.getConfiguration("resourceNinja");
+    const roots = getUninstallAllowedRootUris(wsFolder.uri, config).map(
+      (root) => root.fsPath,
+    );
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      roots.push(
+        ...getConfiguredWorkspaceResourceRoots(folder.uri, config).map(
+          (root) => root.rootUri.fsPath,
+        ),
+      );
+      if (
+        folder.uri.scheme === "file" &&
+        getConfiguredAutoDetectWorkspaceSkillRoots(config)
+      ) {
+        roots.push(
+          ...(await findAutoDetectedSkillRoots(folder.uri.fsPath, roots)),
+        );
+      }
+    }
+    const nested = new Map<UninstallCandidate, string[]>();
+    for (const candidate of candidates) {
+      if (!candidate.isDirectory) {
+        continue;
+      }
+      const found = await listNestedInstalls(
+        vscode.Uri.file(candidate.targetFsPath),
+        roots,
+        // A plugin's own resources are part of it, not separate installs.
+        candidate.kind !== "plugin",
+      );
+      if (found.length > 0) {
+        nested.set(candidate, found);
+      }
+    }
+    return nested;
+  }
+
   async function runUninstall(candidates: UninstallCandidate[]): Promise<void> {
     const wsFolder = vscode.workspace.workspaceFolders?.[0];
     if (!wsFolder) {
@@ -8521,7 +8575,19 @@ export async function activate(
             ),
           );
         }
-        return results;
+        const nested = await findNestedInstalls(targets, wsFolder);
+        return results.map((entry) => {
+          const inside = nested.get(entry.candidate);
+          return {
+            ...entry,
+            nested: inside,
+            // Reinstalling the outer folder does not bring these back.
+            safety:
+              inside && entry.safety === "reinstallable"
+                ? ("unverified" as const)
+                : entry.safety,
+          };
+        });
       },
     );
 
@@ -8537,6 +8603,7 @@ export async function activate(
         checked.map((entry) => ({
           name: entry.candidate.name,
           safety: entry.safety,
+          nested: entry.nested,
         })),
         trashAvailable,
         ja,
@@ -8665,8 +8732,38 @@ export async function activate(
     }
   }
 
+  /** Identifies what is at the reinstall target now; undefined when nothing is. */
+  async function readInstallStamp(
+    candidate: UninstallCandidate,
+  ): Promise<string | undefined> {
+    let stat: vscode.FileStat;
+    try {
+      stat = await vscode.workspace.fs.stat(
+        vscode.Uri.file(candidate.targetFsPath),
+      );
+    } catch {
+      return undefined;
+    }
+    let meta = "";
+    try {
+      meta = Buffer.from(
+        await vscode.workspace.fs.readFile(
+          vscode.Uri.file(
+            getResourceMetadataPath(candidate.fullPath, candidate.kind),
+          ),
+        ),
+      ).toString("utf8");
+    } catch {
+      // Sidecar metadata is optional.
+    }
+    return `${stat.ctime}:${stat.mtime}:${meta}`;
+  }
+
   /** The "Reinstall" button of the uninstall notification. */
-  async function reinstallRemoved(plans: ReinstallPlan[]): Promise<void> {
+  async function reinstallRemoved(
+    plans: ReinstallPlan[],
+    leftovers = new Map<ReinstallPlan, string>(),
+  ): Promise<void> {
     const wsFolder = vscode.workspace.workspaceFolders?.[0];
     if (
       !wsFolder ||
@@ -8696,6 +8793,7 @@ export async function activate(
       return;
     }
     const failedNames: string[] = [];
+    const kept: ReinstallPlan[] = [];
     const pluginUris: vscode.Uri[] = [];
     await vscode.window.withProgress(
       {
@@ -8709,6 +8807,13 @@ export async function activate(
             increment: 100 / plans.length,
           });
           try {
+            // 通知を押すまでに入れ直されていたら、そのコピーを上書きしない。
+            // 失敗した試行が残したもの（変化なし）は、再試行で上書きする
+            const present = await readInstallStamp(plan.candidate);
+            if (present !== undefined && present !== leftovers.get(plan)) {
+              kept.push(plan);
+              continue;
+            }
             const result = await installSkill(plan.skill, wsFolder.uri, context, {
               ...plan.options,
               suppressRecoveryPrompt: true,
@@ -8726,6 +8831,10 @@ export async function activate(
               error,
             );
             failedNames.push(plan.candidate.name);
+            const left = await readInstallStamp(plan.candidate);
+            if (left !== undefined) {
+              leftovers.set(plan, left);
+            }
           }
         }
       },
@@ -8735,6 +8844,13 @@ export async function activate(
       wsFolder,
       plans.some((plan) => plan.candidate.kind === "skill"),
     );
+    if (kept.length > 0) {
+      vscode.window.showWarningMessage(
+        ja
+          ? `同じ場所に別のコピーがあるため、再インストールしませんでした: ${kept.map((plan) => plan.candidate.name).join(", ")}`
+          : `Not reinstalled because a newer copy is already there: ${kept.map((plan) => plan.candidate.name).join(", ")}`,
+      );
+    }
     if (failedNames.length > 0) {
       // ごみ箱がない環境では完全に削除しているので、復元の案内は出さない
       const recovery = vscode.env.remoteName
@@ -8749,18 +8865,23 @@ export async function activate(
         () =>
           reinstallRemoved(
             plans.filter((plan) => failedNames.includes(plan.candidate.name)),
+            leftovers,
           ),
       );
       return;
     }
+    const reinstalled = plans.filter((plan) => !kept.includes(plan));
+    if (reinstalled.length === 0) {
+      return;
+    }
     vscode.window.showInformationMessage(
-      plans.length === 1
+      reinstalled.length === 1
         ? ja
-          ? `「${plans[0].candidate.name}」を再インストールしました`
-          : `Reinstalled "${plans[0].candidate.name}"`
+          ? `「${reinstalled[0].candidate.name}」を再インストールしました`
+          : `Reinstalled "${reinstalled[0].candidate.name}"`
         : ja
-          ? `${plans.length} 件を再インストールしました`
-          : `Reinstalled ${plans.length} items`,
+          ? `${reinstalled.length} 件を再インストールしました`
+          : `Reinstalled ${reinstalled.length} items`,
     );
   }
 
@@ -11231,6 +11352,19 @@ export async function activate(
         );
         return changes ? `${message} ${changes}` : message;
       };
+      // 失敗ではないが更新されなかったソースは名前を示す
+      const withUnchanged = (
+        message: string,
+        unchanged: readonly Source[] | undefined,
+      ): string => {
+        if (!unchanged?.length) {
+          return message;
+        }
+        const names = unchanged.map(getSourceUpdateDisplayName).join(", ");
+        return isJapanese()
+          ? `${message} 更新していないソース（0 件の結果か未対応の走査方式）: ${names}`
+          : `${message} Not updated (empty result or unsupported scanner): ${names}`;
+      };
       const totalSources = skillIndex.sources.length;
       const initialSourceIds = skillIndex.sources.map((source) => source.id);
       const retryAfterAuthRecovery = createOneShotGitHubAuthRetry();
@@ -11303,7 +11437,10 @@ export async function activate(
           );
         } else if (updateResult.failures.length === 0) {
           void vscode.window.showInformationMessage(
-            withChanges(messages.indexUpdated(oldCount, newCount, diffText)),
+            withUnchanged(
+              withChanges(messages.indexUpdated(oldCount, newCount, diffText)),
+              updateResult.unchanged,
+            ),
           );
         } else {
           const firstFailure = updateResult.failures[0];
@@ -11323,21 +11460,26 @@ export async function activate(
               ].filter(Boolean)
             : [];
           const action = await vscode.window.showWarningMessage(
-            withChanges(
-              [
-                messages.staleSourceIndexPartialFailed(
-                  updateResult.succeeded.length,
-                  updateResult.failures.length,
-                  totalSources,
-                  updateResult.failures
-                    .slice(0, 3)
-                    .map((failure) => getSourceUpdateDisplayName(failure.entry))
-                    .join(", "),
-                  formatSourceUpdateFailureReason(firstFailure.error),
-                  updateResult.skipped.length,
-                ),
-                ...extraLines,
-              ].join(" "),
+            withUnchanged(
+              withChanges(
+                [
+                  messages.staleSourceIndexPartialFailed(
+                    updateResult.succeeded.length,
+                    updateResult.failures.length,
+                    totalSources,
+                    updateResult.failures
+                      .slice(0, 3)
+                      .map((failure) =>
+                        getSourceUpdateDisplayName(failure.entry),
+                      )
+                      .join(", "),
+                    formatSourceUpdateFailureReason(firstFailure.error),
+                    updateResult.skipped.length,
+                  ),
+                  ...extraLines,
+                ].join(" "),
+              ),
+              updateResult.unchanged,
             ),
             ...actions,
           );
@@ -11469,6 +11611,18 @@ export async function activate(
 
       if (!skillIndex) {
         skillIndex = await loadSkillIndex(context);
+      }
+
+      const indexedSource = getIndexSources(skillIndex).find(
+        (source) => source.id === sourceId,
+      );
+      if (indexedSource && hasForeignScanner(indexedSource)) {
+        vscode.window.showInformationMessage(
+          formatUnsupportedSourceNotice(
+            getSourceUpdateDisplayName(indexedSource),
+          ),
+        );
+        return;
       }
 
       const oldResources = getIndexResources(skillIndex)
@@ -11676,7 +11830,9 @@ export async function activate(
 
         skillIndex = result.index;
         vscode.window.showInformationMessage(
-          messages.sourceAdded(result.addedSkills),
+          result.unsupported
+            ? formatUnsupportedSourceNotice(repoUrl!)
+            : messages.sourceAdded(result.addedSkills),
         );
         // 更新されたインデックスを直接設定
         browseProvider.setIndex(skillIndex);

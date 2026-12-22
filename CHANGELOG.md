@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Packaging Fails on Type Errors / 型エラーがあるとパッケージできない** - `vscode:prepublish` now runs the type check and lint, and CI runs on pull requests / `vscode:prepublish` で型検査と lint を実行し、PR では CI を実行します。
 
+- **Uninstall Keeps Other Skills in View / 他のスキルを巻き込むアンインストールを明示** - A folder that holds other installed skills, or is itself a skills folder (a `SKILL.md` directly in it), names them in the confirmation, and **Reinstall** no longer overwrites a copy installed again in the meantime / 中に別のインストール済みスキルがあるフォルダや、直下に `SKILL.md` があってスキル置き場そのものになっているフォルダは、確認で内側を示します。通知の **再インストール** は、その間に入れ直されたコピーを上書きしません。
+
+- **Sources Left Unchanged Are Named / 更新されなかったソースを表示** - A manual index update lists sources kept because the scan returned nothing or their scanner is not supported, instead of reporting them as updated / 手動のインデックス更新は、走査結果が 0 件で保持したソースや未対応の走査方式のソースを名前で示し、更新済みとして扱いません。
+
 ## [0.2.76] - 2026-12-02
 
 ### Fixed

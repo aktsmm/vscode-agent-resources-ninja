@@ -86,6 +86,7 @@ async function main() {
     getUninstallPrompt,
     detectLocalEdits,
     getUninstallConfirmationMode,
+    listNestedInstalls,
   } = policy;
 
   assert.equal(getUninstallConfirmationMode("bogus"), "auto");
@@ -195,9 +196,31 @@ async function main() {
       });
     assert.equal(await single(blobSha("body\n")), "clean");
     assert.equal(await single(blobSha("other")), "edited");
+
+    // Deleting a folder also deletes installs and managed roots inside it.
+    const outer = path.join(root, "outer");
+    await fs.promises.mkdir(path.join(outer, "inner"), { recursive: true });
+    await fs.promises.mkdir(path.join(outer, "plain"), { recursive: true });
+    await fs.promises.writeFile(path.join(outer, ".skill-meta.json"), "{}");
+    await fs.promises.writeFile(path.join(outer, "inner", ".skill-meta.json"), "{}");
+    const target = vscode.Uri.file(outer);
+    assert.deepEqual(await listNestedInstalls(target, [root], true), ["inner"]);
+    assert.deepEqual(
+      await listNestedInstalls(target, [outer, path.join(outer, "plain")], false),
+      [".", "plain"],
+      "a folder that is itself a managed root is reported",
+    );
   } finally {
     await fs.promises.rm(root, { recursive: true, force: true });
   }
+  assert.match(
+    getUninstallPrompt(
+      [{ name: "a", safety: "unverified", nested: ["inner"] }],
+      true,
+      true,
+    ).detail,
+    /一緒にアンインストールされる内側のスキル: a\/inner/,
+  );
 
   // Both installed views offer multi-select and the bulk uninstall menu.
   const manifest = JSON.parse(
@@ -221,6 +244,11 @@ async function main() {
   assert.match(extension, /entry\.candidate\.remove\(!trashAvailable\)/);
   // A custom "When to Use" lives only in the sidecar, so reinstalling would lose it.
   assert.match(extension, /unsaved \|\| meta\.customWhenToUse\s*\?\s*"edited"/);
+  // The toast must not reinstall over a copy that appeared after the uninstall,
+  // while Retry still overwrites what its own failed attempt left behind.
+  assert.match(extension, /present !== leftovers\.get\(plan\)/);
+  assert.match(extension, /leftovers\.set\(plan, left\)/);
+  assert.match(extension, /failedNames\.includes\(plan\.candidate\.name\)\),\s*leftovers,/);
   console.log("PASS uninstall confirmation and local edit detection");
 }
 
