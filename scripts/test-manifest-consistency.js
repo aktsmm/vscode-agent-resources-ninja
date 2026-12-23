@@ -1450,7 +1450,7 @@ test("plugin location registration setting is wired through manifest and code", 
   );
   assert.match(
     extensionSource,
-    /if \(choice !== registerAction\) \{\s*return;\s*\}\s*\}\s*try \{[\s\S]*?getConfiguration\("chat"\);\s*const merged = mergePluginLocations\(/,
+    /const register = async \(\) => \{\s*try \{[\s\S]*?getConfiguration\("chat"\);\s*const merged = mergePluginLocations\([\s\S]*?if \(choice === registerAction\) \{\s*await register\(\);/,
     "The setting must be re-read after the prompt so user think time cannot discard a concurrent change",
   );
   assert.match(

@@ -34,6 +34,7 @@ import {
 } from "./customizationPaths";
 import { isGitHubResponseError } from "./githubResponse";
 import { encodeGitHubPathForUrl, encodeGitRefForPath } from "./gitHubRefSafety";
+import { isGeneratedLocalPath } from "./localContent";
 
 const execFileAsync = promisify(execFile);
 const MAX_ENTRIES = 10000;
@@ -766,7 +767,7 @@ function diff(
   const expectedDirectories = upstreamDirectories(expectedFiles);
   const result: WorkspaceSkillLocalChange[] = [];
   for (const [name, entry] of snapshotValue.entries) {
-    if (isInside(name, carried)) { continue; }
+    if (isInside(name, carried) || isGeneratedLocalPath(name)) { continue; }
     if (entry.type === "directory") {
       if (!expectedDirectories.has(name)) {
         result.push({ path: `${name}/`, kind: "added" });
@@ -1510,6 +1511,7 @@ async function listPreviewFiles(
     const local = state.baseline.entries.get(name);
     const staged = state.staged.entries.get(name);
     if (local?.type !== "file" && staged?.type !== "file") { continue; }
+    if (staged?.type !== "file" && isGeneratedLocalPath(name)) { continue; }
     const item: WorkspaceSkillPreviewFile = {
       path: name, local: local?.type === "file", staged: staged?.type === "file",
     };

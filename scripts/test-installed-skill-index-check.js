@@ -50,7 +50,7 @@ test("indexed install lookup does not replace a recorded path by name", () => {
   );
   assert.match(
     extensionSource,
-    /const skill = findIndexedSkillForInstalledMeta\(\s*recoveredIndex,\s*item\.meta,\s*\);/,
+    /const skill = findIndexedSkillForInstalledMeta\(index, meta\);[\s\S]*?runOne: \(meta, index\) => reinstallSkillForBulk\(meta, index, wsFolder\),\s*interactive: true,/,
     "multiple reinstall must use the same path identity check",
   );
   const singleReinstall = extensionSource.slice(

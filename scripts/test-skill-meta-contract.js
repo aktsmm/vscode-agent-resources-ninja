@@ -45,15 +45,20 @@ function test(name, fn) {
 }
 
 test("batch skill reinstall never reports local-only skills as not-found", () => {
-  const uses = extensionSource.match(/isLocalInstalledSkillMeta\(/g) || [];
-  assert.ok(
-    uses.length >= 3,
-    "update-all skip, cancel filter and QuickPick filter must all classify local-only skills",
+  assert.match(
+    extensionSource,
+    /hasNothingToDo: \(meta, index\) =>\s*!findIndexedSkillForInstalledMeta\(index, meta\) &&\s*isLocalInstalledSkillMeta\(meta\)/,
+    "the index lookup must run before a skill is treated as local-only",
   );
   assert.match(
     extensionSource,
-    /if \(!skill && isLocalInstalledSkillMeta\(meta\)\)/,
-    "the index lookup must run before a skill is treated as local-only",
+    /unstarted: \(item, kind\) =>\s*request\.hasNothingToDo\?\.\(item, index\)\s*\? undefined/,
+    "local-only skills are not counted when a run stops early",
+  );
+  assert.match(
+    extensionSource,
+    /!isLocalInstalledSkillMeta\(meta\) \|\|/,
+    "the picker must not offer local-only skills",
   );
 });
 

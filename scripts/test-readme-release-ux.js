@@ -309,7 +309,7 @@ test("README MCP config safety copy explains explicit merge choice", () => {
 test("README documents browse double-click install and reinstall behavior", () => {
   assert.match(
     readme,
-    /double-click keeps the same row action as the inline button: uninstalled rows install, already-installed remote rows reinstall/,
+    /double-click installs an uninstalled row and opens \(or previews\) an installed one/,
   );
   assert.match(
     readme,
@@ -317,11 +317,7 @@ test("README documents browse double-click install and reinstall behavior", () =
   );
   assert.match(
     readmeJa,
-    /ダブルクリックの動作は行の inline action に合わせています/,
-  );
-  assert.match(
-    readmeJa,
-    /未インストール行は install、インストール済みの remote 行は.*reinstall/,
+    /未インストール行のダブルクリックはインストール、インストール済みの行は開く/,
   );
   assert.match(
     readmeJa,

@@ -250,6 +250,7 @@ import {
   isDeletableWithin,
   isRealPathStrictlyInside,
   isOpenDocumentWithin,
+  isSkillPathBusy,
   setSkillInstallGuard,
 } from "./pathSafety";
 import {
@@ -266,8 +267,19 @@ import {
   ReinstallTask,
   retryReinstallBatch,
   runReinstallTask,
+  classifyReinstallFailure,
 } from "./reinstallRecovery";
-import { holdInstalledCopy } from "./reinstallHold";
+import {
+  findUnrestoredHolds,
+  holdInstalledCopy,
+  isBeingReplaced,
+} from "./reinstallHold";
+import {
+  createBulkGate,
+  planBulkReinstall,
+  runBulkItems,
+  type BulkEditState,
+} from "./bulkReinstall";
 import {
   getPluginLocationsToRegister,
   mergePluginLocations,
@@ -780,6 +792,49 @@ function getInstalledResourceTargets(kind: ResourceKind, fullPath: string) {
   return { targetUri, isDirectoryTarget, pluginRootFsPath, targets };
 }
 
+/** Copies a reinstall could not put back stay on disk; say so once. */
+async function reportUnrestoredCopies(
+  context: vscode.ExtensionContext,
+): Promise<void> {
+  const holds = await findUnrestoredHolds(
+    vscode.Uri.joinPath(context.globalStorageUri, "reinstall-hold"),
+  );
+  const key = "resourceNinja.reportedReinstallHolds";
+  const reported = context.globalState.get<string[]>(key, []);
+  const fresh = holds.filter((hold) => !reported.includes(hold.location));
+  if (fresh.length === 0) {
+    return;
+  }
+  await context.globalState.update(
+    key,
+    [...reported, ...fresh.map((hold) => hold.location)].slice(-50),
+  );
+  const names = fresh
+    .flatMap((hold) =>
+      (hold.targets.length > 0 ? hold.targets : [hold.location]).map(
+        (target) => path.basename(target),
+      ),
+    )
+    .slice(0, 3)
+    .join(", ");
+  logger.warn(
+    `[Resource Ninja] Copies not put back: ${fresh.map((hold) => hold.location).join(", ")}`,
+  );
+  const open = isJapanese() ? "フォルダーを開く" : "Open Folder";
+  const choice = await vscode.window.showWarningMessage(
+    isJapanese()
+      ? `完了しなかった再インストールのコピーが残っています: ${names}`
+      : `Copies from a reinstall that did not finish are still kept: ${names}`,
+    open,
+  );
+  if (choice === open) {
+    await vscode.commands.executeCommand(
+      "revealFileInOS",
+      vscode.Uri.file(fresh[0].location),
+    );
+  }
+}
+
 /** Copies what a bulk reinstall is about to remove, so a failed download keeps it. */
 async function holdReinstallCopy(
   context: vscode.ExtensionContext,
@@ -943,61 +998,72 @@ async function offerPluginLocationRegistration(
     return;
   }
 
-  if (mode !== "always") {
-    const registerAction = messages.pluginLocationRegisterAction();
-    const prompt =
-      keys.length === 1
-        ? messages.pluginLocationRegisterPrompt(path.basename(keys[0]))
-        : messages.pluginLocationRegisterPromptMultiple(keys.length);
-    const choice = await vscode.window.showInformationMessage(
+  const register = async () => {
+    try {
+      // Re-read here, never before the prompt: the user may have sat on the dialog
+      // while another window or install changed the setting, and a stale snapshot
+      // would silently discard that change.
+      const writeConfig = vscode.workspace.getConfiguration("chat");
+      const merged = mergePluginLocations(
+        writeConfig.get<Record<string, boolean>>("pluginLocations"),
+        keys,
+      );
+      // The key is a machine-specific absolute path, so it must never be written
+      // into shared workspace settings.
+      await writeConfig.update(
+        "pluginLocations",
+        merged,
+        vscode.ConfigurationTarget.Global,
+      );
+      logger.info(
+        `[Resource Ninja] Registered plugin locations: ${keys.join(", ")}`,
+      );
+      const openSettingAction = messages.pluginLocationOpenSettingAction();
+      void vscode.window
+        .showInformationMessage(
+          `${messages.pluginLocationRegistered(keys.length)}${disabledNote}`,
+          openSettingAction,
+        )
+        .then(async (choice) => {
+          if (choice === openSettingAction) {
+            await vscode.commands.executeCommand(
+              "workbench.action.openSettings",
+              "chat.pluginLocations",
+            );
+          }
+        });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      logger.error(
+        `[Resource Ninja] Failed to register plugin locations: ${errorMessage}`,
+      );
+      void vscode.window.showErrorMessage(
+        messages.pluginLocationRegisterFailed(errorMessage),
+      );
+    }
+  };
+
+  if (mode === "always") {
+    await register();
+    return;
+  }
+  const registerAction = messages.pluginLocationRegisterAction();
+  const prompt =
+    keys.length === 1
+      ? messages.pluginLocationRegisterPrompt(path.basename(keys[0]))
+      : messages.pluginLocationRegisterPromptMultiple(keys.length);
+  // Not awaited: bulk runs hold a lock and must not wait for this answer.
+  void vscode.window
+    .showInformationMessage(
       `${prompt}${disabledNote}`,
       registerAction,
       messages.pluginLocationSkipAction(),
-    );
-    if (choice !== registerAction) {
-      return;
-    }
-  }
-
-  try {
-    // Re-read here, never before the prompt: the user may have sat on the dialog
-    // while another window or install changed the setting, and a stale snapshot
-    // would silently discard that change.
-    const writeConfig = vscode.workspace.getConfiguration("chat");
-    const merged = mergePluginLocations(
-      writeConfig.get<Record<string, boolean>>("pluginLocations"),
-      keys,
-    );
-    // The key is a machine-specific absolute path, so it must never be written
-    // into shared workspace settings.
-    await writeConfig.update(
-      "pluginLocations",
-      merged,
-      vscode.ConfigurationTarget.Global,
-    );
-    logger.info(
-      `[Resource Ninja] Registered plugin locations: ${keys.join(", ")}`,
-    );
-    const openSettingAction = messages.pluginLocationOpenSettingAction();
-    const choice = await vscode.window.showInformationMessage(
-      `${messages.pluginLocationRegistered(keys.length)}${disabledNote}`,
-      openSettingAction,
-    );
-    if (choice === openSettingAction) {
-      await vscode.commands.executeCommand(
-        "workbench.action.openSettings",
-        "chat.pluginLocations",
-      );
-    }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    logger.error(
-      `[Resource Ninja] Failed to register plugin locations: ${errorMessage}`,
-    );
-    vscode.window.showErrorMessage(
-      messages.pluginLocationRegisterFailed(errorMessage),
-    );
-  }
+    )
+    .then(async (choice) => {
+      if (choice === registerAction) {
+        await register();
+      }
+    });
 }
 
 type CreateResourceScope = "workspace" | "userData" | "globalHome" | "custom";
@@ -1448,6 +1514,9 @@ export async function activate(
   }
   // Not awaited: an unanswered prompt must not hold back activation.
   void offerToRemoveLegacyPlaintextGitHubToken().catch(logMigrationFailure);
+  void reportUnrestoredCopies(context).catch((error) =>
+    logger.warn("[Resource Ninja] Failed to check held copies:", error),
+  );
 
   context.subscriptions.push(
     new vscode.Disposable(() => {
@@ -2161,95 +2230,477 @@ export async function activate(
     );
   }
 
-  /**
-   * Shared by the batch reinstall paths: offers one index update for items an
-   * update can resolve, and returns the items to leave alone.
-   */
-  async function prepareBatchReinstall<T>(
-    items: readonly T[],
-    getMeta: (item: T) => InstalledUpstreamMeta,
-    findInIndex: (index: SkillIndex, item: T) => Skill | undefined,
-    interactive: boolean,
-  ): Promise<{ index: SkillIndex; held: Set<T> }> {
-    let index = await loadSkillIndex(context);
-    const options = await createUpstreamOptions();
-    const isRemote = (item: T): boolean => {
-      const meta = getMeta(item);
-      return (
-        isKnownIndexedSourceId(meta.source) &&
-        !!normalizeInstalledRemotePath(meta.remotePath)
-      );
-    };
-    const missing = items.filter(
-      (item) => isRemote(item) && !findInIndex(index, item),
+  const runInBulkGate = createBulkGate(() => {
+    void vscode.window.showInformationMessage(
+      isJapanese()
+        ? "別の一括処理が実行中、または確認中です。終わってからもう一度実行してください。"
+        : "Another bulk operation is running or waiting for confirmation. Try again when it finishes.",
     );
-    if (missing.length > 0 && interactive) {
-      const metas = missing.slice(0, MAX_MISSING_CHECKS_PER_STARTUP).map(getMeta);
-      const { updatable, unresolvable } = await classifyMissingResources(
-        index,
-        metas,
-        options,
-      );
-      if (unresolvable.length > 0) {
-        void showUnresolvableResources(index, unresolvable, options);
-      }
-      if (updatable.length > 0) {
-        const sourceIds = updatable.map((meta) => meta.source);
-        const names = updatable.map((meta) => toNoticeText(meta.name));
-        const listed = `${names.slice(0, 3).join(", ")}${names.length > 3 ? "..." : ""}`;
-        const sourceSummary = getSourceRefreshSummary(index, sourceIds);
-        const decision = await decideIndexRefreshRecovery({
-          suppressRecoveryPrompt: false,
-          message: isJapanese()
-            ? `${names.length} 個のリソースがインデックスに見つかりません（${listed}）。${sourceSummary} を更新しますか？`
-            : `${names.length} resource(s) not found in index (${listed}). Update ${sourceSummary} now?`,
-          refreshLabel: isJapanese() ? "更新する" : "Update",
-          declineLabel: isJapanese() ? "スキップ" : "Skip",
-          showPrompt: (message, ...choices) =>
-            vscode.window.showWarningMessage(message, ...choices),
-        });
-        if (decision === "refresh") {
-          index = await refreshIndexForRecovery(index, sourceIds);
-        }
-      }
-    }
+  });
 
-    const reassigned: Array<{ item: T; name: string; reassignedTo: string }> =
-      [];
-    for (const item of items.filter(isRemote)) {
-      const meta = getMeta(item);
-      const indexed = findInIndex(index, item);
-      const reassignedTo = await findReassignment(
-        index,
-        meta,
-        indexed && getResourceKind(indexed) === "skill"
-          ? indexed.name
-          : undefined,
-        options,
-      );
-      if (reassignedTo) {
-        reassigned.push({ item, name: meta.name, reassignedTo });
+  /** Lists upstream files for edit checks, sharing one snapshot per commit. */
+  function createUpstreamFileLister() {
+    let resolver: ReturnType<typeof createRevisionResolver> | undefined;
+    return async (revision: SourceRevision) => {
+      if (getLowGitHubQuota()) {
+        throw Object.assign(new Error("GitHub quota is low"), {
+          kind: "rate-limit",
+        });
       }
+      resolver ??= createRevisionResolver(await getGitHubToken());
+      return resolver.listFiles(revision);
+    };
+  }
+
+  /** Whether reinstalling would discard something the user changed. */
+  async function checkInstalledEdits(
+    fullPath: string | undefined,
+    kind: ResourceKind | undefined,
+    listFiles: (revision: SourceRevision) => Promise<RevisionFile[]>,
+  ): Promise<{ state: BulkEditState; error?: unknown }> {
+    if (!fullPath || !kind) {
+      return { state: "unverified" };
     }
-    const held = new Set<T>();
-    if (
-      reassigned.length > 0 &&
-      !(interactive && (await confirmReassignedReinstall(reassigned)))
-    ) {
-      reassigned.forEach((entry) => held.add(entry.item));
-      logger.info(
-        `[Resource Ninja] Held reassigned resources: ${reassigned.map((entry) => `${entry.name} -> ${entry.reassignedTo}`).join(", ")}`,
-      );
-      const heldNames = reassigned
-        .map((entry) => toNoticeText(entry.name))
-        .join(", ");
-      void vscode.window.showInformationMessage(
-        isJapanese()
-          ? `改名・置き換えのため ${held.size} 件を保留しました: ${heldNames}`
-          : `Held ${held.size} renamed or replaced item(s): ${heldNames}`,
+    const { targetUri, isDirectoryTarget } = getInstalledResourceTargets(
+      kind,
+      fullPath,
+    );
+    const unsaved = vscode.workspace.textDocuments.some(
+      (document) =>
+        document.isDirty &&
+        document.uri.scheme === "file" &&
+        isOpenDocumentWithin(targetUri.fsPath, document.uri.fsPath),
+    );
+    if (unsaved) {
+      return { state: "edited" };
+    }
+    const meta = await readJsonObject<SkillMeta>(
+      vscode.Uri.file(getResourceMetadataPath(fullPath, kind)),
+    );
+    if (meta.status !== "loaded") {
+      return { state: "unverified" };
+    }
+    // 独自の説明（When to Use）は入れ直すと消えるので、編集とみなす
+    if (meta.value.customWhenToUse) {
+      return { state: "edited" };
+    }
+    // A broken copy is what a reinstall repairs.
+    if (meta.value.incomplete) {
+      return { state: "clean" };
+    }
+    let failure: unknown;
+    const state = await detectLocalEdits({
+      target: targetUri,
+      isDirectory: isDirectoryTarget,
+      revision: parseSourceRevision(meta.value.sourceRevision),
+      listFiles,
+      onListError: (error) => {
+        failure = error;
+      },
+    });
+    return { state, error: failure };
+  }
+
+  function getVerificationFailureCause(error: unknown): string {
+    const ja = isJapanese();
+    switch (classifyReinstallFailure(error)) {
+      case "rate-limit":
+        return ja ? "GitHub のレート制限" : "GitHub rate limit";
+      case "server-error":
+        return ja ? "GitHub のサーバーエラー" : "GitHub server error";
+      case "auth-required":
+      case "sso-required":
+      case "classic-pat-forbidden":
+        return ja
+          ? "GitHub の認証が必要です"
+          : "GitHub authentication is required";
+      default:
+        return ja ? "GitHub に接続できません" : "GitHub could not be reached";
+    }
+  }
+
+  async function confirmEditedReinstall(
+    entries: Array<{ name: string; state: BulkEditState }>,
+  ): Promise<"overwrite" | "skip" | undefined> {
+    const ja = isJapanese();
+    const overwrite = ja
+      ? "上書きして再インストール"
+      : "Overwrite and Reinstall";
+    const skip = ja
+      ? "該当リソースを除いて再インストール"
+      : "Reinstall Without Them";
+    const listed = entries
+      .slice(0, 10)
+      .map((entry) =>
+        entry.state === "edited"
+          ? entry.name
+          : ja
+            ? `${entry.name}（未確認）`
+            : `${entry.name} (not verified)`,
+      )
+      .join("\n");
+    const choice = await vscode.window.showWarningMessage(
+      ja
+        ? `${entries.length} 個のリソースにローカル編集がある（または確認できない）ようです。再インストールで上書きしますか？`
+        : `${entries.length} resource(s) have local edits (or could not be checked). Overwrite them when reinstalling?`,
+      { modal: true, detail: entries.length > 10 ? `${listed}\n...` : listed },
+      overwrite,
+      skip,
+    );
+    return choice === overwrite
+      ? "overwrite"
+      : choice === skip
+        ? "skip"
+        : undefined;
+  }
+
+  /** The folder `uninstallSkill` removes, which is what the edit check must see. */
+  async function getSkillRemovalPath(
+    meta: SkillMeta,
+    wsFolder: vscode.WorkspaceFolder,
+  ): Promise<string> {
+    return vscode.Uri.joinPath(
+      await resolveSkillUninstallUri(meta.name, wsFolder.uri),
+      "SKILL.md",
+    ).fsPath;
+  }
+
+  async function reinstallSkillForBulk(
+    meta: SkillMeta,
+    index: SkillIndex,
+    wsFolder: vscode.WorkspaceFolder,
+  ): Promise<ReinstallBatchRecord<InstallSkillResult>> {
+    const skill = findIndexedSkillForInstalledMeta(index, meta);
+    if (!skill) {
+      return createUnstartedReinstallRecord<InstallSkillResult>(
+        meta.name,
+        "not-found",
+        "skill",
       );
     }
-    return { index, held };
+    const task: ReinstallTask<InstallSkillResult> = {
+      name: meta.name,
+      resourceKind: "skill",
+      preserve: async () =>
+        holdReinstallCopy(context, [
+          await resolveSkillUninstallUri(meta.name, wsFolder.uri),
+        ]),
+      remove: async () => {
+        await uninstallSkill(meta.name, wsFolder.uri);
+      },
+      install: async () => {
+        const installResult = await installSkill(skill, wsFolder.uri, context, {
+          suppressRecoveryPrompt: true,
+        });
+        if (!installWasClean(installResult)) {
+          throw new ReinstallAttemptError(
+            "incomplete",
+            `Incomplete install: ${meta.name}`,
+          );
+        }
+        return installResult;
+      },
+    };
+    const result = await runReinstallTask(task);
+    if (result.success) {
+      markRecentlyInstalled(skill);
+    } else {
+      logger.error(
+        `Failed to reinstall ${meta.name} (${result.failureKind || "other"})`,
+        result.error,
+      );
+    }
+    return { task, result };
+  }
+
+  interface BulkReinstallRequest<T> {
+    /** Names the run in result messages. */
+    scopeLabel: string;
+    progressTitle: string;
+    items: readonly T[];
+    name(item: T): string;
+    kind(item: T): ResourceKind | undefined;
+    meta(item: T): InstalledUpstreamMeta;
+    findInIndex(index: SkillIndex, item: T): Skill | undefined;
+    /** The installed SKILL.md or file that the reinstall replaces. */
+    installedPath(item: T): string | undefined | Promise<string | undefined>;
+    runOne(
+      item: T,
+      index: SkillIndex,
+    ): Promise<ReinstallBatchRecord<InstallSkillResult> | undefined>;
+    /** Left as it is and not counted as a failure. */
+    hasNothingToDo?(item: T, index: SkillIndex): boolean;
+    /** False for automatic callers: no questions, edited items are skipped. */
+    interactive: boolean;
+    /** Slow lookups the callbacks need; runs after progress is on screen. */
+    prepare?(): Promise<void>;
+    /** Refreshes views and outputs; also runs after a retry. */
+    afterRun(): Promise<void>;
+    successMessage?(success: number, total: number, localOnly: number): string;
+  }
+
+  /**
+   * The one path for every bulk reinstall. Progress is shown before anything is
+   * looked up, only modal questions are asked, and result notifications are
+   * never awaited.
+   */
+  async function runBulkReinstall<T>(
+    request: BulkReinstallRequest<T>,
+  ): Promise<boolean> {
+    const outcome = await runInBulkGate(() => performBulkReinstall(request));
+    if (!outcome) {
+      return false;
+    }
+    const { run, targets, skipped, index } = outcome;
+    await request.afterRun();
+
+    const nothingToDo = (items: readonly T[]) =>
+      items.filter((item) => request.hasNothingToDo?.(item, index)).length;
+    const skippedNote =
+      skipped > 0
+        ? isJapanese()
+          ? ` ローカル編集などがある ${skipped} 個はそのままです。`
+          : ` ${skipped} with local edits were left as they are.`
+        : "";
+    const report = (
+      records: ReinstallBatchRecord<InstallSkillResult>[],
+      allowRetry: boolean,
+    ): boolean => {
+      const success = records.filter((record) => record.result.success).length;
+      const failed = records
+        .filter(
+          (record) =>
+            !record.result.success && record.result.failureKind !== "cancelled",
+        )
+        .map((record) => record.task.name);
+      const { completed, cancelled, rateLimited } = run;
+      if (failed.length === 0 && !cancelled && !rateLimited) {
+        const message = request.successMessage?.(
+          success,
+          targets.length,
+          nothingToDo(targets),
+        );
+        if (message) {
+          void vscode.window.showInformationMessage(`${message}${skippedNote}`);
+        }
+        return true;
+      }
+      const total = cancelled
+        ? completed - nothingToDo(targets.slice(0, completed))
+        : targets.length - nothingToDo(targets);
+      const retryable =
+        allowRetry &&
+        !rateLimited &&
+        records.some(
+          (record) =>
+            record.result.stage === "install" &&
+            isReinstallRetryable(record.result.failureKind),
+        );
+      showReinstallBatchFailure(
+        `${getBatchFailureMessage(
+          request.scopeLabel,
+          success,
+          total,
+          failed,
+        )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallRecoverySuffix(records)}${skippedNote}`,
+        records,
+        retryable
+          ? async () => {
+              const retried = await runInBulkGate(() =>
+                Promise.resolve(
+                  vscode.window.withProgress(
+                    {
+                      location: vscode.ProgressLocation.Notification,
+                      title: request.progressTitle,
+                    },
+                    () => retryReinstallBatch(records),
+                  ),
+                ),
+              );
+              if (retried) {
+                await request.afterRun();
+                report(retried, false);
+              }
+            }
+          : undefined,
+      );
+      return false;
+    };
+    return report(run.records, request.interactive);
+  }
+
+  async function performBulkReinstall<T>(request: BulkReinstallRequest<T>) {
+    return vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: request.progressTitle,
+        cancellable: true,
+      },
+      async (progress, token) => {
+        const ja = isJapanese();
+        progress.report({
+          message: ja ? "配布元の一覧を確認中..." : "Checking the sources...",
+        });
+        await request.prepare?.();
+        let index = await loadSkillIndex(context);
+        const options = await createUpstreamOptions();
+        const listFiles = createUpstreamFileLister();
+        const isRemote = (item: T): boolean => {
+          const meta = request.meta(item);
+          return (
+            isKnownIndexedSourceId(meta.source) &&
+            !!normalizeInstalledRemotePath(meta.remotePath)
+          );
+        };
+        const plan = await planBulkReinstall(request.items, {
+          isCancelled: () => token.isCancellationRequested,
+          refreshMissing: async (items) => {
+            const missing = items.filter(
+              (item) => isRemote(item) && !request.findInIndex(index, item),
+            );
+            if (missing.length === 0 || !request.interactive) {
+              return;
+            }
+            const metas = missing
+              .slice(0, MAX_MISSING_CHECKS_PER_STARTUP)
+              .map((item) => request.meta(item));
+            const { updatable, unresolvable } = await classifyMissingResources(
+              index,
+              metas,
+              options,
+            );
+            if (unresolvable.length > 0) {
+              void showUnresolvableResources(index, unresolvable, options).catch(
+                (error) =>
+                  logger.warn(
+                    "[Resource Ninja] Failed to show missing resources:",
+                    error,
+                  ),
+              );
+            }
+            if (updatable.length > 0 && !token.isCancellationRequested) {
+              const sourceIds = updatable.map((meta) => meta.source);
+              progress.report({
+                message: ja
+                  ? `${getSourceRefreshSummary(index, sourceIds)} を更新中...`
+                  : `Updating ${getSourceRefreshSummary(index, sourceIds)}...`,
+              });
+              index = await refreshIndexForRecovery(index, sourceIds);
+            }
+          },
+          findReassigned: async (item) => {
+            if (!isRemote(item)) {
+              return undefined;
+            }
+            const indexed = request.findInIndex(index, item);
+            return findReassignment(
+              index,
+              request.meta(item),
+              indexed && getResourceKind(indexed) === "skill"
+                ? indexed.name
+                : undefined,
+              options,
+            );
+          },
+          confirmReassigned: async (entries) => {
+            if (
+              request.interactive &&
+              (await confirmReassignedReinstall(
+                entries.map((entry) => ({
+                  name: request.name(entry.item),
+                  reassignedTo: entry.reassignedTo,
+                })),
+              ))
+            ) {
+              return true;
+            }
+            const heldNames = entries
+              .map((entry) => toNoticeText(request.name(entry.item)))
+              .join(", ");
+            logger.info(
+              `[Resource Ninja] Held reassigned resources: ${heldNames}`,
+            );
+            void vscode.window.showInformationMessage(
+              ja
+                ? `改名・置き換えのため ${entries.length} 件を保留しました: ${heldNames}`
+                : `Held ${entries.length} renamed or replaced item(s): ${heldNames}`,
+            );
+            return false;
+          },
+          checkEdits: async (item, position, total) => {
+            if (
+              request.hasNothingToDo?.(item, index) ||
+              !request.findInIndex(index, item)
+            ) {
+              return { state: "clean" };
+            }
+            progress.report({
+              message: ja
+                ? `ローカルの編集を確認中 (${position + 1}/${total})`
+                : `Checking local edits (${position + 1}/${total})`,
+            });
+            return checkInstalledEdits(
+              await request.installedPath(item),
+              request.kind(item),
+              listFiles,
+            );
+          },
+          confirmEdited: async (entries) =>
+            request.interactive
+              ? confirmEditedReinstall(
+                  entries.map((entry) => ({
+                    name: request.name(entry.item),
+                    state: entry.state,
+                  })),
+                )
+              : "skip",
+        });
+        if (plan.status === "unverifiable") {
+          logger.warn(
+            `[Resource Ninja] Stopped a bulk reinstall: could not verify ${request.name(plan.item)}`,
+            plan.error,
+          );
+          void vscode.window.showErrorMessage(
+            ja
+              ? `ローカルの編集を確認できないため中止しました（${getVerificationFailureCause(plan.error)}）。何も変更していません。`
+              : `Stopped because local edits could not be checked (${getVerificationFailureCause(plan.error)}). Nothing was changed.`,
+          );
+          return undefined;
+        }
+        if (plan.status === "cancelled") {
+          return undefined;
+        }
+        const run = await runBulkItems(plan.targets, {
+          isCancelled: () => token.isCancellationRequested,
+          isQuotaLow: () => !!getLowGitHubQuota(),
+          report: (item, position, total) =>
+            progress.report({
+              message: `${request.name(item)} (${position + 1}/${total})`,
+              increment: 100 / total,
+            }),
+          runOne: (item) =>
+            request.hasNothingToDo?.(item, index)
+              ? Promise.resolve(undefined)
+              : request.runOne(item, index),
+          unstarted: (item, kind) =>
+            request.hasNothingToDo?.(item, index)
+              ? undefined
+              : createUnstartedReinstallRecord<InstallSkillResult>(
+                  request.name(item),
+                  kind,
+                  request.kind(item),
+                ),
+          isRateLimited: (record) =>
+            record.result.failureKind === "rate-limit",
+        });
+        return {
+          run,
+          targets: plan.targets,
+          skipped: plan.skipped.length,
+          index,
+        };
+      },
+    );
   }
 
   /** Records items before they are shown, so no later window repeats them. */
@@ -2791,32 +3242,6 @@ export async function activate(
     return (await retryReinstallBatch([record]))[0];
   }
 
-  async function maybeOfferManualBatchReinstallRetry<T>(
-    records: readonly ReinstallBatchRecord<T>[],
-    scopeLabel: string,
-    suppressPrompt: boolean,
-  ): Promise<ReinstallBatchRecord<T>[]> {
-    if (records.some((record) => record.result.failureKind === "rate-limit")) {
-      return [...records];
-    }
-    const eligibleCount = records.filter(
-      (record) =>
-        record.result.stage === "install" &&
-        isReinstallRetryable(record.result.failureKind),
-    ).length;
-    if (suppressPrompt || eligibleCount === 0) {
-      return [...records];
-    }
-    const retryLabel = isJapanese() ? "再試行" : "Retry";
-    const choice = await vscode.window.showWarningMessage(
-      isJapanese()
-        ? `${scopeLabel}: 一時的な問題で失敗した ${eligibleCount} 件を、再度削除せずにもう1回だけ試しますか？`
-        : `${scopeLabel}: Retry ${eligibleCount} transient failure(s) once without removing the existing files again?`,
-      retryLabel,
-    );
-    return choice === retryLabel ? retryReinstallBatch(records) : [...records];
-  }
-
   function getBatchFailureMessage(
     scopeLabel: string,
     success: number,
@@ -2835,13 +3260,14 @@ export async function activate(
   function showReinstallBatchFailure(
     message: string,
     records: readonly ReinstallBatchRecord<InstallSkillResult>[],
+    retry?: () => unknown,
   ): void {
-    if (
-      !records.some(
-        (record) =>
-          !record.result.success && record.result.failureKind !== "cancelled",
-      )
-    ) {
+    const reportable = records.some(
+      (record) =>
+        !record.result.success && record.result.failureKind !== "cancelled",
+    );
+    const retryAction = retry ? (isJapanese() ? "再試行" : "Retry") : undefined;
+    if (!reportable && !retryAction) {
       void vscode.window.showWarningMessage(message);
       return;
     }
@@ -2849,15 +3275,22 @@ export async function activate(
     const reportAction = messages.actionReportBug();
     const report = buildReinstallBatchReport(records, isJapanese());
     void Promise.resolve(
-      vscode.window.showWarningMessage(message, reportAction),
+      vscode.window.showWarningMessage(
+        message,
+        ...(retryAction ? [retryAction] : []),
+        ...(reportable ? [reportAction] : []),
+      ),
     )
       .then((choice) => {
+        if (retryAction && choice === retryAction) {
+          return retry?.();
+        }
         if (choice === reportAction) {
           return previewAndOpenBugReport(report, isJapanese());
         }
       })
       .catch((error: unknown) => {
-        logger.warn("[Resource Ninja] Failed to open batch bug report:", error);
+        logger.warn("[Resource Ninja] Failed to handle the batch result:", error);
       });
   }
 
@@ -2881,6 +3314,8 @@ export async function activate(
     if (heldAt.length > 0) {
       logger.error(
         `[Resource Ninja] Copies that could not be put back: ${heldAt.join(", ")}`,
+        failed.find((record) => record.result.restoreError)?.result
+          .restoreError,
       );
       notes.push(
         ja
@@ -3482,7 +3917,7 @@ export async function activate(
             : undefined,
         )
         .filter((candidate): candidate is UninstallCandidate => !!candidate);
-      await runUninstall(candidates);
+      await requestUninstall(candidates);
     },
   );
 
@@ -4020,133 +4455,56 @@ export async function activate(
       if (confirm !== confirmLabel) {
         return;
       }
-      const { held } = await prepareBatchReinstall(
-        remoteTargets,
-        (resource) => resource,
-        (index, resource) =>
+      await runBulkReinstall({
+        scopeLabel: groupLabel,
+        progressTitle: isJapanese()
+          ? `${groupLabel} を再インストール中...`
+          : `Reinstalling ${groupLabel}...`,
+        items: remoteTargets,
+        name: (resource) => resource.name,
+        kind: (resource) => resource.kind,
+        meta: (resource) => resource,
+        findInIndex: (index, resource) =>
           getIndexResources(index).find(
             (skill: Skill) =>
               getResourceKind(skill) === resource.kind &&
               skill.source === resource.source &&
               skill.path === resource.remotePath,
           ),
-        true,
-      );
-      const included = remoteTargets.filter((resource) => !held.has(resource));
-
-      let success = 0;
-      let completed = 0;
-      let cancelled = false;
-      let rateLimited = false;
-      const records: ReinstallBatchRecord<InstallSkillResult>[] = [];
-      await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: isJapanese()
-            ? `${groupLabel} を再インストール中...`
-            : `Reinstalling ${groupLabel}...`,
-          cancellable: true,
-        },
-        async (progress, token) => {
-          for (const resource of included) {
-            if (token.isCancellationRequested) {
-              cancelled = true;
-              break;
-            }
-            if (getLowGitHubQuota()) {
-              rateLimited = true;
-              break;
-            }
-            progress.report({
-              message: `${resource.name} (${completed + 1}/${included.length})`,
-              increment: 100 / included.length,
-            });
-            const record = await reinstallUserResource(
-              new UserResourceTreeItem(
-                resource.name,
-                resource.description || "",
-                vscode.TreeItemCollapsibleState.None,
-                "remoteResource",
-                resource,
-                resource.scope,
-                resource.kind,
-                resource.scopeLabel,
-              ),
-              {
-                suppressSuccessMessage: true,
-                suppressRecoveryPrompt: true,
-              },
-            );
-            if (record) {
-              records.push(record);
-              if (record.result.success) {
-                success++;
-              }
-            } else {
-              records.push(
-                createUnstartedReinstallRecord<InstallSkillResult>(
-                  resource.name,
-                  "other",
-                  resource.kind,
-                ),
-              );
-            }
-            completed++;
-            if (record?.result.failureKind === "rate-limit") {
-              rateLimited = true;
-              break;
-            }
-          }
-        },
-      );
-
-      if (cancelled || rateLimited) {
-        records.push(
-          ...included
-            .slice(completed)
-            .map((resource) =>
-              createUnstartedReinstallRecord<InstallSkillResult>(
-                resource.name,
-                rateLimited ? "rate-limit" : "cancelled",
-                resource.kind,
-              ),
+        installedPath: (resource) => resource.fullPath,
+        runOne: async (resource) =>
+          (await reinstallUserResource(
+            new UserResourceTreeItem(
+              resource.name,
+              resource.description || "",
+              vscode.TreeItemCollapsibleState.None,
+              "remoteResource",
+              resource,
+              resource.scope,
+              resource.kind,
+              resource.scopeLabel,
             ),
-        );
-      }
-      const finalRecords = await maybeOfferManualBatchReinstallRetry(
-        records,
-        groupLabel,
-        false,
-      );
-      success = finalRecords.filter((record) => record.result.success).length;
-      const failedResources = finalRecords
-        .filter(
-          (record) =>
-            !record.result.success && record.result.failureKind !== "cancelled",
-        )
-        .map((record) => record.task.name);
-
-      userResourcesProvider.refresh();
-      browseProvider.refresh();
-      workspaceProvider.refresh();
-      if (failedResources.length > 0 || cancelled || rateLimited) {
-        const total = cancelled ? completed : included.length;
-        showReinstallBatchFailure(
-          `${getBatchFailureMessage(
-            groupLabel,
-            success,
-            total,
-            failedResources,
-          )}${cancelled ? getBatchCancellationSuffix(completed, included.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, included.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
-          finalRecords,
-        );
-      } else {
-        vscode.window.showInformationMessage(
+            {
+              suppressSuccessMessage: true,
+              suppressRecoveryPrompt: true,
+            },
+          )) ??
+          createUnstartedReinstallRecord<InstallSkillResult>(
+            resource.name,
+            "other",
+            resource.kind,
+          ),
+        interactive: true,
+        afterRun: async () => {
+          userResourcesProvider.refresh();
+          browseProvider.refresh();
+          workspaceProvider.refresh();
+        },
+        successMessage: (success, total) =>
           isJapanese()
-            ? `${groupLabel} の ${success}/${included.length} 個を再インストールしました`
-            : `Reinstalled ${success}/${included.length} resources in ${groupLabel}`,
-        );
-      }
+            ? `${groupLabel} の ${success}/${total} 個を再インストールしました`
+            : `Reinstalled ${success}/${total} resources in ${groupLabel}`,
+      });
     },
   );
 
@@ -8231,7 +8589,7 @@ export async function activate(
         const candidates = selectedRows(item, selected)
           .map((row) => createWorkspaceRowCandidate(row, wsFolder))
           .filter((candidate): candidate is UninstallCandidate => !!candidate);
-        await runUninstall(candidates);
+        await requestUninstall(candidates);
         return;
       }
       await pickWorkspaceResourcesToUninstall();
@@ -8604,6 +8962,13 @@ export async function activate(
     return nested;
   }
 
+  /** Bulk reinstall and uninstall never run at the same time. */
+  async function requestUninstall(
+    candidates: UninstallCandidate[],
+  ): Promise<void> {
+    await runInBulkGate(() => runUninstall(candidates));
+  }
+
   async function runUninstall(candidates: UninstallCandidate[]): Promise<void> {
     const wsFolder = vscode.workspace.workspaceFolders?.[0];
     if (!wsFolder) {
@@ -8641,22 +9006,27 @@ export async function activate(
     );
     const trashAvailable = !vscode.env.remoteName;
     const index = skillIndex ?? (await loadSkillIndex(context));
-    let resolver: ReturnType<typeof createRevisionResolver> | undefined;
-    const listFiles = async (revision: SourceRevision) => {
-      if (getLowGitHubQuota()) {
-        throw new Error("GitHub quota is low");
-      }
-      resolver ??= createRevisionResolver(await getGitHubToken());
-      return resolver.listFiles(revision);
-    };
+    const listFiles = createUpstreamFileLister();
+    let checkCancelled = false;
     const checked = await vscode.window.withProgress(
       {
-        location: vscode.ProgressLocation.Window,
+        location:
+          targets.length > 1
+            ? vscode.ProgressLocation.Notification
+            : vscode.ProgressLocation.Window,
         title: ja ? "入れ直せるか確認中..." : "Checking whether it can be reinstalled...",
+        cancellable: targets.length > 1,
       },
-      async () => {
+      async (progress, token) => {
         const results = [];
         for (const candidate of targets) {
+          if (token?.isCancellationRequested) {
+            checkCancelled = true;
+            return [];
+          }
+          progress?.report({
+            message: `${candidate.name} (${results.length + 1}/${targets.length})`,
+          });
           results.push(
             await classifyUninstall(
               candidate,
@@ -8682,6 +9052,9 @@ export async function activate(
         });
       },
     );
+    if (checkCancelled) {
+      return;
+    }
 
     let chosen = checked;
     if (
@@ -8766,7 +9139,7 @@ export async function activate(
     );
     if (chosen.length === 1 && failedNames.length === 1) {
       showFailureWithActions(messages.uninstallFailed(lastError), () =>
-        runUninstall(candidates),
+        requestUninstall(candidates),
       );
     } else if (failedNames.length > 0 || cancelled) {
       vscode.window.showWarningMessage(
@@ -8803,7 +9176,7 @@ export async function activate(
       )
       .then(async (answer) => {
         if (answer === reinstall) {
-          await reinstallRemoved(plans);
+          await runInBulkGate(() => reinstallRemoved(plans));
         }
       });
   }
@@ -9002,7 +9375,7 @@ export async function activate(
       },
     );
     if (picked && picked.length > 0) {
-      await runUninstall(picked.map((item) => item.candidate));
+      await requestUninstall(picked.map((item) => item.candidate));
     }
   }
 
@@ -9595,8 +9968,8 @@ export async function activate(
           {
             modal: true,
             detail: isJapanese()
-              ? "「再インストール」はすべて入れ直し、ローカルの編集を失う可能性があります。「変更分だけ更新」は配布元が変わったスキルを確認し、通知から選んだものだけを更新します。"
-              : "Reinstall replaces every skill and can discard local edits. Update Changed Only checks which skills changed upstream and updates only the ones you choose from the notification.",
+              ? "「再インストール」はすべて入れ直します。ローカル編集があるものは、上書きするか先に確認します。「変更分だけ更新」は配布元が変わったスキルを確認し、通知から選んだものだけを更新します。"
+              : "Reinstall replaces every skill and asks first before overwriting local edits. Update Changed Only checks which skills changed upstream and updates only the ones you choose from the notification.",
           },
           forcedLabel,
           changedLabel,
@@ -9611,170 +9984,46 @@ export async function activate(
         }
       }
 
-      const { index, held } = await prepareBatchReinstall(
-        installedMeta,
-        (meta) => meta,
-        findIndexedSkillForInstalledMeta,
-        options.suppressRecoveryPrompt !== true,
-      );
-      const targets = installedMeta.filter((meta) => !held.has(meta));
-
-      let success = 0;
-      let completed = 0;
-      let localOnly = 0;
-      let cancelled = false;
-      let rateLimited = false;
-      const records: ReinstallBatchRecord<InstallSkillResult>[] = [];
-
-      await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: isJapanese()
-            ? "スキルを再インストール中..."
-            : "Reinstalling skills...",
-          cancellable: true,
-        },
-        async (progress, token) => {
-          for (const meta of targets) {
-            if (token.isCancellationRequested) {
-              cancelled = true;
-              break;
-            }
-            if (getLowGitHubQuota()) {
-              rateLimited = true;
-              break;
-            }
-            progress.report({
-              message: `${meta.name} (${completed + 1}/${targets.length})`,
-              increment: 100 / targets.length,
-            });
-
-            // スキル情報を取得
-            const skill = findIndexedSkillForInstalledMeta(index, meta);
-
-            // No upstream recorded and no index match: nothing to reinstall, not a failure.
-            if (!skill && isLocalInstalledSkillMeta(meta)) {
-              localOnly++;
-              completed++;
-              continue;
-            }
-
-            if (skill) {
-              const task: ReinstallTask<InstallSkillResult> = {
-                name: meta.name,
-                resourceKind: "skill",
-                preserve: async () =>
-                  holdReinstallCopy(context, [
-                    await resolveSkillUninstallUri(meta.name, wsFolder.uri),
-                  ]),
-                remove: async () => {
-                  await uninstallSkill(meta.name, wsFolder.uri);
-                },
-                install: async () => {
-                  const installResult = await installSkill(
-                    skill,
-                    wsFolder.uri,
-                    context,
-                    {
-                      suppressRecoveryPrompt: true,
-                    },
-                  );
-                  if (!installWasClean(installResult)) {
-                    throw new ReinstallAttemptError(
-                      "incomplete",
-                      `Incomplete install: ${meta.name}`,
-                    );
-                  }
-                  return installResult;
-                },
-              };
-              const result = await runReinstallTask(task);
-              records.push({ task, result });
-              if (result.success) {
-                markRecentlyInstalled(skill);
-                success++;
-              } else {
-                logger.error(
-                  `Failed to reinstall ${meta.name} (${result.failureKind || "other"})`,
-                  result.error,
-                );
-              }
-            } else {
-              records.push(
-                createUnstartedReinstallRecord<InstallSkillResult>(
-                  meta.name,
-                  "not-found",
-                  "skill",
-                ),
-              );
-            }
-            completed++;
-            if (records[records.length - 1]?.result.failureKind === "rate-limit") {
-              rateLimited = true;
-              break;
-            }
+      const ja = isJapanese();
+      return runBulkReinstall({
+        scopeLabel: ja ? "スキル再インストール" : "Skill reinstall",
+        progressTitle: ja ? "スキルを再インストール中..." : "Reinstalling skills...",
+        items: installedMeta,
+        name: (meta) => meta.name,
+        kind: () => "skill" as const,
+        meta: (meta) => meta,
+        findInIndex: (index: SkillIndex, meta: SkillMeta) =>
+          findIndexedSkillForInstalledMeta(index, meta),
+        installedPath: (meta) => getSkillRemovalPath(meta, wsFolder),
+        // No upstream recorded and no index match: nothing to reinstall.
+        hasNothingToDo: (meta, index) =>
+          !findIndexedSkillForInstalledMeta(index, meta) &&
+          isLocalInstalledSkillMeta(meta),
+        runOne: (meta, index) => reinstallSkillForBulk(meta, index, wsFolder),
+        interactive: options.suppressRecoveryPrompt !== true,
+        afterRun: async () => {
+          // Instruction ファイルを更新
+          const config = vscode.workspace.getConfiguration("resourceNinja");
+          if (getConfiguredAutoUpdateInstruction(config)) {
+            await updateInstructionFile(wsFolder.uri, context);
           }
+          installedProvider.refresh();
+          browseProvider.refresh();
         },
-      );
-
-      if (cancelled || rateLimited) {
-        records.push(
-          ...targets
-            .slice(completed)
-            .filter((meta) => !isLocalInstalledSkillMeta(meta))
-            .map((meta) =>
-              createUnstartedReinstallRecord<InstallSkillResult>(
-                meta.name,
-                rateLimited ? "rate-limit" : "cancelled",
-                "skill",
-              ),
-            ),
-        );
-      }
-      const finalRecords = await maybeOfferManualBatchReinstallRetry(
-        records,
-        isJapanese() ? "スキル再インストール" : "Skill reinstall",
-        options.suppressRecoveryPrompt === true ||
-          options.suppressSuccessMessage === true,
-      );
-      success = finalRecords.filter((record) => record.result.success).length;
-      const failedSkills = finalRecords
-        .filter(
-          (record) =>
-            !record.result.success && record.result.failureKind !== "cancelled",
-        )
-        .map((record) => record.task.name);
-
-      // Instruction ファイルを更新
-      const config = vscode.workspace.getConfiguration("resourceNinja");
-      if (getConfiguredAutoUpdateInstruction(config)) {
-        await updateInstructionFile(wsFolder.uri, context);
-      }
-
-      installedProvider.refresh();
-      browseProvider.refresh();
-      if (failedSkills.length > 0 || cancelled || rateLimited) {
-        const total = (cancelled ? completed : targets.length) - localOnly;
-        showReinstallBatchFailure(
-          `${getBatchFailureMessage(
-            isJapanese() ? "スキル再インストール" : "Skill reinstall",
-            success,
-            total,
-            failedSkills,
-          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
-          finalRecords,
-        );
-        return false;
-      } else if (!options.suppressSuccessMessage) {
-        const localNoteJa = localOnly > 0 ? `。配布元のない ${localOnly} 個はそのまま` : "";
-        const localNoteEn = localOnly > 0 ? `; ${localOnly} local-only left as is` : "";
-        vscode.window.showInformationMessage(
-          isJapanese()
-            ? `${success} 個のスキルを再インストールしました${localNoteJa}`
-            : `Reinstalled ${success} skills${localNoteEn}`,
-        );
-      }
-      return true;
+        successMessage: options.suppressSuccessMessage
+          ? undefined
+          : (success, _total, localOnly) => {
+              const localNoteJa =
+                localOnly > 0
+                  ? `。配布元のない ${localOnly} 個はそのまま`
+                  : "";
+              const localNoteEn =
+                localOnly > 0 ? `; ${localOnly} local-only left as is` : "";
+              return ja
+                ? `${success} 個のスキルを再インストールしました${localNoteJa}`
+                : `Reinstalled ${success} skills${localNoteEn}`;
+            },
+      });
     },
   );
 
@@ -9996,7 +10245,18 @@ export async function activate(
     let installedSkillMeta: SkillMeta | undefined;
     if (resourceKind === "skill") {
       const installedMeta = await getInstalledSkillsWithMeta(wsFolder.uri);
+      // The row's own folder first, so a copy with the same upstream path
+      // cannot redirect the removal to another folder.
+      const rowPath = skill.fullPath
+        ? normalizeResourceRootIdentity(skill.fullPath)
+        : undefined;
       const meta =
+        installedMeta.find(
+          (m) =>
+            !!rowPath &&
+            !!m.skillFilePath &&
+            normalizeResourceRootIdentity(m.skillFilePath) === rowPath,
+        ) ||
         installedMeta.find(
           (m) =>
             !!normalizedRemotePath &&
@@ -10444,28 +10704,46 @@ export async function activate(
           ? "リソース"
           : "Resources";
       const confirmLabel = isJapanese() ? "再インストール" : "Reinstall";
+      // For skills, ↻ can also update only what changed upstream.
+      const changedLabel =
+        item.resourceKind === "skill"
+          ? isJapanese()
+            ? "変更分だけ更新"
+            : "Update Changed Only"
+          : undefined;
       const confirm = await vscode.window.showWarningMessage(
         isJapanese()
           ? `${kindLabel} グループの ${remoteInstalledItems.length} 個のリモートリソースを再インストールしますか？`
           : `Reinstall ${remoteInstalledItems.length} remote-installed resource(s) in ${kindLabel}?`,
         { modal: true },
-        confirmLabel,
+        ...(changedLabel ? [changedLabel, confirmLabel] : [confirmLabel]),
       );
+      if (changedLabel && confirm === changedLabel) {
+        await runWorkspaceSkillUpdateCheck(true);
+        return;
+      }
       if (confirm !== confirmLabel) {
         return;
       }
-      const groupInstalledMeta = await getInstalledSkillsWithMeta(wsFolder.uri);
-      const toUpstreamMeta = (child: SkillTreeItem): InstalledUpstreamMeta => {
+      let groupInstalledMeta: SkillMeta[] = [];
+      const findGroupMeta = (child: SkillTreeItem) => {
         const childSkill = child.skill as
           | (Skill & Partial<LocalSkill>)
           | undefined;
         const remotePath = childSkill?.remotePath || childSkill?.path;
-        const installed = groupInstalledMeta.find(
+        return groupInstalledMeta.find(
           (meta) =>
             meta.source === childSkill?.source &&
             normalizeInstalledRemotePath(meta.remotePath) ===
               normalizeInstalledRemotePath(remotePath),
         );
+      };
+      const toUpstreamMeta = (child: SkillTreeItem): InstalledUpstreamMeta => {
+        const childSkill = child.skill as
+          | (Skill & Partial<LocalSkill>)
+          | undefined;
+        const remotePath = childSkill?.remotePath || childSkill?.path;
+        const installed = findGroupMeta(child);
         return {
           name: childSkill?.name || String(child.label),
           source: childSkill?.source,
@@ -10474,10 +10752,17 @@ export async function activate(
           sourceRevision: installed?.sourceRevision,
         };
       };
-      const { held } = await prepareBatchReinstall(
-        remoteInstalledItems,
-        toUpstreamMeta,
-        (index, child) => {
+      await runBulkReinstall({
+        scopeLabel: kindLabel,
+        progressTitle: isJapanese()
+          ? `${kindLabel} グループを再インストール中...`
+          : `Reinstalling ${kindLabel} group...`,
+        items: remoteInstalledItems,
+        name: (child) => String(child.skill?.name || child.label),
+        kind: (child) =>
+          child.skill ? getResourceKind(child.skill) : undefined,
+        meta: toUpstreamMeta,
+        findInIndex: (index, child) => {
           const meta = toUpstreamMeta(child);
           return getIndexResources(index).find(
             (skill: Skill) =>
@@ -10487,118 +10772,46 @@ export async function activate(
               skill.path === meta.remotePath,
           );
         },
-        true,
-      );
-      const targets = remoteInstalledItems.filter((child) => !held.has(child));
-
-      let success = 0;
-      let completed = 0;
-      let cancelled = false;
-      let rateLimited = false;
-      const records: ReinstallBatchRecord<InstallSkillResult>[] = [];
-
-      await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: isJapanese()
-            ? `${kindLabel} グループを再インストール中...`
-            : `Reinstalling ${kindLabel} group...`,
-          cancellable: true,
+        installedPath: (child) => {
+          const local = child.skill as Partial<LocalSkill> | undefined;
+          return (
+            local?.fullPath ??
+            (local?.relativePath
+              ? path.resolve(wsFolder.uri.fsPath, local.relativePath)
+              : findGroupMeta(child)?.skillFilePath)
+          );
         },
-        async (progress, token) => {
-          for (const child of targets) {
-            if (token.isCancellationRequested) {
-              cancelled = true;
-              break;
-            }
-            if (getLowGitHubQuota()) {
-              rateLimited = true;
-              break;
-            }
-            progress.report({
-              message: `${child.skill?.name || child.label} (${completed + 1}/${targets.length})`,
-              increment: 100 / targets.length,
-            });
-            const record = await reinstallResource(child, {
-              suppressSuccessMessage: true,
-              suppressRecoveryPrompt: true,
-            });
-            if (record) {
-              records.push(record);
-              if (record.result.success) {
-                success++;
-              }
-            } else {
-              records.push(
-                createUnstartedReinstallRecord<InstallSkillResult>(
-                  String(child.skill?.name || child.label),
-                  "other",
-                  child.skill?.kind,
-                ),
-              );
-            }
-            completed++;
-            if (record?.result.failureKind === "rate-limit") {
-              rateLimited = true;
-              break;
-            }
-          }
+        runOne: async (child) =>
+          (await reinstallResource(child, {
+            suppressSuccessMessage: true,
+            suppressRecoveryPrompt: true,
+          })) ??
+          createUnstartedReinstallRecord<InstallSkillResult>(
+            String(child.skill?.name || child.label),
+            "other",
+            child.skill?.kind,
+          ),
+        interactive: true,
+        prepare: async () => {
+          groupInstalledMeta = await getInstalledSkillsWithMeta(wsFolder.uri);
         },
-      );
-
-      if (cancelled || rateLimited) {
-        records.push(
-          ...targets
-            .slice(completed)
-            .map((child) =>
-              createUnstartedReinstallRecord<InstallSkillResult>(
-                String(child.skill?.name || child.label),
-                rateLimited ? "rate-limit" : "cancelled",
-                child.skill ? getResourceKind(child.skill) : undefined,
-              ),
-            ),
-        );
-      }
-      const finalRecords = await maybeOfferManualBatchReinstallRetry(
-        records,
-        kindLabel,
-        false,
-      );
-      success = finalRecords.filter((record) => record.result.success).length;
-      const failedResources = finalRecords
-        .filter(
-          (record) =>
-            !record.result.success && record.result.failureKind !== "cancelled",
-        )
-        .map((record) => record.task.name);
-
-      workspaceProvider.refresh();
-      browseProvider.refresh();
-      if (failedResources.length > 0 || cancelled || rateLimited) {
-        const total = cancelled ? completed : targets.length;
-        showReinstallBatchFailure(
-          `${getBatchFailureMessage(
-            kindLabel,
-            success,
-            total,
-            failedResources,
-          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
-          finalRecords,
-        );
-      } else {
-        vscode.window.showInformationMessage(
+        afterRun: async () => {
+          workspaceProvider.refresh();
+          browseProvider.refresh();
+        },
+        successMessage: (success) =>
           isJapanese()
-            ? `${kindLabel} グループの ${targets.length} 個のリソースを再インストールしました`
-            : `Reinstalled ${targets.length} resource(s) in ${kindLabel}`,
-        );
-      }
+            ? `${kindLabel} グループの ${success} 個のリソースを再インストールしました`
+            : `Reinstalled ${success} resource(s) in ${kindLabel}`,
+      });
     },
   );
 
   // Command: Uninstall all skills (with warning)
   const uninstallAllCmd = vscode.commands.registerCommand(
     "resourceNinja.uninstallAll",
-    async () => {
+    () =>
+      runInBulkGate(async () => {
       const wsFolder = vscode.workspace.workspaceFolders?.[0];
       if (!wsFolder) {
         vscode.window.showErrorMessage(messages.noWorkspace());
@@ -10694,7 +10907,7 @@ export async function activate(
             : `Uninstalled ${success} skills`,
         );
       }
-    },
+      }),
   );
 
   // Command: Install Curated Set / plugin contents checklist
@@ -11254,157 +11467,33 @@ export async function activate(
       if (!selected || selected.length === 0) {
         return;
       }
-      const { index: recoveredIndex, held } = await prepareBatchReinstall(
-        [...selected],
-        (item) => item.meta,
-        (current, item) => findIndexedSkillForInstalledMeta(current, item.meta),
-        true,
-      );
-      const targets = selected.filter((item) => !held.has(item));
-
-      let success = 0;
-      let completed = 0;
-      let cancelled = false;
-      let rateLimited = false;
-      const records: ReinstallBatchRecord<InstallSkillResult>[] = [];
-
-      await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: isJapanese()
-            ? "スキルを再インストール中..."
-            : "Reinstalling skills...",
-          cancellable: true,
-        },
-        async (progress, token) => {
-          for (const item of targets) {
-            if (token.isCancellationRequested) {
-              cancelled = true;
-              break;
-            }
-            if (getLowGitHubQuota()) {
-              rateLimited = true;
-              break;
-            }
-            progress.report({
-              message: `${item.label} (${completed + 1}/${targets.length})`,
-              increment: 100 / targets.length,
-            });
-
-            const skill = findIndexedSkillForInstalledMeta(
-              recoveredIndex,
-              item.meta,
-            );
-
-            if (skill) {
-              const task: ReinstallTask<InstallSkillResult> = {
-                name: item.meta.name,
-                resourceKind: "skill",
-                preserve: async () =>
-                  holdReinstallCopy(context, [
-                    await resolveSkillUninstallUri(item.meta.name, wsFolder.uri),
-                  ]),
-                remove: async () => {
-                  await uninstallSkill(item.meta.name, wsFolder.uri);
-                },
-                install: async () => {
-                  const installResult = await installSkill(
-                    skill,
-                    wsFolder.uri,
-                    context,
-                    {
-                      suppressRecoveryPrompt: true,
-                    },
-                  );
-                  if (!installWasClean(installResult)) {
-                    throw new ReinstallAttemptError(
-                      "incomplete",
-                      `Incomplete install: ${item.meta.name}`,
-                    );
-                  }
-                  return installResult;
-                },
-              };
-              const result = await runReinstallTask(task);
-              records.push({ task, result });
-              if (result.success) {
-                markRecentlyInstalled(skill);
-                success++;
-              } else {
-                logger.error(
-                  `Failed to reinstall ${item.meta.name} (${result.failureKind || "other"})`,
-                  result.error,
-                );
-              }
-            } else {
-              records.push(
-                createUnstartedReinstallRecord<InstallSkillResult>(
-                  item.meta.name,
-                  "not-found",
-                  "skill",
-                ),
-              );
-            }
-            completed++;
-            if (records[records.length - 1]?.result.failureKind === "rate-limit") {
-              rateLimited = true;
-              break;
-            }
+      await runBulkReinstall({
+        scopeLabel: isJapanese() ? "スキル再インストール" : "Skill reinstall",
+        progressTitle: isJapanese()
+          ? "スキルを再インストール中..."
+          : "Reinstalling skills...",
+        items: selected.map((item) => item.meta),
+        name: (meta) => meta.name,
+        kind: () => "skill" as const,
+        meta: (meta) => meta,
+        findInIndex: (index: SkillIndex, meta: SkillMeta) =>
+          findIndexedSkillForInstalledMeta(index, meta),
+        installedPath: (meta) => getSkillRemovalPath(meta, wsFolder),
+        runOne: (meta, index) => reinstallSkillForBulk(meta, index, wsFolder),
+        interactive: true,
+        afterRun: async () => {
+          const config = vscode.workspace.getConfiguration("resourceNinja");
+          if (getConfiguredAutoUpdateInstruction(config)) {
+            await updateInstructionFile(wsFolder.uri, context);
           }
+          workspaceProvider.refresh();
+          browseProvider.refresh();
         },
-      );
-
-      if (cancelled || rateLimited) {
-        records.push(
-          ...targets
-            .slice(completed)
-            .map((item) =>
-              createUnstartedReinstallRecord<InstallSkillResult>(
-                item.meta.name,
-                rateLimited ? "rate-limit" : "cancelled",
-                "skill",
-              ),
-            ),
-        );
-      }
-      const finalRecords = await maybeOfferManualBatchReinstallRetry(
-        records,
-        isJapanese() ? "スキル再インストール" : "Skill reinstall",
-        false,
-      );
-      success = finalRecords.filter((record) => record.result.success).length;
-      const failedSkills = finalRecords
-        .filter(
-          (record) =>
-            !record.result.success && record.result.failureKind !== "cancelled",
-        )
-        .map((record) => record.task.name);
-
-      const config = vscode.workspace.getConfiguration("resourceNinja");
-      if (getConfiguredAutoUpdateInstruction(config)) {
-        await updateInstructionFile(wsFolder.uri, context);
-      }
-
-      workspaceProvider.refresh();
-      browseProvider.refresh();
-      if (failedSkills.length > 0 || cancelled || rateLimited) {
-        const total = cancelled ? completed : targets.length;
-        showReinstallBatchFailure(
-          `${getBatchFailureMessage(
-            isJapanese() ? "スキル再インストール" : "Skill reinstall",
-            success,
-            total,
-            failedSkills,
-          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
-          finalRecords,
-        );
-      } else {
-        vscode.window.showInformationMessage(
+        successMessage: (success) =>
           isJapanese()
             ? `${success} 個のスキルを再インストールしました`
             : `Reinstalled ${success} skills`,
-        );
-      }
+      });
     },
   );
 
@@ -13848,7 +13937,11 @@ ${fileUri.fsPath}`,
       setTimeout(async () => {
         pendingUpdates.delete(key);
 
-        const updated = await refreshSingleSkillMetadata(uri);
+        // 入れ替え中のフォルダへは書き込まない（書き込むと復元が失敗する）
+        const updated =
+          !isBeingReplaced(uri.fsPath) &&
+          !isSkillPathBusy(uri.fsPath) &&
+          (await refreshSingleSkillMetadata(uri));
         if (updated) {
           // ビューを更新
           workspaceProvider.refresh();

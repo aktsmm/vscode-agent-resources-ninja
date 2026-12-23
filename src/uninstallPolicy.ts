@@ -9,6 +9,13 @@ import {
   type SourceRevision,
 } from "./resourceRevision";
 import { isOwnMetadataSidecarFileName } from "./resourceKinds";
+import {
+  gitBlobSha,
+  gitTreeSha,
+  isGeneratedLocalPath,
+  normalizeTextBytes,
+  type GitTreeNode,
+} from "./localContent";
 
 export type UninstallConfirmationMode = "auto" | "always" | "never";
 
@@ -26,7 +33,6 @@ export type LocalEditState = "clean" | "edited" | "unverified";
 
 const MAX_COMPARED_FILES = 2000;
 const MAX_LISTED_NAMES = 10;
-const IGNORED_FILE_NAMES = new Set([".ds_store", "thumbs.db"]);
 
 export function getUninstallConfirmationMode(
   value: unknown,
@@ -240,14 +246,67 @@ export async function listNestedInstalls(
 
 /** 改行コードと BOM だけの違いは編集とみなさない。 */
 function matchesContent(bytes: Uint8Array, sha: string): boolean {
-  if (matchesGitBlob(bytes, sha)) {
-    return true;
+  return (
+    matchesGitBlob(bytes, sha) || matchesGitBlob(normalizeTextBytes(bytes), sha)
+  );
+}
+
+/**
+ * フォルダの Git tree id が記録と一致すれば、配布元を読まずに未編集と分かる。
+ * 一致しないだけでは編集とは限らないので、その場合は一覧を取って比べる。
+ */
+async function matchesLocalTree(
+  target: vscode.Uri,
+  expectedSha: string,
+): Promise<boolean> {
+  let seen = 0;
+  const visit = async (
+    directory: vscode.Uri,
+    prefix: string,
+    normalize: boolean,
+  ): Promise<string | null> => {
+    const nodes: GitTreeNode[] = [];
+    for (const [name, type] of await vscode.workspace.fs.readDirectory(
+      directory,
+    )) {
+      const relativePath = prefix ? `${prefix}/${name}` : name;
+      const uri = vscode.Uri.joinPath(directory, name);
+      if (
+        isGeneratedLocalPath(relativePath) ||
+        (!prefix && isOwnMetadataSidecarFileName(name))
+      ) {
+        continue;
+      }
+      if (++seen > MAX_COMPARED_FILES * 2) {
+        throw new Error("too-many-files");
+      }
+      if (type === vscode.FileType.Directory) {
+        const child = await visit(uri, relativePath, normalize);
+        // Git stores no empty folders.
+        if (child !== null) {
+          nodes.push({ name, sha: child, directory: true });
+        }
+      } else if (type === vscode.FileType.File) {
+        const bytes = await vscode.workspace.fs.readFile(uri);
+        nodes.push({
+          name,
+          sha: gitBlobSha(normalize ? normalizeTextBytes(bytes) : bytes),
+          directory: false,
+        });
+      } else {
+        throw new Error("unsupported-entry");
+      }
+    }
+    return nodes.length > 0 || !prefix ? gitTreeSha(nodes) : null;
+  };
+  try {
+    return (
+      (await visit(target, "", false)) === expectedSha ||
+      (await visit(target, "", true)) === expectedSha
+    );
+  } catch {
+    return false;
   }
-  const normalized = Buffer.from(bytes)
-    .toString("utf8")
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n/g, "\n");
-  return matchesGitBlob(Buffer.from(normalized, "utf8"), sha);
 }
 
 /**
@@ -259,6 +318,8 @@ export async function detectLocalEdits(input: {
   isDirectory: boolean;
   revision: SourceRevision | undefined;
   listFiles: (revision: SourceRevision) => Promise<RevisionFile[]>;
+  /** Told why upstream could not be listed, so a caller can tell "offline" apart. */
+  onListError?: (error: unknown) => void;
 }): Promise<LocalEditState> {
   const { target, isDirectory, revision } = input;
   if (!revision) {
@@ -276,10 +337,19 @@ export async function detectLocalEdits(input: {
     if (revision.kind === "blob") {
       expected.set("SKILL.md", revision.contentSha);
     } else {
-      const files = await input.listFiles({
-        ...revision,
-        ref: revision.commitSha,
-      });
+      if (await matchesLocalTree(target, revision.contentSha)) {
+        return "clean";
+      }
+      let files: RevisionFile[];
+      try {
+        files = await input.listFiles({
+          ...revision,
+          ref: revision.commitSha,
+        });
+      } catch (error) {
+        input.onListError?.(error);
+        return "unverified";
+      }
       for (const file of files) {
         expected.set(file.path, file.sha);
       }
@@ -294,17 +364,19 @@ export async function detectLocalEdits(input: {
       )) {
         const relativePath = prefix ? `${prefix}/${name}` : name;
         const uri = vscode.Uri.joinPath(directory, name);
+        if (
+          isGeneratedLocalPath(relativePath) ||
+          (type !== vscode.FileType.Directory &&
+            !prefix &&
+            isOwnMetadataSidecarFileName(name))
+        ) {
+          continue;
+        }
         if (type === vscode.FileType.Directory) {
           const state = await visit(uri, relativePath);
           if (state !== "clean") {
             return state;
           }
-          continue;
-        }
-        if (
-          IGNORED_FILE_NAMES.has(name.toLowerCase()) ||
-          (!prefix && isOwnMetadataSidecarFileName(name))
-        ) {
           continue;
         }
         if (++seen > MAX_COMPARED_FILES) {

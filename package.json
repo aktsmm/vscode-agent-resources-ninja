@@ -2,7 +2,7 @@
   "name": "agent-resources-ninja",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.2.77",
+  "version": "0.2.78",
   "publisher": "yamapan",
   "license": "CC-BY-NC-SA-4.0",
   "icon": "resources/icon.png",
@@ -572,7 +572,7 @@
         "command": "resourceNinja.checkWorkspaceSkillUpdates",
         "title": "%command.checkWorkspaceSkillUpdates%",
         "category": "Agent Resources Ninja",
-        "icon": "$(cloud-download)"
+        "icon": "$(sync)"
       },
       {
         "command": "resourceNinja.reinstallAll",
@@ -842,13 +842,13 @@
         "command": "resourceNinja.updateInstruction",
         "title": "%command.updateInstruction%",
         "category": "Agent Resources Ninja",
-        "icon": "$(sync)"
+        "icon": "$(edit)"
       },
       {
         "command": "resourceNinja.updateGlobalInstruction",
         "title": "%command.updateGlobalInstruction%",
         "category": "Agent Resources Ninja",
-        "icon": "$(sync)"
+        "icon": "$(edit)"
       },
       {
         "command": "resourceNinja.showCoexistenceStatus",
@@ -1356,12 +1356,12 @@
         {
           "command": "resourceNinja.uninstall",
           "when": "view == resourceNinja.installedView && (viewItem == installedSkill || viewItem == installedRemoteSkill || viewItem == installedResource || viewItem == installedRemoteResource)",
-          "group": "inline@4"
+          "group": "inline@2"
         },
         {
           "command": "resourceNinja.reinstall",
           "when": "view == resourceNinja.installedView && (viewItem == installedRemoteSkill || viewItem == installedRemoteResource)",
-          "group": "inline@3"
+          "group": "inline@1"
         },
         {
           "command": "resourceNinja.reinstallResourceGroup",
@@ -1376,12 +1376,12 @@
         {
           "command": "resourceNinja.openResourceFolder",
           "when": "view == resourceNinja.installedView && (viewItem == installedSkill || viewItem == installedRemoteSkill || viewItem == installedResource || viewItem == installedRemoteResource || viewItem == localSkill || viewItem == localResource || viewItem == builtInResource)",
-          "group": "inline@2"
+          "group": "inline"
         },
         {
           "command": "resourceNinja.openResourceFile",
           "when": "view == resourceNinja.installedView && (viewItem == installedSkill || viewItem == installedRemoteSkill || viewItem == installedResource || viewItem == installedRemoteResource || viewItem == localSkill || viewItem == localResource || viewItem == builtInResource)",
-          "group": "inline@1"
+          "group": "inline"
         },
         {
           "command": "resourceNinja.removeSource",
@@ -1396,7 +1396,7 @@
         {
           "command": "resourceNinja.registerLocalResource",
           "when": "view == resourceNinja.installedView && viewItem == localSkill",
-          "group": "inline@5"
+          "group": "inline"
         },
         {
           "command": "resourceNinja.unregisterLocalResource",
@@ -1416,7 +1416,7 @@
         {
           "command": "resourceNinja.deletePluginResources",
           "when": "(view == resourceNinja.installedView && viewItem == workspacePlugin) || (view == resourceNinja.userResourcesView && viewItem == plugin)",
-          "group": "inline@5"
+          "group": "inline"
         },
         {
           "command": "resourceNinja.copyUrl",
@@ -1441,12 +1441,12 @@
         {
           "command": "resourceNinja.reinstallUserResource",
           "when": "view == resourceNinja.userResourcesView && viewItem == userRemoteResource",
-          "group": "inline@3"
+          "group": "inline@2"
         },
         {
           "command": "resourceNinja.revealUserResource",
           "when": "view == resourceNinja.userResourcesView && (viewItem == userResource || viewItem == userRemoteResource || viewItem == builtInUserResource || viewItem == readOnlyUserResource)",
-          "group": "inline@2"
+          "group": "inline@3"
         },
         {
           "command": "resourceNinja.reinstallUserResourceGroup",

@@ -348,10 +348,13 @@ async function main() {
   }
 
   await reset();
+  await fsp.mkdir(path.join(target, "__pycache__"));
+  await fsp.writeFile(path.join(target, "__pycache__", "run.cpython-312.pyc"), "x");
+  await fsp.writeFile(path.join(target, ".DS_Store"), "x");
   let result = await prepare();
   assert.equal(result.status, "ready", result.reason);
   let candidate = result.candidate;
-  assert.deepEqual(candidate.localChanges, []);
+  assert.deepEqual(candidate.localChanges, [], "generated files are not local edits");
   assert.equal(candidate.synchronization, "unknown");
   assert.equal(candidate.sharing, "unknown");
   assert.equal(candidate.metadata.description, "kept");

@@ -5,12 +5,60 @@ import * as vscode from "vscode";
 import type { HeldCopy } from "./reinstallRecovery";
 import { listNestedInstalls } from "./uninstallPolicy";
 
+const RESTORE_ATTEMPTS = 6;
+const MANIFEST = "hold.json";
+/** 使い終わった控えを消せなかったときに置く印。これがあるものだけ後で消す。 */
+const DONE_MARKER = "done";
+/** 別ウィンドウで作業中の控えを触らないための猶予。 */
+const UNRESTORED_MIN_AGE_MS = 10 * 60 * 1000;
+
+const replacing: string[] = [];
+
+function normalizePath(fsPath: string): string {
+  return `${fsPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}/`;
+}
+
+/**
+ * True while a reinstall is removing, installing or restoring this path, so
+ * background writers (metadata refresh) leave it alone.
+ */
+export function isBeingReplaced(fsPath: string): boolean {
+  const candidate = normalizePath(fsPath);
+  return replacing.some((target) => candidate.indexOf(target) === 0);
+}
+
 async function exists(uri: vscode.Uri): Promise<boolean> {
   try {
     await vscode.workspace.fs.stat(uri);
     return true;
   } catch {
     return false;
+  }
+}
+
+/** 別の書き込みや一時的なロックと重なっても戻せるように、少し待ってやり直す。 */
+async function putBack(
+  target: vscode.Uri,
+  copy: vscode.Uri | undefined,
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      if (await exists(target)) {
+        await vscode.workspace.fs.delete(target, {
+          recursive: true,
+          useTrash: false,
+        });
+      }
+      if (copy) {
+        await vscode.workspace.fs.copy(copy, target, { overwrite: true });
+      }
+      return;
+    } catch (error) {
+      if (attempt >= RESTORE_ATTEMPTS) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+    }
   }
 }
 
@@ -24,11 +72,33 @@ export async function holdInstalledCopy(
 ): Promise<HeldCopy> {
   const held: Array<{ target: vscode.Uri; copy?: vscode.Uri }> = [];
   const nested: string[] = [];
+  const marks = targets.map((target) => normalizePath(target.fsPath));
+  const release = () => {
+    for (const mark of marks) {
+      const index = replacing.indexOf(mark);
+      if (index >= 0) {
+        replacing.splice(index, 1);
+      }
+    }
+    marks.length = 0;
+  };
   const dropHold = async () => {
     await vscode.workspace.fs.delete(holdDirectory, {
       recursive: true,
       useTrash: false,
     });
+  };
+  const finish = async () => {
+    try {
+      await dropHold();
+    } catch {
+      await Promise.resolve(
+        vscode.workspace.fs.writeFile(
+          vscode.Uri.joinPath(holdDirectory, DONE_MARKER),
+          new Uint8Array(),
+        ),
+      ).catch(() => undefined);
+    }
   };
   try {
     await vscode.workspace.fs.createDirectory(holdDirectory);
@@ -44,43 +114,114 @@ export async function holdInstalledCopy(
         nested.push(...(await listNestedInstalls(copy, [], true)));
       }
     }
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.joinPath(holdDirectory, MANIFEST),
+      Buffer.from(
+        JSON.stringify({
+          createdAt: Date.now(),
+          targets: held
+            .filter((entry) => entry.copy)
+            .map((entry) => entry.target.fsPath),
+        }),
+        "utf8",
+      ),
+    );
   } catch (error) {
     await dropHold().catch(() => undefined);
     throw error;
   }
+  replacing.push(...marks);
 
   return {
     location: holdDirectory.fsPath,
     async restore() {
-      for (const { target, copy } of held) {
-        if (await exists(target)) {
-          await vscode.workspace.fs.delete(target, {
-            recursive: true,
-            useTrash: false,
-          });
+      try {
+        for (const { target, copy } of held) {
+          await putBack(target, copy);
         }
-        if (copy) {
-          await vscode.workspace.fs.copy(copy, target, { overwrite: false });
-        }
+        await finish();
+      } finally {
+        release();
       }
-      await dropHold().catch(() => undefined);
     },
     async discard() {
-      const [first] = held;
-      if (first?.copy) {
-        for (const relative of nested) {
-          const segments = relative.split("/");
-          const destination = vscode.Uri.joinPath(first.target, ...segments);
-          if (!(await exists(destination))) {
-            await vscode.workspace.fs.copy(
-              vscode.Uri.joinPath(first.copy, ...segments),
-              destination,
-              { overwrite: false },
-            );
+      try {
+        const [first] = held;
+        if (first?.copy) {
+          for (const relative of nested) {
+            const segments = relative.split("/");
+            const destination = vscode.Uri.joinPath(first.target, ...segments);
+            if (!(await exists(destination))) {
+              await vscode.workspace.fs.copy(
+                vscode.Uri.joinPath(first.copy, ...segments),
+                destination,
+                { overwrite: false },
+              );
+            }
           }
         }
+        await finish();
+      } finally {
+        release();
       }
-      await dropHold().catch(() => undefined);
     },
   };
+}
+
+/**
+ * 元に戻せないまま残ったかもしれない控えを返す（戻し失敗や、途中で VS Code が閉じた場合）。
+ * 対象の有無からは成否が分からないので、完了の印がある控え以外は消さない。
+ */
+export async function findUnrestoredHolds(
+  holdsRoot: vscode.Uri,
+  now: number = Date.now(),
+): Promise<Array<{ location: string; targets: string[] }>> {
+  let entries: [string, vscode.FileType][];
+  try {
+    entries = await vscode.workspace.fs.readDirectory(holdsRoot);
+  } catch {
+    return [];
+  }
+  const unrestored: Array<{ location: string; targets: string[] }> = [];
+  for (const [name, type] of entries) {
+    if (type !== vscode.FileType.Directory) {
+      continue;
+    }
+    const directory = vscode.Uri.joinPath(holdsRoot, name);
+    if (await exists(vscode.Uri.joinPath(directory, DONE_MARKER))) {
+      await Promise.resolve(
+        vscode.workspace.fs.delete(directory, {
+          recursive: true,
+          useTrash: false,
+        }),
+      ).catch(() => undefined);
+      continue;
+    }
+    let createdAt: number;
+    let targets: string[] = [];
+    try {
+      const manifest = JSON.parse(
+        Buffer.from(
+          await vscode.workspace.fs.readFile(
+            vscode.Uri.joinPath(directory, MANIFEST),
+          ),
+        ).toString("utf8"),
+      ) as { createdAt?: number; targets?: unknown };
+      createdAt = Number(manifest.createdAt);
+      if (Array.isArray(manifest.targets)) {
+        targets = manifest.targets.map(String);
+      }
+    } catch {
+      // 0.2.77 の控えには一覧がない。
+      try {
+        createdAt = (await vscode.workspace.fs.stat(directory)).mtime;
+      } catch {
+        continue;
+      }
+    }
+    if (now - createdAt >= UNRESTORED_MIN_AGE_MS) {
+      unrestored.push({ location: directory.fsPath, targets });
+    }
+  }
+  return unrestored;
 }

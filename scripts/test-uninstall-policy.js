@@ -4,6 +4,7 @@
 // and the local-edit check against the recorded source revision.
 
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const Module = require("node:module");
@@ -56,15 +57,23 @@ const vscode = {
   workspace: {
     fs: {
       readFile: (uri) => fs.promises.readFile(uri.fsPath),
-      stat: (uri) => fs.promises.stat(uri.fsPath),
+      writeFile: (uri, bytes) => fs.promises.writeFile(uri.fsPath, bytes),
+      stat: async (uri) => ({
+        type: (await fs.promises.stat(uri.fsPath)).isDirectory() ? 2 : 1,
+      }),
       createDirectory: (uri) =>
         fs.promises.mkdir(uri.fsPath, { recursive: true }),
-      copy: (from, to) =>
-        fs.promises.cp(from.fsPath, to.fsPath, {
+      copy: async (from, to, options = {}) => {
+        // Like VS Code, overwriting replaces the destination instead of merging.
+        if (options.overwrite) {
+          await fs.promises.rm(to.fsPath, { recursive: true, force: true });
+        }
+        await fs.promises.cp(from.fsPath, to.fsPath, {
           recursive: true,
           errorOnExist: true,
           force: false,
-        }),
+        });
+      },
       delete: (uri) =>
         fs.promises.rm(uri.fsPath, { recursive: true, force: true }),
       readDirectory: async (uri) =>
@@ -76,8 +85,10 @@ const vscode = {
 };
 
 const src = path.join(__dirname, "..", "src");
+const localContent = requireTypeScriptModule(path.join(src, "localContent.ts"));
 const policy = requireTypeScriptModule(path.join(src, "uninstallPolicy.ts"), {
   vscode,
+  "./localContent": localContent,
   "./resourceRevision": {
     matchesGitBlob: (bytes, sha) =>
       crypto
@@ -195,6 +206,51 @@ async function main() {
     await fs.promises.writeFile(path.join(skill, "SKILL.md"), "# changed\n");
     assert.equal(await check(), "edited");
 
+    // An untouched folder matches its Git tree id without any listing, and files
+    // that tools generate are not edits.
+    const clean = path.join(root, "clean");
+    await fs.promises.mkdir(path.join(clean, "scripts"), { recursive: true });
+    await fs.promises.writeFile(path.join(clean, "SKILL.md"), "# c\n");
+    await fs.promises.writeFile(path.join(clean, "scripts", "a.py"), "print(1)\n");
+    await fs.promises.writeFile(path.join(clean, "scripts-b.md"), "b\n");
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: clean, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("-c", "core.autocrlf=false", "add", "-A");
+    const treeSha = git("write-tree");
+    await fs.promises.rm(path.join(clean, ".git"), { recursive: true, force: true });
+    await fs.promises.writeFile(path.join(clean, ".skill-meta.json"), "{}");
+    await fs.promises.mkdir(path.join(clean, "scripts", "__pycache__"));
+    await fs.promises.writeFile(path.join(clean, "scripts", "__pycache__", "a.cpython-312.pyc"), "x");
+    await fs.promises.writeFile(path.join(clean, ".DS_Store"), "x");
+    const offlineCheck = () =>
+      detectLocalEdits({
+        target: vscode.Uri.file(clean),
+        isDirectory: true,
+        revision: { ...revision, contentSha: treeSha },
+        listFiles: async () => assert.fail("no listing needed"),
+      });
+    assert.equal(await offlineCheck(), "clean");
+    // Line endings alone are not an edit either.
+    await fs.promises.writeFile(path.join(clean, "SKILL.md"), "# c\r\n");
+    assert.equal(await offlineCheck(), "clean");
+    // A real edit needs the listing; a failure is reported, not guessed.
+    await fs.promises.writeFile(path.join(clean, "SKILL.md"), "# mine\n");
+    let listError;
+    assert.equal(
+      await detectLocalEdits({
+        target: vscode.Uri.file(clean),
+        isDirectory: true,
+        revision: { ...revision, contentSha: treeSha },
+        listFiles: async () => {
+          throw new Error("offline");
+        },
+        onListError: (error) => (listError = error.message),
+      }),
+      "unverified",
+    );
+    assert.equal(listError, "offline");
+
     // A single file is verified offline against its recorded blob.
     const agent = path.join(root, "a.agent.md");
     await fs.promises.writeFile(agent, "body\n");
@@ -249,6 +305,91 @@ async function main() {
       "a nested independent skill survives a successful replace",
     );
     assert.equal(fs.existsSync(path.join(root, "hold")), false);
+
+    // Restoring survives a locked folder and a writer that recreates it.
+    const { findUnrestoredHolds, isBeingReplaced } = requireTypeScriptModule(
+      path.join(src, "reinstallHold.ts"),
+      { vscode, "./uninstallPolicy": policy },
+    );
+    const contended = await hold();
+    await fs.promises.writeFile(path.join(outer, ".skill-meta.json"), "{}");
+    const holdModule = requireTypeScriptModule(
+      path.join(src, "reinstallHold.ts"),
+      { vscode, "./uninstallPolicy": policy },
+    );
+    const copyKept = await holdModule.holdInstalledCopy(
+      [target],
+      vscode.Uri.file(path.join(root, "hold-2")),
+    );
+    assert.equal(holdModule.isBeingReplaced(path.join(outer, "SKILL.md")), true);
+    assert.equal(holdModule.isBeingReplaced(`${outer}-other`), false);
+    const realDelete = vscode.workspace.fs.delete;
+    const realCopy = vscode.workspace.fs.copy;
+    let locked = 1;
+    let recreated = 1;
+    vscode.workspace.fs.delete = async (uri, options) => {
+      if (uri.fsPath === outer && locked-- > 0) {
+        throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      }
+      return realDelete(uri, options);
+    };
+    vscode.workspace.fs.copy = async (from, to, options) => {
+      if (to.fsPath === outer && recreated-- > 0) {
+        await fs.promises.mkdir(outer, { recursive: true });
+        await fs.promises.writeFile(path.join(outer, ".skill-meta.json"), "late write");
+      }
+      return realCopy(from, to, options);
+    };
+    await fs.promises.rm(path.join(outer, "inner"), { recursive: true });
+    try {
+      await copyKept.restore();
+    } finally {
+      vscode.workspace.fs.delete = realDelete;
+      vscode.workspace.fs.copy = realCopy;
+    }
+    assert.equal(holdModule.isBeingReplaced(outer), false);
+    assert.equal(
+      await fs.promises.readFile(path.join(outer, ".skill-meta.json"), "utf8"),
+      "{}",
+    );
+    assert.equal(fs.existsSync(path.join(root, "hold-2")), false);
+    await contended.discard();
+
+    // Copies that were never put back are reported; finished ones are removed.
+    const holds = path.join(root, "holds");
+    const abandoned = path.join(root, "abandoned");
+    await fs.promises.mkdir(abandoned);
+    await fs.promises.writeFile(path.join(abandoned, "SKILL.md"), "# x\n");
+    const intact = path.join(root, "intact");
+    await fs.promises.mkdir(intact);
+    await fs.promises.writeFile(path.join(intact, "SKILL.md"), "# y\n");
+    const lost = await holdModule.holdInstalledCopy(
+      [vscode.Uri.file(abandoned)],
+      vscode.Uri.file(path.join(holds, "lost")),
+    );
+    await holdModule.holdInstalledCopy(
+      [vscode.Uri.file(intact)],
+      vscode.Uri.file(path.join(holds, "done")),
+    );
+    await fs.promises.rm(abandoned, { recursive: true });
+    assert.deepEqual(await findUnrestoredHolds(vscode.Uri.file(holds)), [], "recent holds are left alone");
+    const later = Date.now() + 60 * 60 * 1000;
+    // A hold that was never confirmed is reported, never deleted, even when the
+    // target looks present.
+    const reported = await findUnrestoredHolds(vscode.Uri.file(holds), later);
+    assert.deepEqual(
+      reported.sort((a, b) => a.location.localeCompare(b.location)),
+      [
+        { location: path.join(holds, "done"), targets: [intact] },
+        { location: lost.location, targets: [abandoned] },
+      ],
+    );
+    assert.deepEqual((await fs.promises.readdir(holds)).sort(), ["done", "lost"]);
+    // A finished hold that could not be deleted carries a marker and goes now.
+    await fs.promises.writeFile(path.join(holds, "done", "done"), "");
+    assert.equal((await findUnrestoredHolds(vscode.Uri.file(holds), later)).length, 1);
+    assert.deepEqual(await fs.promises.readdir(holds), ["lost"]);
+    assert.equal(isBeingReplaced(abandoned), false);
   } finally {
     await fs.promises.rm(root, { recursive: true, force: true });
   }

@@ -1150,12 +1150,16 @@ test("batch reinstall commands stop between resources and report unprocessed ite
       start,
       extensionSource.indexOf(endMarker, start),
     );
-    assert.match(body, /cancellable:\s*true/, `${label} must be cancellable`);
-    assert.match(body, /async \(progress, token\)/);
-    assert.match(body, /if \(token\.isCancellationRequested\)/);
-    assert.match(body, /cancelled \? completed/);
-    assert.match(body, /getBatchCancellationSuffix\(completed,/);
+    assert.match(body, /runBulkReinstall\(\{/, `${label} must use the shared runner`);
   }
+  // Cancellation and counting live in the shared runner (test-bulk-reinstall.js).
+  const start = extensionSource.indexOf("async function performBulkReinstall");
+  const runner = extensionSource.slice(
+    start,
+    extensionSource.indexOf("async function takeUnnoticedMissing", start),
+  );
+  assert.match(runner, /cancellable:\s*true/);
+  assert.match(runner, /isCancelled: \(\) => token\.isCancellationRequested/);
 });
 
 test("batch uninstall commands report failures and stop between skills", () => {

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.78] - 2026-12-23
+
+### Changed
+
+- **Bulk Reinstall Starts at Once and Never Waits on a Notification / 一括再インストールはすぐ始まり、通知を待たない** - Every bulk reinstall shows cancellable progress immediately, refreshes the index itself and reports items it cannot resolve in the result. It no longer stops behind an "Update the index?" notification that hides after a few seconds. Retry is a button on the result. One bulk operation runs at a time / 一括再インストールはすぐに中止できる進捗を出し、インデックスは自分で更新して、解決できない項目は結果で知らせます。数秒で隠れる「インデックスを更新しますか？」の通知を待って止まることがなくなりました。再試行は結果の通知のボタンです。一括操作は同時に 1 つだけ実行します。
+- **Bulk Reinstall Asks Before Overwriting Edits / 一括再インストールは編集を上書きする前に確認** - Edited or unverifiable resources are listed with "Overwrite and Reinstall" or "Reinstall Without Them". If GitHub cannot be reached or is rate limited, the run stops with the cause and changes nothing. Files that tools generate (`__pycache__`, `*.pyc`, `.DS_Store`) are no longer treated as edits by bulk, single or uninstall checks / 編集済み・確認できないリソースは一覧を示し、「上書きして再インストール」か「該当リソースを除いて再インストール」を選びます。GitHub に接続できない、またはレート制限中の場合は、原因を示して中止し、何も変更しません。`__pycache__`・`*.pyc`・`.DS_Store` などの生成ファイルは、一括・単体・アンインストールのどの確認でも編集とみなしません。
+- **Icons and Row Buttons / アイコンと行のボタン** - Output regeneration uses the pencil icon and the update check the circular arrow; the row buttons are back in the positions they had before 0.2.77. The ↻ on the workspace Skills group also offers **Update Changed Only** / 出力の再生成は鉛筆、更新の確認は丸矢印のアイコンにし、行のボタンは 0.2.77 より前の並びに戻しました。ワークスペースのスキルグループの ↻ からは **変更分だけ更新** も選べます。
+
+### Fixed
+
+- **Restoring a Copy After a Failed Reinstall / 失敗した再インストールの復元** - Background metadata updates no longer write into a folder that is being replaced, restoring retries after a locked folder, and a copy that still could not be put back is reported at the next startup / 入れ替え中のフォルダにはメタデータの自動更新が書き込まないようにし、フォルダがロックされていた場合は復元をやり直します。それでも戻せなかったコピーは次の起動時に知らせます。
+
 ## [0.2.77] - 2026-12-23
 
 ### Added

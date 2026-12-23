@@ -179,8 +179,11 @@ function inspectReinstallCallers(sourceText, fileName) {
   const visit = (node, insideProgress) => {
     let childInsideProgress = insideProgress;
     if (
-      ts.isCallExpression(node) &&
-      node.expression.getText(sourceFile).endsWith("withProgress")
+      (ts.isCallExpression(node) &&
+        node.expression.getText(sourceFile).endsWith("withProgress")) ||
+      // The shared bulk runner calls runOne inside its progress notification.
+      (ts.isPropertyAssignment(node) &&
+        node.name.getText(sourceFile) === "runOne")
     ) {
       childInsideProgress = true;
     }
@@ -565,9 +568,12 @@ async function main() {
     );
     assert.match(
       extensionSource,
-      /const record = await reinstallUserResource\(/,
+      /runOne: async \(resource\) =>\s*\(await reinstallUserResource\(/,
     );
-    assert.match(extensionSource, /const record = await reinstallResource\(/);
+    assert.match(
+      extensionSource,
+      /runOne: async \(child\) =>\s*\(await reinstallResource\(child, \{/,
+    );
   });
 
   await test("batch failure reports require a click without holding the batch", async () => {
@@ -628,9 +634,132 @@ async function main() {
     assert.deepStrictEqual(notifications[1], ["cancelled"]);
     assert.strictEqual(
       (extensionSource.match(/showReinstallBatchFailure\(/g) || []).length,
-      5,
-      "all four batch reinstall entry points must share the report action",
+      2,
+      "every batch reinstall reports through the one shared runner",
     );
+
+    // Retry is offered as a button on the same result, never as a blocking question.
+    const retried = [];
+    showFailure("retryable", failed, async () => retried.push("retry"));
+    assert.deepStrictEqual(notifications[2], ["retryable", "Retry", "Report Bug"]);
+    choose("Retry");
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(retried, ["retry"]);
+  });
+
+  await test("bulk reinstall finishes while notifications stay unanswered", async () => {
+    const parsed = ts.createSourceFile(
+      extensionPath,
+      extensionSource,
+      ts.ScriptTarget.ES2020,
+      true,
+    );
+    const wanted = [
+      "runBulkReinstall",
+      "performBulkReinstall",
+      "showReinstallBatchFailure",
+      "getReinstallRecoverySuffix",
+    ];
+    const declarations = new Map();
+    const visit = (node) => {
+      if (ts.isFunctionDeclaration(node) && node.name) {
+        declarations.set(node.name.text, node.getText(parsed));
+      }
+      node.forEachChild(visit);
+    };
+    visit(parsed);
+    wanted.forEach((name) => assert.ok(declarations.get(name), `${name} not found`));
+    const code = ts.transpileModule(
+      `${wanted.map((name) => declarations.get(name)).join("\n")}\nrunBulkReinstall;`,
+      { compilerOptions: { target: ts.ScriptTarget.ES2020 } },
+    ).outputText;
+
+    const bulk = requireTypeScriptModule(
+      path.join(repoRoot, "src", "bulkReinstall.ts"),
+    );
+    const never = () => new Promise(() => {});
+    const progressMessages = [];
+    const refreshed = [];
+    const names = Array.from({ length: 54 }, (_, index) => `skill-${index + 1}`);
+    const items = names.map((name) => ({ name, source: "repo", remotePath: name }));
+    let indexed = new Set(names.slice(6));
+    const run = vm.runInNewContext(code, {
+      context: {},
+      vscode: {
+        ProgressLocation: { Notification: 15 },
+        window: {
+          showInformationMessage: never,
+          showWarningMessage: never,
+          showErrorMessage: never,
+          withProgress: (_options, task) =>
+            task(
+              { report: (value) => progressMessages.push(value.message) },
+              { isCancellationRequested: false },
+            ),
+        },
+      },
+      runInBulkGate: bulk.createBulkGate(() => assert.fail("not busy")),
+      planBulkReinstall: bulk.planBulkReinstall,
+      runBulkItems: bulk.runBulkItems,
+      loadSkillIndex: async () => indexed,
+      createUpstreamOptions: async () => ({}),
+      createUpstreamFileLister: () => async () => [],
+      isKnownIndexedSourceId: () => true,
+      normalizeInstalledRemotePath: (value) => value,
+      classifyMissingResources: async (_index, metas) => ({
+        updatable: metas.slice(0, 5),
+        unresolvable: metas.slice(5).map((meta) => ({ meta, status: "unregistered" })),
+      }),
+      showUnresolvableResources: never,
+      refreshIndexForRecovery: async (_index, sourceIds) => {
+        refreshed.push(sourceIds.length);
+        indexed = new Set(names.filter((name) => name !== "skill-6"));
+        return indexed;
+      },
+      getSourceRefreshSummary: () => "repo",
+      findReassignment: async () => undefined,
+      getResourceKind: () => "skill",
+      checkInstalledEdits: async () => ({ state: "clean" }),
+      createUnstartedReinstallRecord,
+      getLowGitHubQuota: () => undefined,
+      getBatchFailureMessage: (label, success, total) => `${label} ${success}/${total}`,
+      getBatchCancellationSuffix: () => "",
+      getBatchRateLimitSuffix: () => "",
+      isReinstallRetryable: () => false,
+      buildReinstallBatchReport: () => ({}),
+      messages: { actionReportBug: () => "Report Bug" },
+      isJapanese: () => false,
+      logger: { info() {}, warn() {}, error() {} },
+      MAX_MISSING_CHECKS_PER_STARTUP: 20,
+    });
+
+    let finished = false;
+    let reinstalled = 0;
+    const done = run({
+      scopeLabel: "Skills",
+      progressTitle: "Reinstalling",
+      items,
+      name: (item) => item.name,
+      kind: () => "skill",
+      meta: (item) => item,
+      findInIndex: (index, item) => (index.has(item.name) ? item : undefined),
+      installedPath: () => undefined,
+      runOne: async (item, index) => {
+        if (!index.has(item.name)) {
+          return createUnstartedReinstallRecord(item.name, "not-found", "skill");
+        }
+        reinstalled++;
+        return { task: { name: item.name }, result: { success: true } };
+      },
+      interactive: true,
+      afterRun: async () => {},
+    }).then(() => (finished = true));
+    await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 2000))]);
+
+    assert.strictEqual(finished, true, "an unanswered notification must not stall the run");
+    assert.match(progressMessages[0], /Checking the sources/);
+    assert.deepStrictEqual(refreshed, [5], "the source is refreshed without asking");
+    assert.strictEqual(reinstalled, 53);
   });
 
   await test("update-changed-only delegates to the staged update flow and never reinstalls", async () => {

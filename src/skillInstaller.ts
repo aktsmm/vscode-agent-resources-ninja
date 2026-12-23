@@ -3354,6 +3354,8 @@ export async function refreshSingleSkillMetadata(
     }
 
     if (updated) {
+      // A folder that is being removed or replaced must not be recreated here.
+      await vscode.workspace.fs.stat(skillMdUri);
       await vscode.workspace.fs.writeFile(
         metaPath,
         Buffer.from(JSON.stringify(meta, null, 2), "utf-8"),

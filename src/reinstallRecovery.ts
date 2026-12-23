@@ -38,6 +38,7 @@ export interface ReinstallTaskResult<T> {
   restored?: boolean;
   /** Where the held copy stays when putting it back failed. */
   heldAt?: string;
+  restoreError?: unknown;
   stage: "not-started" | "remove" | "install" | "complete";
   failureKind?: ReinstallFailureKind;
   error?: unknown;
@@ -179,8 +180,9 @@ export async function runReinstallTask<T>(
             await held.restore();
             failed.removed = false;
             failed.restored = true;
-          } catch {
+          } catch (restoreError) {
             failed.heldAt = held.location;
+            failed.restoreError = restoreError;
           }
         }
         return failed;
