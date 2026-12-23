@@ -50,12 +50,23 @@ const blobSha = (text) => {
 const vscode = {
   Uri: {
     file: (fsPath) => ({ fsPath }),
-    joinPath: (base, name) => ({ fsPath: path.join(base.fsPath, name) }),
+    joinPath: (base, ...names) => ({ fsPath: path.join(base.fsPath, ...names) }),
   },
   FileType: { File: 1, Directory: 2 },
   workspace: {
     fs: {
       readFile: (uri) => fs.promises.readFile(uri.fsPath),
+      stat: (uri) => fs.promises.stat(uri.fsPath),
+      createDirectory: (uri) =>
+        fs.promises.mkdir(uri.fsPath, { recursive: true }),
+      copy: (from, to) =>
+        fs.promises.cp(from.fsPath, to.fsPath, {
+          recursive: true,
+          errorOnExist: true,
+          force: false,
+        }),
+      delete: (uri) =>
+        fs.promises.rm(uri.fsPath, { recursive: true, force: true }),
       readDirectory: async (uri) =>
         (await fs.promises.readdir(uri.fsPath, { withFileTypes: true })).map(
           (entry) => [entry.name, entry.isDirectory() ? 2 : 1],
@@ -210,6 +221,34 @@ async function main() {
       [".", "plain"],
       "a folder that is itself a managed root is reported",
     );
+
+    // A bulk reinstall keeps the old copy until the new one is complete.
+    const { holdInstalledCopy } = requireTypeScriptModule(
+      path.join(src, "reinstallHold.ts"),
+      { vscode, "./uninstallPolicy": policy },
+    );
+    const hold = () =>
+      holdInstalledCopy([target], vscode.Uri.file(path.join(root, "hold")));
+    const failed = await hold();
+    await fs.promises.rm(outer, { recursive: true });
+    await fs.promises.mkdir(outer);
+    await fs.promises.writeFile(path.join(outer, "partial"), "x");
+    await failed.restore();
+    assert.deepStrictEqual((await fs.promises.readdir(outer)).sort(), [
+      ".skill-meta.json",
+      "inner",
+      "plain",
+    ]);
+    const succeeded = await hold();
+    await fs.promises.rm(outer, { recursive: true });
+    await fs.promises.mkdir(outer);
+    await succeeded.discard();
+    assert.deepStrictEqual(
+      await fs.promises.readdir(outer),
+      ["inner"],
+      "a nested independent skill survives a successful replace",
+    );
+    assert.equal(fs.existsSync(path.join(root, "hold")), false);
   } finally {
     await fs.promises.rm(root, { recursive: true, force: true });
   }

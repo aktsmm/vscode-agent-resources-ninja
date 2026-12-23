@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Sources Left Unchanged Are Named / 更新されなかったソースを表示** - A manual index update lists sources kept because the scan returned nothing or their scanner is not supported, instead of reporting them as updated / 手動のインデックス更新は、走査結果が 0 件で保持したソースや未対応の走査方式のソースを名前で示し、更新済みとして扱いません。
 
+- **Output Settings Follow Agent Skills Ninja / 出力設定を Agent Skills Ninja から引き継ぐ** - When `instructionFile`, `outputFormat` / `useRefOutput`, `refCatalogFormat` or `autoUpdateInstruction` is not set here, values you explicitly set for Agent Skills Ninja are used (its `outputFormat: none` writes nothing) / `instructionFile`・`outputFormat` / `useRefOutput`・`refCatalogFormat`・`autoUpdateInstruction` をこちらで指定していない場合は、Agent Skills Ninja で明示した値を使います（`outputFormat: none` は書き出さない）。
+
+- **Removing the Plaintext Token Keeps the Stored One / 平文トークンを消しても保存済みは残る** - Emptying `resourceNinja.githubToken` no longer deletes the SecretStorage token; startup offers to remove leftover plaintext, and only **Clear Stored and Configured GitHub Token** removes both / `resourceNinja.githubToken` を空にしても SecretStorage のトークンは消しません。残った平文は起動時に削除を提案し、両方を消すのは **保存・設定済み GitHub トークンをクリア** だけです。
+
+- **Bulk Reinstall Keeps Copies That Fail / 一括再インストールは失敗してもコピーを残す** - Reinstall All, group and multiple-selection reinstall keep a copy before removing, put it back when the download fails or is incomplete (with hook registrations), and keep separately installed child skills / すべて再インストール・グループ・複数選択の再インストールは、削除前にコピーを控え、取得に失敗・不完全なら（hook の登録も含めて）元に戻します。別途インストールした子スキルは残ります。
+
 ## [0.2.76] - 2026-12-02
 
 ### Fixed

@@ -304,6 +304,7 @@ async function main() {
           getConfiguredCoexistenceMode: () => "auto",
           getConfiguredGlobalHomeDirectory: () => undefined,
           getConfiguredInstructionFilePath: () => "AGENTS.md",
+          getInheritedSetting: (config, key) => config.get(key),
           getConfiguredIncludeLocalResources: () => true,
           getConfiguredIncludeExplicitOnlySkills: () => includeExplicitOnly,
           getInstructionBlockKinds: () => ["skill"],

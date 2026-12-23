@@ -129,7 +129,7 @@ test("edit when-to-use prompt handles disabled sync target", () => {
 
 test("edit when-to-use prompt distinguishes automatic update disabled", () => {
   assert.match(editWhenToUseSource, /const autoUpdateInstruction =/);
-  assert.match(editWhenToUseSource, /autoUpdateInstruction"\) !== false/);
+  assert.match(editWhenToUseSource, /getConfiguredAutoUpdateInstruction\(config\)/);
   assert.match(
     editWhenToUseSource,
     /Automatic instruction updates are disabled/,

@@ -69,6 +69,14 @@ const execCalls = [];
 let informationMessages = [];
 let errorMessages = [];
 let warningMessages = [];
+let warningChoice;
+const promptStateMap = new Map();
+const workspaceState = {
+  get: (key) => promptStateMap.get(key),
+  update: async (key, value) => {
+    promptStateMap.set(key, value);
+  },
+};
 
 // `gh auth token` is invoked via `await import("child_process")`, which resolves
 // after the Module._load stub is restored. Monkeypatch the real singleton's
@@ -101,6 +109,7 @@ const vscodeStub = {
     },
     showWarningMessage: async (message) => {
       warningMessages.push(message);
+      return warningChoice;
     },
   },
   workspace: {
@@ -142,6 +151,13 @@ const i18nStub = {
     githubTokenNotStored: () => "token not stored",
     githubTokenClearFailed: () => "token clear failed",
     ghCliTimedOut: () => "gh timed out",
+    githubTokenRemoveLegacyPlaintext: () => "remove",
+    actionDontAskAgain: () => "never",
+    actionCancel: () => "cancel",
+    githubTokenLegacyPlaintextFound: () => "plaintext copy",
+    githubTokenLegacyPlaintextOnly: () => "plaintext only",
+    githubTokenLegacyPlaintextRemoved: () => "plaintext removed",
+    githubTokenLegacyPlaintextRemoveFailed: () => "plaintext kept",
   },
 };
 
@@ -170,7 +186,7 @@ function loadGithubAuth() {
       "./githubCredentialBlocklist": githubCredentialBlocklist,
     },
   );
-  instance.initializeGitHubAuth({ secrets: secretStorage });
+  instance.initializeGitHubAuth({ secrets: secretStorage, workspaceState });
   return instance;
 }
 
@@ -187,6 +203,8 @@ function resetState() {
   informationMessages = [];
   errorMessages = [];
   warningMessages = [];
+  warningChoice = undefined;
+  promptStateMap.clear();
   loggerWarnings.length = 0;
   secretDeleteError = undefined;
   githubAuth.resetGhCliTokenState();
@@ -859,16 +877,43 @@ const tests = [
     },
   },
   {
-    name: "Clearing config token removes it from SecretStorage",
+    name: "Clearing config token keeps the SecretStorage token",
     run: async () => {
       secretMap.set(SECRET_KEY, "old-tok");
       configState.githubToken = "";
 
       await githubAuth.syncConfiguredGitHubToken();
-      assert.strictEqual(secretMap.has(SECRET_KEY), false);
+      assert.strictEqual(secretMap.get(SECRET_KEY), "old-tok");
 
       const result = await githubAuth.resolveGitHubToken();
-      assert.strictEqual(result.source, "none");
+      assert.strictEqual(result.source, "secret");
+    },
+  },
+  {
+    name: "Removing the leftover plaintext copy keeps the stored token",
+    run: async () => {
+      configState.githubToken = "legacy-tok";
+      warningChoice = "remove";
+
+      await githubAuth.offerToRemoveLegacyPlaintextGitHubToken();
+
+      assert.deepStrictEqual(warningMessages, ["plaintext copy"]);
+      assert.strictEqual(configState.githubToken, undefined);
+      assert.strictEqual(secretMap.get(SECRET_KEY), "legacy-tok");
+      assert.deepStrictEqual(informationMessages, ["plaintext removed"]);
+    },
+  },
+  {
+    name: "Dismissing the plaintext offer keeps the setting and stops asking",
+    run: async () => {
+      configState.githubToken = "legacy-tok";
+      warningChoice = "never";
+
+      await githubAuth.offerToRemoveLegacyPlaintextGitHubToken();
+      await githubAuth.offerToRemoveLegacyPlaintextGitHubToken();
+
+      assert.strictEqual(warningMessages.length, 1);
+      assert.strictEqual(configState.githubToken, "legacy-tok");
     },
   },
   {

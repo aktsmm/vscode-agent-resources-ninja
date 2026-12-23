@@ -2715,6 +2715,28 @@ async function assertSkillFolderRemovable(
   }
 }
 
+/** The folder `uninstallSkill` deletes for this name. */
+export async function resolveSkillUninstallUri(
+  skillName: string,
+  workspaceUri: vscode.Uri,
+): Promise<vscode.Uri> {
+  const config = vscode.workspace.getConfiguration("resourceNinja");
+  const skillsRootUri = resolveSkillsDirectoryUri(workspaceUri, config);
+
+  // まずそのままの名前で試す（既存の互換性）
+  const skillPath = vscode.Uri.joinPath(skillsRootUri, skillName);
+  try {
+    await vscode.workspace.fs.stat(skillPath);
+    return skillPath;
+  } catch {
+    // 存在しない場合はサニタイズした名前で試す
+    return vscode.Uri.joinPath(
+      skillsRootUri,
+      sanitizeResourceInstallName(skillName),
+    );
+  }
+}
+
 /**
  * スキルをアンインストールする
  */
@@ -2725,17 +2747,7 @@ export async function uninstallSkill(
 ): Promise<UninstallSkillResult> {
   const config = vscode.workspace.getConfiguration("resourceNinja");
   const skillsRootUri = resolveSkillsDirectoryUri(workspaceUri, config);
-
-  // まずそのままの名前で試す（既存の互換性）
-  let skillPath = vscode.Uri.joinPath(skillsRootUri, skillName);
-
-  try {
-    await vscode.workspace.fs.stat(skillPath);
-  } catch {
-    // 存在しない場合はサニタイズした名前で試す
-    const safeName = sanitizeResourceInstallName(skillName);
-    skillPath = vscode.Uri.joinPath(skillsRootUri, safeName);
-  }
+  const skillPath = await resolveSkillUninstallUri(skillName, workspaceUri);
 
   await assertSkillFolderRemovable(skillPath, skillName);
   try {
@@ -2762,15 +2774,11 @@ export async function uninstallSkill(
   return {};
 }
 
-/**
- * 相対パスからスキルフォルダを削除
- * SKILL.md の相対パスから親フォルダを特定して削除
- */
-export async function uninstallSkillByPath(
+/** What `uninstallSkillByPath` deletes, and the root that bounds it. */
+export function resolveUninstallPathTarget(
   relativePath: string,
   workspaceUri: vscode.Uri,
-  options: UninstallOptions = {},
-): Promise<UninstallSkillResult> {
+) {
   const normalizedPath = relativePath.replace(/\\/g, "/");
   const kind = detectResourceKindFromPath(normalizedPath) || "skill";
   const isAbsoluteResourcePath = path.isAbsolute(relativePath);
@@ -2848,6 +2856,36 @@ export async function uninstallSkillByPath(
       : resourceUri;
     deleteRootUri = workspaceUri;
   }
+
+  return {
+    normalizedPath,
+    kind,
+    isAbsoluteResourcePath,
+    isHookConfigFile,
+    skillPath,
+    deleteRootUri,
+    pluginRootFsPath,
+  };
+}
+
+/**
+ * 相対パスからスキルフォルダを削除
+ * SKILL.md の相対パスから親フォルダを特定して削除
+ */
+export async function uninstallSkillByPath(
+  relativePath: string,
+  workspaceUri: vscode.Uri,
+  options: UninstallOptions = {},
+): Promise<UninstallSkillResult> {
+  const {
+    normalizedPath,
+    kind,
+    isAbsoluteResourcePath,
+    isHookConfigFile,
+    skillPath,
+    deleteRootUri,
+    pluginRootFsPath,
+  } = resolveUninstallPathTarget(relativePath, workspaceUri);
 
   if (kind === "skill") {
     await assertSkillFolderRemovable(skillPath, path.basename(skillPath.fsPath));

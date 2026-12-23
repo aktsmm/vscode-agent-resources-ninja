@@ -6,6 +6,7 @@ import { isJapanese } from "./i18n";
 import {
   DEFAULT_INSTRUCTION_FILE,
   getConfiguredInstructionFilePath,
+  readSiblingSetValue,
 } from "./customizationPaths";
 
 /**
@@ -86,14 +87,20 @@ function getConfiguredUseRefOutput(
     return useRefOutput;
   }
 
-  const explicitOutputFormat = getExplicitConfigurationValue(
-    config.inspect<string>("outputFormat"),
-  );
+  const explicitOutputFormat =
+    getExplicitConfigurationValue(config.inspect<string>("outputFormat")) ??
+    readSiblingOutputFormat();
   if (explicitOutputFormat !== undefined && explicitOutputFormat !== null) {
     return normalizeOutputFormat(explicitOutputFormat) === "ref";
   }
 
   return true;
+}
+
+/** 姉妹拡張で明示された出力形式。"none" は出力先の無効化として扱う。 */
+function readSiblingOutputFormat(): string | undefined {
+  const value = readSiblingSetValue<string>("outputFormat");
+  return typeof value === "string" && value !== "none" ? value : undefined;
 }
 
 /**
@@ -474,7 +481,11 @@ export async function resolveOutputFormat(
   );
   const outputFormat = getConfiguredUseRefOutput(config)
     ? "ref"
-    : normalizeInlineOutputFormat(config.get<string>("outputFormat"));
+    : normalizeInlineOutputFormat(
+        getExplicitConfigurationValue(config.inspect<string>("outputFormat")) ??
+          readSiblingOutputFormat() ??
+          config.get<string>("outputFormat"),
+      );
 
   // instructionFile は常にユーザー設定を使用（自動検出しない）
   const instructionFile = getConfiguredInstructionFilePath(config);

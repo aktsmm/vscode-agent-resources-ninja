@@ -34,7 +34,8 @@ const IN_PLACE_FILE_KINDS: ReadonlySet<ResourceKind> = new Set<ResourceKind>([
  *   location.
  *
  * Reinstall All, group and multiple-selection reinstall are separate, explicit
- * repair actions that keep the trash-first sequence; they do not use this policy.
+ * repair actions that move the copy to the Trash first and restore a held copy
+ * when the install fails (`reinstallHold.ts`); they do not use this policy.
  */
 export function decideSingleReinstall(
   kind: ResourceKind,

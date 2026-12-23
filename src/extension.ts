@@ -39,6 +39,8 @@ import {
 import {
   initializeGitHubAuth,
   migrateConfiguredGitHubTokenToSecretStorage,
+  offerToRemoveLegacyPlaintextGitHubToken,
+  resetLegacyPlaintextPrompt,
   syncConfiguredGitHubToken,
   deleteConfiguredGitHubTokens,
   deleteStoredGitHubToken,
@@ -59,7 +61,8 @@ import {
   isSkillNotFoundHandledError,
   SkillMeta,
   uninstallSkill,
-  uninstallSkillByPath,
+  resolveSkillUninstallUri,
+  resolveUninstallPathTarget,  uninstallSkillByPath,
   unregisterPluginLocations,
   getInstalledSkills,
   getInstalledSkillsWithMeta,
@@ -218,7 +221,9 @@ import {
   DISABLED_INSTRUCTION_FILE,
   getConfiguredAutoUpdateResourcesOnUpgrade,
   getConfiguredGlobalHomeDirectory,
+  getConfiguredAutoUpdateInstruction,
   getConfiguredInstructionFilePath,
+  readSiblingSetValue,
   getConfiguredLegacyUserProfileInstallTarget,
   getConfiguredAutoDetectWorkspaceSkillRoots,
   findAutoDetectedSkillRoots,
@@ -253,6 +258,7 @@ import {
 import {
   createUnstartedReinstallRecord,
   decideIndexRefreshRecovery,
+  type HeldCopy,
   isReinstallRetryable,
   ReinstallAttemptError,
   ReinstallBatchRecord,
@@ -260,6 +266,7 @@ import {
   retryReinstallBatch,
   runReinstallTask,
 } from "./reinstallRecovery";
+import { holdInstalledCopy } from "./reinstallHold";
 import {
   getPluginLocationsToRegister,
   mergePluginLocations,
@@ -749,11 +756,8 @@ function formatHarnessLinkNotice(
     : messages.harnessLinkBlockedMarkers(link.agentsPath);
 }
 
-async function deleteInstalledResourceByPath(
-  kind: ResourceKind,
-  fullPath: string,
-  allowedRootFsPath: string,
-): Promise<void> {
+/** What deleting an installed resource removes: its folder, or its file and sidecar. */
+function getInstalledResourceTargets(kind: ResourceKind, fullPath: string) {
   const isDirectoryBackedHook =
     kind === "hook" && !isFileBackedHookResourcePath(fullPath);
   // A plugin is scanned by its manifest, but the installed unit is the whole folder.
@@ -769,6 +773,45 @@ async function deleteInstalledResourceByPath(
         ? path.dirname(fullPath)
         : fullPath),
   );
+  const targets = isDirectoryTarget
+    ? [targetUri]
+    : [targetUri, vscode.Uri.file(getResourceMetadataPath(fullPath, kind))];
+  return { targetUri, isDirectoryTarget, pluginRootFsPath, targets };
+}
+
+/** Copies what a bulk reinstall is about to remove, so a failed download keeps it. */
+async function holdReinstallCopy(
+  context: vscode.ExtensionContext,
+  targets: readonly vscode.Uri[],
+  afterRestore?: () => Promise<unknown>,
+): Promise<HeldCopy> {
+  const held = await holdInstalledCopy(
+    targets,
+    vscode.Uri.joinPath(
+      context.globalStorageUri,
+      "reinstall-hold",
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    ),
+  );
+  if (!afterRestore) {
+    return held;
+  }
+  return {
+    ...held,
+    restore: async () => {
+      await held.restore();
+      await afterRestore();
+    },
+  };
+}
+
+async function deleteInstalledResourceByPath(
+  kind: ResourceKind,
+  fullPath: string,
+  allowedRootFsPath: string,
+): Promise<void> {
+  const { targetUri, isDirectoryTarget, pluginRootFsPath } =
+    getInstalledResourceTargets(kind, fullPath);
   if (
     !isDeletableWithin(allowedRootFsPath, targetUri.fsPath) ||
     !isRealPathStrictlyInside(allowedRootFsPath, targetUri.fsPath)
@@ -1387,30 +1430,23 @@ export async function activate(
 
   // GitHub 認証を初期化し、旧設定のトークンを SecretStorage へ移行
   initializeGitHubAuth(context);
+  const logMigrationFailure = (error: unknown) =>
+    logger.warn(
+      `Failed to migrate GitHub token into SecretStorage: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   try {
-    const migrated = await migrateConfiguredGitHubTokenToSecretStorage();
-    if (migrated) {
+    if (await migrateConfiguredGitHubTokenToSecretStorage()) {
       logger.info(
         "Migrated legacy resourceNinja.githubToken setting into SecretStorage.",
       );
-      const removeLegacySetting = messages.actionRemoveLegacyGitHubToken();
-      const action = await vscode.window.showInformationMessage(
-        messages.githubTokenMigrated(),
-        removeLegacySetting,
-      );
-      if (action === removeLegacySetting) {
-        await deleteConfiguredGitHubTokens();
-      }
     }
   } catch (migrationError) {
-    logger.warn(
-      `Failed to migrate GitHub token into SecretStorage: ${
-        migrationError instanceof Error
-          ? migrationError.message
-          : String(migrationError)
-      }`,
-    );
+    logMigrationFailure(migrationError);
   }
+  // Not awaited: an unanswered prompt must not hold back activation.
+  void offerToRemoveLegacyPlaintextGitHubToken().catch(logMigrationFailure);
 
   context.subscriptions.push(
     new vscode.Disposable(() => {
@@ -1708,7 +1744,7 @@ export async function activate(
 
     const config = vscode.workspace.getConfiguration("resourceNinja");
     if (
-      (config.get<boolean>("autoUpdateInstruction") ?? true) &&
+      getConfiguredAutoUpdateInstruction(config) &&
       isInstructionTargetEnabled(config)
     ) {
       await updateInstructionFile(workspaceFolder.uri, context);
@@ -2744,8 +2780,8 @@ export async function activate(
     const retryLabel = isJapanese() ? "再試行" : "Retry";
     const choice = await vscode.window.showWarningMessage(
       isJapanese()
-        ? `${record.task.name} の再インストールに一時的な問題が発生しました。既存ファイルを再度削除せずに、もう1回だけ試しますか？`
-        : `A transient problem interrupted reinstalling ${record.task.name}. Retry once without removing the existing files again?`,
+        ? `${record.task.name} の再インストールに一時的な問題が発生しました。インストール済みのコピーは残しています。もう1回だけ試しますか？`
+        : `A transient problem interrupted reinstalling ${record.task.name}. The installed copy was kept. Retry once?`,
       retryLabel,
     );
     if (choice !== retryLabel) {
@@ -2824,13 +2860,41 @@ export async function activate(
       });
   }
 
-  function getReinstallTrashRecoverySuffix(failedCount: number): string {
-    if (failedCount === 0) {
-      return "";
+  /** Says what happened to the installed copies of the reinstalls that failed. */
+  function getReinstallRecoverySuffix(
+    records: ReadonlyArray<ReinstallBatchRecord<InstallSkillResult>>,
+  ): string {
+    const failed = records.filter((record) => !record.result.success);
+    const ja = isJapanese();
+    const notes: string[] = [];
+    if (failed.some((record) => record.result.restored)) {
+      notes.push(
+        ja
+          ? "失敗したものは、インストール済みのコピーをそのまま残しています。"
+          : "Failed items keep their installed copy.",
+      );
     }
-    return isJapanese()
-      ? " 削除後に失敗したリソースはごみ箱から復元できます。"
-      : " Resources that failed after removal can be restored from the trash.";
+    const heldAt = failed
+      .map((record) => record.result.heldAt)
+      .filter((location): location is string => !!location);
+    if (heldAt.length > 0) {
+      logger.error(
+        `[Resource Ninja] Copies that could not be put back: ${heldAt.join(", ")}`,
+      );
+      notes.push(
+        ja
+          ? `元に戻せなかったコピーは ${heldAt[0]} などに残っています（出力ログに一覧）。`
+          : `Copies that could not be put back remain in ${heldAt[0]} and others listed in the output log.`,
+      );
+    }
+    if (failed.some((record) => record.result.removed)) {
+      notes.push(
+        ja
+          ? "削除後に失敗したリソースはごみ箱から復元できます。"
+          : "Resources that failed after removal can be restored from the trash.",
+      );
+    }
+    return notes.length > 0 ? ` ${notes.join(" ")}` : "";
   }
 
   function getBatchCancellationSuffix(
@@ -3116,10 +3180,32 @@ export async function activate(
       browseProvider.refresh();
     }
 
-    // インストラクションファイルまたは出力フォーマットが変更されたら自動更新
-    if (
+    // 姉妹拡張の出力設定は、こちらが未指定のときだけ引き継ぐので、その変更にも追従する
+    const ownOutputConfig = vscode.workspace.getConfiguration("resourceNinja");
+    const isOwnUnset = (key: string): boolean => {
+      const value = ownOutputConfig.inspect(key);
+      return (
+        value?.globalValue === undefined &&
+        value?.workspaceValue === undefined &&
+        value?.workspaceFolderValue === undefined
+      );
+    };
+    const inheritedChanged = (key: string): boolean =>
+      e.affectsConfiguration(`skillNinja.${key}`) && isOwnUnset(key);
+    const instructionTargetChanged =
       e.affectsConfiguration("resourceNinja.instructionFile") ||
       e.affectsConfiguration("resourceNinja.customInstructionPath") ||
+      inheritedChanged("instructionFile") ||
+      inheritedChanged("customInstructionPath") ||
+      (inheritedChanged("outputFormat") &&
+        isOwnUnset("instructionFile") &&
+        readSiblingSetValue("outputFormat") === "none");
+
+    // インストラクションファイルまたは出力フォーマットが変更されたら自動更新
+    if (
+      instructionTargetChanged ||
+      inheritedChanged("outputFormat") ||
+      inheritedChanged("refCatalogFormat") ||
       e.affectsConfiguration("resourceNinja.globalResourceHomePreset") ||
       e.affectsConfiguration("resourceNinja.globalHomeDirectory") ||
       e.affectsConfiguration("resourceNinja.useRefOutput") ||
@@ -3144,10 +3230,7 @@ export async function activate(
       const workspaceFolders = vscode.workspace.workspaceFolders;
       if (workspaceFolders && workspaceFolders.length > 0) {
         // インストラクションファイルが変更された場合は古いファイルから削除
-        if (
-          e.affectsConfiguration("resourceNinja.instructionFile") ||
-          e.affectsConfiguration("resourceNinja.customInstructionPath")
-        ) {
+        if (instructionTargetChanged) {
           // （変更前の値は取得できないので、全ての候補ファイルから削除を試みる）
           const candidateFiles = [
             "AGENTS.md",
@@ -3641,6 +3724,22 @@ export async function activate(
       const task: ReinstallTask<InstallSkillResult> = {
         name: resource.name,
         resourceKind: resource.kind,
+        preserve: () => {
+          const { targets, pluginRootFsPath } = getInstalledResourceTargets(
+            resource.kind,
+            resource.fullPath,
+          );
+          return holdReinstallCopy(
+            context,
+            targets,
+            pluginRootFsPath
+              ? () =>
+                  offerPluginLocationRegistration([
+                    vscode.Uri.file(pluginRootFsPath),
+                  ])
+              : undefined,
+          );
+        },
         remove: async () => {
           await beforeRemove?.();
           if (installOptions.expectedReferenceTarget) {
@@ -3705,7 +3804,7 @@ export async function activate(
       if (
         record.result.removed &&
         resource.kind === "skill" &&
-        config.get<boolean>("autoUpdateInstruction")
+        getConfiguredAutoUpdateInstruction(config)
       ) {
         const targetUri = resolveGlobalInstructionFileUri(wsFolder.uri, config);
         if (targetUri) {
@@ -3745,8 +3844,8 @@ export async function activate(
         if (!suppressSuccessMessage) {
           vscode.window.showErrorMessage(
             isJapanese()
-              ? `再インストール失敗 (${record.result.failureKind || "other"})。元のファイルはごみ箱から復元できます。`
-              : `Reinstall failed (${record.result.failureKind || "other"}). You can restore the original files from the trash.`,
+              ? `再インストール失敗 (${record.result.failureKind || "other"})。${getReinstallRecoverySuffix([record])}`
+              : `Reinstall failed (${record.result.failureKind || "other"}).${getReinstallRecoverySuffix([record])}`,
           );
         }
         return record;
@@ -4248,7 +4347,7 @@ export async function activate(
       if (
         wsFolder &&
         deletedSkills > 0 &&
-        config.get<boolean>("autoUpdateInstruction")
+        getConfiguredAutoUpdateInstruction(config)
       ) {
         await updateInstructionFile(wsFolder.uri, context);
       }
@@ -4422,8 +4521,7 @@ export async function activate(
       // 入力ダイアログを表示
       const instructionTarget = getInstructionTargetLabel(config, isJapanese());
       const instructionTargetEnabled = isInstructionTargetEnabled(config);
-      const autoUpdateInstruction =
-        config.get<boolean>("autoUpdateInstruction") !== false;
+      const autoUpdateInstruction = getConfiguredAutoUpdateInstruction(config);
       const newValue = await vscode.window.showInputBox({
         title: isJapanese()
           ? `${skill.name} の使いどころ（When to Use）を編集`
@@ -4758,7 +4856,7 @@ export async function activate(
     if (
       installedSkills > 0 &&
       canInstructionSyncForTarget(installTarget) &&
-      config.get<boolean>("autoUpdateInstruction")
+      getConfiguredAutoUpdateInstruction(config)
     ) {
       await updateInstructionFile(wsFolder.uri, context);
     }
@@ -7595,7 +7693,7 @@ export async function activate(
           const config = vscode.workspace.getConfiguration("resourceNinja");
           if (
             shouldAutoUpdateInstructionForSkill(skill, installTarget) &&
-            config.get<boolean>("autoUpdateInstruction")
+            getConfiguredAutoUpdateInstruction(config)
           ) {
             await updateInstructionFile(wsFolder.uri, context);
           }
@@ -8727,7 +8825,7 @@ export async function activate(
       "resourceNinja",
       wsFolder.uri,
     );
-    if (changedSkills && config.get<boolean>("autoUpdateInstruction")) {
+    if (changedSkills && getConfiguredAutoUpdateInstruction(config)) {
       await updateInstructionFile(wsFolder.uri, context);
     }
   }
@@ -9284,9 +9382,9 @@ export async function activate(
       }
       if (
         outcomes.some((outcome) => outcome.status === "updated") &&
-        vscode.workspace
-          .getConfiguration("resourceNinja")
-          .get<boolean>("autoUpdateInstruction")
+        getConfiguredAutoUpdateInstruction(
+          vscode.workspace.getConfiguration("resourceNinja"),
+        )
       ) {
         const updatedWorkspaces = new Map<string, vscode.Uri>();
         for (const outcome of outcomes) {
@@ -9433,9 +9531,9 @@ export async function activate(
     }
     if (
       outcomes.some((outcome) => outcome.status === "updated") &&
-      vscode.workspace
-        .getConfiguration("resourceNinja")
-        .get<boolean>("autoUpdateInstruction")
+      getConfiguredAutoUpdateInstruction(
+        vscode.workspace.getConfiguration("resourceNinja"),
+      )
     ) {
       try {
         await updateInstructionFile(workspace, context);
@@ -9571,6 +9669,10 @@ export async function activate(
               const task: ReinstallTask<InstallSkillResult> = {
                 name: meta.name,
                 resourceKind: "skill",
+                preserve: async () =>
+                  holdReinstallCopy(context, [
+                    await resolveSkillUninstallUri(meta.name, wsFolder.uri),
+                  ]),
                 remove: async () => {
                   await uninstallSkill(meta.name, wsFolder.uri);
                 },
@@ -9651,7 +9753,7 @@ export async function activate(
 
       // Instruction ファイルを更新
       const config = vscode.workspace.getConfiguration("resourceNinja");
-      if (config.get<boolean>("autoUpdateInstruction")) {
+      if (getConfiguredAutoUpdateInstruction(config)) {
         await updateInstructionFile(wsFolder.uri, context);
       }
 
@@ -9665,7 +9767,7 @@ export async function activate(
             success,
             total,
             failedSkills,
-          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallTrashRecoverySuffix(failedSkills.length)}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
           finalRecords,
         );
         return false;
@@ -9785,9 +9887,9 @@ export async function activate(
     }
     if (
       outcomes.some((outcome) => outcome.status === "updated") &&
-      vscode.workspace
-        .getConfiguration("resourceNinja")
-        .get<boolean>("autoUpdateInstruction")
+      getConfiguredAutoUpdateInstruction(
+        vscode.workspace.getConfiguration("resourceNinja"),
+      )
     ) {
       try {
         await updateInstructionFile(wsFolder.uri, context);
@@ -10126,6 +10228,35 @@ export async function activate(
       const task: ReinstallTask<InstallSkillResult> = {
         name: skill.name,
         resourceKind,
+        preserve: async () => {
+          if (!relativePath) {
+            return holdReinstallCopy(context, [
+              await resolveSkillUninstallUri(skill.name, wsFolder.uri),
+            ]);
+          }
+          const target = resolveUninstallPathTarget(relativePath, wsFolder.uri);
+          const targets = [target.skillPath];
+          if (target.kind !== "skill" && !target.pluginRootFsPath) {
+            targets.push(
+              vscode.Uri.file(
+                getResourceMetadataPath(
+                  path.resolve(wsFolder.uri.fsPath, relativePath),
+                  target.kind,
+                ),
+              ),
+            );
+          }
+          // The uninstall also drops hook and plugin registrations.
+          return holdReinstallCopy(context, targets, async () => {
+            const hookUpdate = uninstallResult?.hookConfigUpdate;
+            if (hookUpdate?.changed) {
+              await restoreHookConfigFromBackup(hookUpdate);
+            }
+            if (target.pluginRootFsPath) {
+              await offerPluginLocationRegistration([target.skillPath]);
+            }
+          });
+        },
         remove: async () => {
           uninstallResult = relativePath
             ? await uninstallSkillByPath(relativePath, wsFolder.uri)
@@ -10172,7 +10303,7 @@ export async function activate(
       if (
         record.result.removed &&
         resourceKind === "skill" &&
-        config.get<boolean>("autoUpdateInstruction")
+        getConfiguredAutoUpdateInstruction(config)
       ) {
         await updateInstructionFile(wsFolder.uri, context);
       }
@@ -10209,8 +10340,8 @@ export async function activate(
         if (!suppressSuccessMessage) {
           vscode.window.showErrorMessage(
             isJapanese()
-              ? `再インストール失敗 (${record.result.failureKind || "other"})。元のファイルはごみ箱から復元できます。`
-              : `Reinstall failed (${record.result.failureKind || "other"}). You can restore the original files from the trash.`,
+              ? `再インストール失敗 (${record.result.failureKind || "other"})。${getReinstallRecoverySuffix([record])}`
+              : `Reinstall failed (${record.result.failureKind || "other"}).${getReinstallRecoverySuffix([record])}`,
           );
         }
         return record;
@@ -10457,7 +10588,7 @@ export async function activate(
             success,
             total,
             failedResources,
-          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallTrashRecoverySuffix(failedResources.length)}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
           finalRecords,
         );
       } else {
@@ -10546,7 +10677,7 @@ export async function activate(
       );
 
       const config = vscode.workspace.getConfiguration("resourceNinja");
-      if (success > 0 && config.get<boolean>("autoUpdateInstruction")) {
+      if (success > 0 && getConfiguredAutoUpdateInstruction(config)) {
         await updateInstructionFile(wsFolder.uri, context);
       }
 
@@ -10954,7 +11085,7 @@ export async function activate(
       if (
         installedSkills > 0 &&
         canInstructionSyncForTarget(installTarget) &&
-        config.get<boolean>("autoUpdateInstruction")
+        getConfiguredAutoUpdateInstruction(config)
       ) {
         await updateInstructionFile(wsFolder.uri, context);
       }
@@ -11175,6 +11306,10 @@ export async function activate(
               const task: ReinstallTask<InstallSkillResult> = {
                 name: item.meta.name,
                 resourceKind: "skill",
+                preserve: async () =>
+                  holdReinstallCopy(context, [
+                    await resolveSkillUninstallUri(item.meta.name, wsFolder.uri),
+                  ]),
                 remove: async () => {
                   await uninstallSkill(item.meta.name, wsFolder.uri);
                 },
@@ -11252,7 +11387,7 @@ export async function activate(
         .map((record) => record.task.name);
 
       const config = vscode.workspace.getConfiguration("resourceNinja");
-      if (config.get<boolean>("autoUpdateInstruction")) {
+      if (getConfiguredAutoUpdateInstruction(config)) {
         await updateInstructionFile(wsFolder.uri, context);
       }
 
@@ -13458,6 +13593,7 @@ ${fileUri.fsPath}`,
       if (selected.value === "all") {
         await deleteConfiguredGitHubTokens();
         await deleteStoredGitHubToken();
+        await resetLegacyPlaintextPrompt();
       }
 
       const restart = await vscode.window.showInformationMessage(
@@ -13727,9 +13863,9 @@ ${fileUri.fsPath}`,
 
         // メタデータを持たないスキルや、一覧の掲載可否だけが変わる frontmatter の
         // 編集は updated にならないため、出力は常に生成し直す（変化がなければ書かない）。
-        const autoUpdate = vscode.workspace
-          .getConfiguration("resourceNinja")
-          .get<boolean>("autoUpdateInstruction", true);
+        const autoUpdate = getConfiguredAutoUpdateInstruction(
+          vscode.workspace.getConfiguration("resourceNinja"),
+        );
         if (autoUpdate && workspaceFolder) {
           await updateInstructionFile(workspaceFolder.uri, context);
           workspaceProvider.refresh();
@@ -13933,7 +14069,7 @@ async function checkVersionAndRefreshMetadata(
       );
 
       // instruction ファイルを更新
-      const autoUpdate = config.get<boolean>("autoUpdateInstruction") ?? true;
+      const autoUpdate = getConfiguredAutoUpdateInstruction(config);
 
       if (autoUpdate) {
         await updateInstructionFile(workspaceUri, context);

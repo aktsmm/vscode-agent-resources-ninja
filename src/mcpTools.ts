@@ -37,7 +37,10 @@ import {
   isInstructionFileUpdateFailure,
   updateInstructionFile,
 } from "./instructionManager";
-import { getConfiguredInstructionFilePath } from "./customizationPaths";
+import {
+  getConfiguredAutoUpdateInstruction,
+  getConfiguredInstructionFilePath,
+} from "./customizationPaths";
 import {
   searchGitHub,
   addSource,
@@ -770,7 +773,7 @@ class SkillInstallTool implements vscode.LanguageModelTool<InstallToolInput> {
       // インストラクションファイル (AGENTS.md) を更新（設定で有効な場合のみ）
       const config = vscode.workspace.getConfiguration("resourceNinja");
       let outputWarning = "";
-      if (config.get<boolean>("autoUpdateInstruction")) {
+      if (getConfiguredAutoUpdateInstruction(config)) {
         const outputResult = await updateInstructionFile(
           workspaceFolder.uri,
           context,
@@ -1328,7 +1331,7 @@ ${similar ? `\n名前が近いもの（削除していません。正確な名�
           : "変更なし";
       if (
         removedKind === "skill" &&
-        config.get<boolean>("autoUpdateInstruction")
+        getConfiguredAutoUpdateInstruction(config)
       ) {
         const outputResult = await updateInstructionFile(
           workspaceFolder.uri,

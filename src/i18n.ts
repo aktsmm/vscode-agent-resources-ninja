@@ -127,6 +127,7 @@ const jaMessages = {
   searchFailed: "検索失敗: {0}",
   actionInstall: "インストール",
   actionCancel: "キャンセル",
+  actionDontAskAgain: "今後表示しない",
   actionAddSourceRepo: "このリポジトリをソースに追加",
   actionOpenGitHub: "GitHub で開く",
   authRequired: "GitHub認証またはリポジトリへのアクセス権を確認してください。",
@@ -160,9 +161,15 @@ const jaMessages = {
     "保存・設定済み GitHub トークンを完全に削除できませんでした。設定を確認して再試行してください。",
   ghCliTimedOut:
     "gh CLI の応答が 60 秒以内に返らなかったため、GitHub の認証情報を取得できませんでした。未認証のまま呼び出すと rate limit（1 時間 60 回）に達しやすくなります。しばらくしてから「GitHub 認証状態を表示」を実行するか、環境変数 GH_TOKEN を設定してください。",
-  githubTokenMigrated:
-    "legacy GitHub Token設定をSecretStorageへコピーしました。設定ファイルの平文コピーを削除しますか？",
-  actionRemoveLegacyGitHubToken: "legacy設定のコピーを削除",
+  githubTokenLegacyPlaintextFound:
+    "GitHub トークンを SecretStorage へ移行しました。settings.json に平文のコピーが残っています。",
+  githubTokenLegacyPlaintextOnly:
+    "settings.json に平文の GitHub トークンがあります。SecretStorage へは移行していないので、削除する前に値を控えてください。",
+  githubTokenRemoveLegacyPlaintext: "平文のコピーを削除",
+  githubTokenLegacyPlaintextRemoved:
+    "settings.json から GitHub トークンの平文コピーを削除しました。",
+  githubTokenLegacyPlaintextRemoveFailed:
+    "settings.json の平文コピーを削除できませんでした。resourceNinja.githubToken を手動で削除してください。",
   authWithGhCli: "ターミナルで gh auth login を実行",
   installedFolder: "インストール済み",
   rateLimitExceeded:
@@ -430,6 +437,7 @@ const enMessages: MessageDictionary = {
   searchFailed: "Search failed: {0}",
   actionInstall: "Install",
   actionCancel: "Cancel",
+  actionDontAskAgain: "Don't ask again",
   actionAddSourceRepo: "Add this repository as source",
   actionOpenGitHub: "Open on GitHub",
   authRequired: "Check GitHub authentication or repository access.",
@@ -463,9 +471,15 @@ const enMessages: MessageDictionary = {
     "Could not completely remove the stored and configured GitHub token. Check your settings and try again.",
   ghCliTimedOut:
     "The gh CLI did not respond within 60 seconds, so no GitHub credential could be read. Calls made without one hit the rate limit (60 per hour) quickly. Try again later with 'Show GitHub Authentication Status', or set the GH_TOKEN environment variable.",
-  githubTokenMigrated:
-    "Copied the legacy GitHub Token setting into SecretStorage. Remove the plaintext setting copy?",
-  actionRemoveLegacyGitHubToken: "Remove Legacy Setting Copy",
+  githubTokenLegacyPlaintextFound:
+    "The GitHub token was migrated to SecretStorage. A plaintext copy is still in settings.json.",
+  githubTokenLegacyPlaintextOnly:
+    "A plaintext GitHub token is stored in settings.json. It was not migrated to SecretStorage, so copy the value before removing it.",
+  githubTokenRemoveLegacyPlaintext: "Remove plaintext copy",
+  githubTokenLegacyPlaintextRemoved:
+    "Removed the plaintext GitHub token from settings.json.",
+  githubTokenLegacyPlaintextRemoveFailed:
+    "Could not remove the plaintext copy. Please delete resourceNinja.githubToken from settings.json manually.",
   authWithGhCli: "Run gh auth login in Terminal",
   installedFolder: "Installed",
   rateLimitExceeded:
@@ -837,9 +851,17 @@ export const messages = {
   githubTokenNotStored: () => localize("githubTokenNotStored"),
   githubTokenClearFailed: () => localize("githubTokenClearFailed"),
   ghCliTimedOut: () => localize("ghCliTimedOut"),
-  githubTokenMigrated: () => localize("githubTokenMigrated"),
-  actionRemoveLegacyGitHubToken: () =>
-    localize("actionRemoveLegacyGitHubToken"),
+  githubTokenLegacyPlaintextFound: () =>
+    localize("githubTokenLegacyPlaintextFound"),
+  githubTokenLegacyPlaintextOnly: () =>
+    localize("githubTokenLegacyPlaintextOnly"),
+  githubTokenRemoveLegacyPlaintext: () =>
+    localize("githubTokenRemoveLegacyPlaintext"),
+  githubTokenLegacyPlaintextRemoved: () =>
+    localize("githubTokenLegacyPlaintextRemoved"),
+  githubTokenLegacyPlaintextRemoveFailed: () =>
+    localize("githubTokenLegacyPlaintextRemoveFailed"),
+  actionDontAskAgain: () => localize("actionDontAskAgain"),
 
   // 初期化
   resetSettingsTitle: () => localize("resetSettingsTitle"),

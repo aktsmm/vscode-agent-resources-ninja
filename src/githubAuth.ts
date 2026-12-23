@@ -25,11 +25,17 @@ export const GITHUB_AUTH_TIMEOUT_MS = 5000;
 
 /** activate 時に注入される SecretStorage 参照 */
 let secretStorage: vscode.SecretStorage | undefined;
+// 平文は workspace / folder の settings.json にも残るので、抑止は workspace 単位にする
+let promptState: vscode.Memento | undefined;
 let pendingSecretStorageMutation: Promise<void> = Promise.resolve();
+
+export const LEGACY_PLAINTEXT_PROMPT_DISMISSED_KEY =
+  "resourceNinja.legacyPlaintextTokenPromptDismissed";
 
 /** SecretStorage を初期化する（activate から呼ぶ） */
 export function initializeGitHubAuth(context: vscode.ExtensionContext): void {
   secretStorage = context.secrets;
+  promptState = context.workspaceState;
   pendingSecretStorageMutation = Promise.resolve();
 }
 
@@ -62,32 +68,123 @@ function hasConfiguredGitHubToken(): boolean {
   );
 }
 
-export async function deleteConfiguredGitHubTokens(): Promise<boolean> {
-  const config = vscode.workspace.getConfiguration("resourceNinja");
-  const inspected = config.inspect<string>("githubToken");
-  if (!inspected) {
-    return false;
-  }
-
-  const configuredTargets: Array<
-    [string | undefined, vscode.ConfigurationTarget]
-  > = [
-    [inspected.globalValue, vscode.ConfigurationTarget.Global],
-    [inspected.workspaceValue, vscode.ConfigurationTarget.Workspace],
-    [
-      inspected.workspaceFolderValue,
-      vscode.ConfigurationTarget.WorkspaceFolder,
-    ],
-  ];
-  let deleted = false;
-  for (const [value, target] of configuredTargets) {
-    if (value === undefined) {
-      continue;
+/** 平文の `githubToken` が残っている場所を、folder 設定も含めて列挙する。 */
+function inspectLegacyConfiguredTokens(): Array<{
+  token: string;
+  target: vscode.ConfigurationTarget;
+  folderUri?: vscode.Uri;
+}> {
+  const found: Array<{
+    token: string;
+    target: vscode.ConfigurationTarget;
+    folderUri?: vscode.Uri;
+  }> = [];
+  const add = (
+    value: unknown,
+    target: vscode.ConfigurationTarget,
+    folderUri?: vscode.Uri,
+  ) => {
+    if (typeof value === "string") {
+      found.push({ token: value.trim(), target, folderUri });
     }
-    await config.update("githubToken", undefined, target);
-    deleted = true;
+  };
+  for (const folder of vscode.workspace.workspaceFolders || []) {
+    add(
+      vscode.workspace
+        .getConfiguration("resourceNinja", folder.uri)
+        .inspect<string>("githubToken")?.workspaceFolderValue,
+      vscode.ConfigurationTarget.WorkspaceFolder,
+      folder.uri,
+    );
+  }
+  const inspected = vscode.workspace
+    .getConfiguration("resourceNinja")
+    .inspect<string>("githubToken");
+  add(inspected?.globalValue, vscode.ConfigurationTarget.Global);
+  add(inspected?.workspaceValue, vscode.ConfigurationTarget.Workspace);
+  if (!found.some((entry) => entry.folderUri)) {
+    add(
+      inspected?.workspaceFolderValue,
+      vscode.ConfigurationTarget.WorkspaceFolder,
+    );
+  }
+  return found;
+}
+
+/** 設定に残る平文コピーを消す（空文字の値も含む）。 */
+export async function deleteConfiguredGitHubTokens(): Promise<boolean> {
+  let deleted = false;
+  let failure: unknown;
+  for (const { target, folderUri } of inspectLegacyConfiguredTokens()) {
+    try {
+      await (
+        folderUri
+          ? vscode.workspace.getConfiguration("resourceNinja", folderUri)
+          : vscode.workspace.getConfiguration("resourceNinja")
+      ).update("githubToken", undefined, target);
+      deleted = true;
+    } catch (error) {
+      // 1 か所を消せなくても、残りの平文は消す
+      failure ??= error;
+    }
+  }
+  if (failure) {
+    throw failure;
   }
   return deleted;
+}
+
+/** 「今後表示しない」を解除する（reset all 用） */
+export async function resetLegacyPlaintextPrompt(): Promise<void> {
+  await promptState?.update(LEGACY_PLAINTEXT_PROMPT_DISMISSED_KEY, undefined);
+}
+
+/**
+ * settings.json に平文のトークンが残っていれば、削除を提案する。
+ * SecretStorage のトークンは消さない。
+ */
+export async function offerToRemoveLegacyPlaintextGitHubToken(): Promise<void> {
+  await migrateConfiguredGitHubTokenToSecretStorage();
+  const remaining = () =>
+    inspectLegacyConfiguredTokens().filter((entry) => entry.token);
+  if (
+    remaining().length === 0 ||
+    promptState?.get<boolean>(LEGACY_PLAINTEXT_PROMPT_DISMISSED_KEY)
+  ) {
+    return;
+  }
+  // 移行されるのは 1 値だけなので、別の値の平文が残っていれば控えるよう促す
+  const stored = await secretStorage?.get(GITHUB_TOKEN_SECRET_KEY);
+  const removeLabel = messages.githubTokenRemoveLegacyPlaintext();
+  const dontAskLabel = messages.actionDontAskAgain();
+  const choice = await vscode.window.showWarningMessage(
+    remaining().some((entry) => entry.token !== stored)
+      ? messages.githubTokenLegacyPlaintextOnly()
+      : messages.githubTokenLegacyPlaintextFound(),
+    removeLabel,
+    dontAskLabel,
+    messages.actionCancel(),
+  );
+  if (choice === dontAskLabel) {
+    await promptState?.update(LEGACY_PLAINTEXT_PROMPT_DISMISSED_KEY, true);
+    return;
+  }
+  if (choice !== removeLabel) {
+    return;
+  }
+  try {
+    await deleteConfiguredGitHubTokens();
+  } catch (error) {
+    logger.warn(
+      "[Resource Ninja] Failed to remove the plaintext GitHub token:",
+      error,
+    );
+  }
+  await vscode.window.showInformationMessage(
+    remaining().length === 0
+      ? messages.githubTokenLegacyPlaintextRemoved()
+      : messages.githubTokenLegacyPlaintextRemoveFailed(),
+  );
 }
 
 /** SecretStorage に保存されたトークンを取得 */
@@ -122,8 +219,8 @@ export async function migrateConfiguredGitHubTokenToSecretStorage(): Promise<boo
 }
 
 /**
- * 設定の githubToken が変更されたときに SecretStorage を同期する。
- * 値があれば保存し、空になっていれば削除する（セッション中の編集を反映）。
+ * 設定の githubToken が変更されたときに SecretStorage へ反映する。
+ * 設定から消しても SecretStorage は残す。消すのは Clear コマンドだけ。
  */
 export async function syncConfiguredGitHubToken(): Promise<void> {
   return runSecretStorageMutation(async () => {
@@ -133,8 +230,6 @@ export async function syncConfiguredGitHubToken(): Promise<void> {
     const configToken = getConfiguredGitHubToken();
     if (configToken) {
       await secretStorage.store(GITHUB_TOKEN_SECRET_KEY, configToken);
-    } else {
-      await secretStorage.delete(GITHUB_TOKEN_SECRET_KEY);
     }
   });
 }

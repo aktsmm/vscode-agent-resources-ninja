@@ -292,7 +292,7 @@ test("GitHub authentication status command is localized and registered", () => {
   assert.match(extensionSource, /checkGitHubAuth\(\)/);
   assert.match(extensionSource, /githubAuthStatusAuthenticated/);
   assert.match(extensionSource, /showAuthHelp\(auth\.error\)/);
-  assert.match(extensionSource, /githubTokenMigrated/);
+  assert.match(extensionSource, /offerToRemoveLegacyPlaintextGitHubToken\(\)/);
   assert.match(extensionSource, /deleteConfiguredGitHubTokens\(\)/);
 });
 

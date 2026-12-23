@@ -14,10 +14,18 @@ export type ReinstallFailureKind =
   | "cancelled"
   | "other";
 
+/** A copy of what `remove` deletes, so a failed install can put it back. */
+export interface HeldCopy {
+  location: string;
+  restore(): Promise<void>;
+  discard(): Promise<void>;
+}
+
 export interface ReinstallTask<T> {
   name: string;
   /** Fixed enum only; the bug report counts it and never carries the name. */
   resourceKind?: ResourceKind;
+  preserve?: () => Promise<HeldCopy>;
   remove: () => Promise<void>;
   install: () => Promise<T>;
 }
@@ -25,7 +33,11 @@ export interface ReinstallTask<T> {
 export interface ReinstallTaskResult<T> {
   success: boolean;
   attempts: number;
+  /** True while the installed copy is gone; false again once it was put back. */
   removed: boolean;
+  restored?: boolean;
+  /** Where the held copy stays when putting it back failed. */
+  heldAt?: string;
   stage: "not-started" | "remove" | "install" | "complete";
   failureKind?: ReinstallFailureKind;
   error?: unknown;
@@ -117,11 +129,15 @@ export async function runReinstallTask<T>(
 ): Promise<ReinstallTaskResult<T>> {
   let removed = options.alreadyRemoved === true;
   let attempts = options.initialAttempts ?? 0;
+  let held: HeldCopy | undefined;
   if (!options.skipRemoval) {
     try {
+      // Without a held copy nothing is removed.
+      held = await task.preserve?.();
       await task.remove();
       removed = true;
     } catch (error) {
+      await held?.discard().catch(() => undefined);
       return {
         success: false,
         attempts,
@@ -137,17 +153,20 @@ export async function runReinstallTask<T>(
   while (attempts < maximumAttempts) {
     attempts++;
     try {
+      const value = await task.install();
+      // The new copy is complete; a leftover hold only costs disk space.
+      await held?.discard().catch(() => undefined);
       return {
         success: true,
         attempts,
         removed,
         stage: "complete",
-        value: await task.install(),
+        value,
       };
     } catch (error) {
       const failureKind = classifyReinstallFailure(error);
       if (!isReinstallRetryable(failureKind) || attempts >= maximumAttempts) {
-        return {
+        const failed: ReinstallTaskResult<T> = {
           success: false,
           attempts,
           removed,
@@ -155,6 +174,16 @@ export async function runReinstallTask<T>(
           failureKind,
           error,
         };
+        if (held) {
+          try {
+            await held.restore();
+            failed.removed = false;
+            failed.restored = true;
+          } catch {
+            failed.heldAt = held.location;
+          }
+        }
+        return failed;
       }
     }
   }
@@ -227,7 +256,8 @@ export async function retryReinstallBatch<T>(
       continue;
     }
     const result = await runReinstallTask(record.task, {
-      skipRemoval: true,
+      // A restored copy is held and removed again, so a second failure keeps it too.
+      skipRemoval: !record.result.restored,
       alreadyRemoved: record.result.removed,
       initialAttempts: record.result.attempts,
       automaticRetries: 0,

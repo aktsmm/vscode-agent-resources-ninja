@@ -52,6 +52,10 @@ function loadCustomizationPaths(
               Object.prototype.hasOwnProperty.call(siblingValues, key)
                 ? siblingValues[key]
                 : siblingSkillsDirectory,
+            inspect: (key) =>
+              Object.prototype.hasOwnProperty.call(siblingValues, key)
+                ? { globalValue: siblingValues[key] }
+                : {},
           };
         },
       },
@@ -469,6 +473,50 @@ test("the sibling's folder-scoped additional roots are read with the workspace f
     /getConfiguration\("skillNinja"\)/,
     "read sibling settings through getSiblingSkillNinjaConfig",
   );
+});
+
+test("output settings inherit only values explicitly set in the sibling", () => {
+  const load = (siblingValues) =>
+    loadCustomizationPaths(customizationPathsSource, undefined, {
+      siblingValues,
+    });
+  const unset = createConfigDouble({
+    declaredDefaults: {
+      ...MANIFEST_DEFAULTS,
+      instructionFile: "AGENTS.md",
+      autoUpdateInstruction: true,
+    },
+  });
+  assert.strictEqual(load({}).getConfiguredInstructionFilePath(unset), "AGENTS.md");
+  assert.strictEqual(load({}).getConfiguredAutoUpdateInstruction(unset), true);
+  assert.strictEqual(
+    load({ instructionFile: "custom", customInstructionPath: "docs/S.md" })
+      .getConfiguredInstructionFilePath(unset),
+    "docs/S.md",
+  );
+  assert.strictEqual(
+    load({ outputFormat: "none" }).getConfiguredInstructionFilePath(unset),
+    "none",
+    "the sibling writes nothing, so neither do we",
+  );
+  assert.strictEqual(
+    load({ autoUpdateInstruction: false }).getConfiguredAutoUpdateInstruction(unset),
+    false,
+  );
+  const own = createConfigDouble({
+    declaredDefaults: MANIFEST_DEFAULTS,
+    userValues: {
+      instructionFile: { globalValue: "CLAUDE.md" },
+      autoUpdateInstruction: { workspaceValue: true },
+    },
+  });
+  const sibling = load({
+    instructionFile: ".clinerules",
+    outputFormat: "none",
+    autoUpdateInstruction: false,
+  });
+  assert.strictEqual(sibling.getConfiguredInstructionFilePath(own), "CLAUDE.md");
+  assert.strictEqual(sibling.getConfiguredAutoUpdateInstruction(own), true);
 });
 
 test("a legacy directory alias still resolves when the current key is unset", () => {

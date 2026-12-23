@@ -30,6 +30,7 @@ import {
   getConfiguredCoexistenceMode,
   getConfiguredGlobalHomeDirectory,
   getConfiguredInstructionFilePath,
+  getInheritedSetting,
   getConfiguredIncludeLocalResources,
   getConfiguredIncludeExplicitOnlySkills,
   getInstructionBlockKinds,
@@ -553,7 +554,7 @@ function getConfiguredRefCatalogFormat(
   config: vscode.WorkspaceConfiguration,
 ): RefCatalogFormat {
   const normalized = normalizeInlineOutputFormat(
-    config.get<string>("refCatalogFormat"),
+    getInheritedSetting<string>(config, "refCatalogFormat"),
   );
   return normalized === "compact" || normalized === "legacy"
     ? normalized

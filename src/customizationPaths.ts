@@ -103,16 +103,57 @@ export function resolveConfiguredUri(
 export function getConfiguredInstructionFilePath(
   config: vscode.WorkspaceConfiguration,
 ): string {
-  const instructionFile =
+  let instructionFile = readUserSetConfigString(config, "instructionFile");
+  let customPath = config.get<string>("customInstructionPath");
+  if (!instructionFile) {
+    const hasOwnFormat = ["outputFormat", "useRefOutput"].some(
+      (key) => readUserSetConfigValue(config, key) !== undefined,
+    );
+    // Agent Skills Ninja の "none" は「書き出さない」
+    if (!hasOwnFormat && readSiblingSetValue("outputFormat") === "none") {
+      return "none";
+    }
+    const sibling = readSiblingSetValue<string>("instructionFile")?.trim();
+    if (sibling) {
+      instructionFile = sibling;
+      customPath =
+        readUserSetConfigString(config, "customInstructionPath") ??
+        readSiblingSetValue<string>("customInstructionPath");
+    }
+  }
+  instructionFile ||=
     config.get<string>("instructionFile") || DEFAULT_INSTRUCTION_FILE;
 
   if (instructionFile === "custom") {
-    return (
-      config.get<string>("customInstructionPath") || DEFAULT_INSTRUCTION_FILE
-    );
+    return customPath || DEFAULT_INSTRUCTION_FILE;
   }
 
   return instructionFile;
+}
+
+/** 自分の設定が未指定なら、姉妹拡張で明示された値を使う。 */
+export function getInheritedSetting<T>(
+  config: vscode.WorkspaceConfiguration,
+  key: string,
+): T | undefined {
+  return (
+    readUserSetConfigValue<T>(config, key) ??
+    readSiblingSetValue<T>(key) ??
+    config.get<T>(key)
+  );
+}
+
+export function getConfiguredAutoUpdateInstruction(
+  config: vscode.WorkspaceConfiguration,
+): boolean {
+  return getInheritedSetting<boolean>(config, "autoUpdateInstruction") ?? true;
+}
+
+/**
+ * 姉妹拡張で利用者が明示した値。`get` はあちらの既定値も返すので `inspect` で読む。
+ */
+export function readSiblingSetValue<T>(key: string): T | undefined {
+  return readUserSetConfigValue<T>(getSiblingSkillNinjaConfig(), key);
 }
 
 // `config.get` answers with the manifest default, so it cannot tell an unset
@@ -124,7 +165,7 @@ function readUserSetConfigValue<T>(
   config: vscode.WorkspaceConfiguration,
   key: string,
 ): T | undefined {
-  const inspected = config.inspect<T>(key);
+  const inspected = config?.inspect?.<T>(key);
   if (!inspected) {
     return undefined;
   }

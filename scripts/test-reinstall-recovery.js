@@ -320,6 +320,48 @@ async function main() {
     assert.strictEqual(installCount, 3);
   });
 
+  await test("a failed install puts the held copy back and a retry removes it again", async () => {
+    let holds = 0;
+    let restores = 0;
+    let discards = 0;
+    let removeCount = 0;
+    let fail = true;
+    const task = {
+      name: "kept",
+      preserve: async () => {
+        holds++;
+        return {
+          location: "hold",
+          restore: async () => {
+            restores++;
+          },
+          discard: async () => {
+            discards++;
+          },
+        };
+      },
+      remove: async () => {
+        removeCount++;
+      },
+      install: async () => {
+        if (fail) {
+          throw new ReinstallAttemptError("server-error", "upstream failed");
+        }
+        return "installed";
+      },
+    };
+    const initial = await runReinstallBatch([task]);
+    assert.strictEqual(initial[0].result.restored, true);
+    assert.strictEqual(initial[0].result.removed, false);
+    fail = false;
+    const retried = await retryReinstallBatch(initial);
+    assert.strictEqual(retried[0].result.success, true);
+    assert.deepStrictEqual(
+      [holds, removeCount, restores, discards],
+      [2, 2, 1, 1],
+    );
+  });
+
   await test("manual retry preserves failures outside the retry subset", async () => {
     const authTask = {
       name: "private",
@@ -754,7 +796,7 @@ async function main() {
     );
     assert.match(
       extensionSource,
-      /Retry once without removing the existing files again/,
+      /The installed copy was kept\. Retry once\?/,
     );
   });
 

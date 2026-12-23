@@ -841,10 +841,16 @@ test("non-manifest paths are not treated as plugin manifests", () => {
 
 test("deleteInstalledResourceByPath removes the plugin root recursively", () => {
   const startIndex = extensionSource.indexOf(
+    "function getInstalledResourceTargets(",
+  );
+  const deleteStart = extensionSource.indexOf(
     "async function deleteInstalledResourceByPath(",
   );
-  assert.ok(startIndex !== -1, "deleteInstalledResourceByPath not found");
-  const body = extensionSource.slice(startIndex, startIndex + 2000);
+  assert.ok(
+    startIndex !== -1 && deleteStart > startIndex,
+    "deleteInstalledResourceByPath not found",
+  );
+  const body = extensionSource.slice(startIndex, deleteStart + 2000);
 
   const resolutionIndex = body.indexOf("getPluginRootFsPathFromManifestPath(");
   // Containment alone would accept the allowed root itself as the target, which
@@ -1288,6 +1294,9 @@ test("every plugin registration site is gated on a clean install", () => {
       [
         "offerPluginLocationRegistration([installResult.destinationUri])",
         "offerPluginLocationRegistration([record.result.value.destinationUri,])",
+        // A failed bulk reinstall puts the old plugin back and re-registers it.
+        "offerPluginLocationRegistration([vscode.Uri.file(pluginRootFsPath),])",
+        "offerPluginLocationRegistration([target.skillPath])",
       ].includes(normalizedSite),
       "a single-destination registration must come from the install result",
     );

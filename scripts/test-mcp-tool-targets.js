@@ -123,7 +123,10 @@ const { registerMcpTools } = loadTs(path.join(root, "src", "mcpTools.ts"), {
     isInstructionFileUpdateFailure: () => false,
     updateInstructionFile: async () => ({ status: "unchanged" }),
   },
-  "./customizationPaths": { getConfiguredInstructionFilePath: () => "none" },
+  "./customizationPaths": {
+    getConfiguredInstructionFilePath: () => "none",
+    getConfiguredAutoUpdateInstruction: () => false,
+  },
   "./indexUpdater": {
     searchGitHub: async () => [],
     addSource: async () => undefined,
