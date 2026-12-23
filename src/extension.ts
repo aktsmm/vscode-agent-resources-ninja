@@ -2368,6 +2368,7 @@ export async function activate(
   ): Promise<boolean> {
     const ja = isJapanese();
     const confirm = ja ? "それでも再インストール" : "Reinstall Anyway";
+    const keep = ja ? "今のまま残す" : "Keep Them";
     const listed = entries
       .slice(0, 5)
       .map((entry) => `${entry.name} → ${entry.reassignedTo}`)
@@ -2384,6 +2385,7 @@ export async function activate(
             ? `${listed}${more}\n\n再インストールすると別の内容に置き換わる可能性があります。キャンセルするとこれらは保留します。`
             : `${listed}${more}\n\nReinstalling could replace them with different content. Cancel keeps them as they are.`,
         },
+        keep,
         confirm,
       )) === confirm
     );
@@ -2503,8 +2505,9 @@ export async function activate(
         ? `${entries.length} 個のリソースにローカル編集がある（または確認できない）ようです。再インストールで上書きしますか？`
         : `${entries.length} resource(s) have local edits (or could not be checked). Overwrite them when reinstalling?`,
       { modal: true, detail: entries.length > 10 ? `${listed}\n...` : listed },
-      overwrite,
+      // The first button is the default for Enter, so keeping edits comes first.
       skip,
+      overwrite,
     );
     return choice === overwrite
       ? "overwrite"
@@ -4575,11 +4578,13 @@ export async function activate(
     }
 
     const confirm = isJapanese() ? "再インストール" : "Reinstall";
+    const keep = isJapanese() ? "今のまま残す" : "Keep My Copy";
     const selection = await vscode.window.showWarningMessage(
       isJapanese()
         ? `${skill.name} の Global Home ファイルを再インストールします。元のファイルはごみ箱に移動され、変更内容は置き換えられます。`
         : `Reinstall the Global Home file for ${skill.name}? The original will be moved to the trash and local changes replaced.`,
       { modal: true },
+      keep,
       confirm,
     );
     if (selection !== confirm) {
@@ -5605,9 +5610,11 @@ export async function activate(
       return false;
     }
     const confirm = isJapanese() ? "再インストール" : "Reinstall";
+    const keep = isJapanese() ? "今のまま残す" : "Keep My Copy";
     const choice = await vscode.window.showWarningMessage(
       messages.singleReinstallFileConfirm(name, existingFsPath),
       { modal: true },
+      keep,
       confirm,
     );
     if (choice !== confirm) {
@@ -6150,8 +6157,8 @@ export async function activate(
     const choice = await vscode.window.showWarningMessage(
       message,
       { modal: true },
-      overwrite,
       skip,
+      overwrite,
     );
     return choice === overwrite ? serverKeys : [];
   }
@@ -11040,11 +11047,11 @@ export async function activate(
             ),
         ),
       ),
-    confirm: async (message, detail, button) =>
+    confirm: async (message, detail, button, keep) =>
       (await vscode.window.showWarningMessage(
         message,
         { modal: true, detail },
-        button,
+        ...(keep ? [keep, button] : [button]),
       )) === button,
     notify: (level, message) => {
       void (level === "warning"

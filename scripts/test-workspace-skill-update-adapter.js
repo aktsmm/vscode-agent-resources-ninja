@@ -219,6 +219,7 @@ async function main() {
     assert.ok(messages.some((message) => message.message.includes("バイナリ")));
     const modal = messages.find((message) => message.actions[0]?.modal);
     assert.match(modal.actions[0].detail, /ローカル編集を上書き/);
+    assert.deepEqual(modal.actions.slice(1), ["今のまま残す", "更新する"]);
     assert.match(modal.actions[0].detail, /3 件のファイルは差分を表示できません/);
     assert.ok(calls.includes("discard"));
     assert.ok(!calls.some((call) => call.approval));
@@ -270,6 +271,7 @@ async function main() {
     assert.ok(messages.some((message) => message.message.includes("1 MiB")));
     const modal = messages.find((message) => message.actions[0]?.modal);
     assert.match(modal.actions[0].detail, /Saved local edits will be overwritten/);
+    assert.deepEqual(modal.actions.slice(1), ["Keep My Copy", "Update"]);
     assert.match(modal.actions[0].detail, /3 file\(s\) cannot be previewed/);
     const applied = calls.find((call) => call.approval);
     assert.equal(applied.value, candidate);

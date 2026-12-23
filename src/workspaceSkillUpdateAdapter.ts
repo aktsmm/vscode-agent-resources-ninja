@@ -222,6 +222,7 @@ export function createWorkspaceSkillUpdateAdapter(
     confirmReassigned: async (target) => {
       const ja = isJapanese();
       const confirm = ja ? "それでも更新する" : "Update Anyway";
+      const keep = ja ? "今のまま残す" : "Keep My Copy";
       return (await vscode.window.showWarningMessage(
         ja
           ? `${text(target.label)} は配布元で ${text(target.reassignedTo)} に変わっています`
@@ -232,6 +233,7 @@ export function createWorkspaceSkillUpdateAdapter(
             ? "更新すると、同じ場所にある別の内容で置き換わる可能性があります。新しい名前で入れ直すことをおすすめします。"
             : "Updating could replace it with different content now at the same path. Installing it under the new name is recommended.",
         },
+        keep,
         confirm,
       )) === confirm;
     },
@@ -289,10 +291,12 @@ export function createWorkspaceSkillUpdateAdapter(
       const detail = ja
         ? `${candidate.firstSync ? "初回同期では配布元と異なる内容を上書きし、成功後に旧コピーを削除します。 " : edited ? "保存済みのローカル編集を上書きします。 " : ""}${kept ? `独立してインストールした子スキル ${kept} 件は、そのまま新しいコピーへ引き継ぎます。 ` : ""}${notPreviewed ? `${notPreviewed} 件のファイルは差分を表示できません。 ` : ""}共有・同期は完全には検出できません。未保存または確認後に変更されたファイルは更新しません。`
         : `${candidate.firstSync ? "First sync replaces content that differs from upstream and deletes the old copy after success. " : edited ? "Saved local edits will be overwritten. " : ""}${kept ? `${kept} separately installed child skill(s) are carried over unchanged. ` : ""}${notPreviewed ? `${notPreviewed} file(s) cannot be previewed. ` : ""}Sharing and synchronization cannot be fully detected. Unsaved or changed-after-check files will not be updated.`;
+      // Enter picks the first button: keep the copy whenever applying would discard content.
+      const keep = ja ? "今のまま残す" : "Keep My Copy";
       return (await vscode.window.showWarningMessage(
         ja ? "この候補を更新しますか？" : "Update this candidate?",
         { modal: true, detail },
-        confirm,
+        ...(edited || candidate.firstSync ? [keep, confirm] : [confirm]),
       )) === confirm;
     },
     report: async (outcomes) => {

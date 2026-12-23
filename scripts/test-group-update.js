@@ -133,6 +133,20 @@ async function testGroupRun() {
   assert.deepStrictEqual(summary.latest, ["l"]);
   assert.deepStrictEqual([...changed.applied, ...edited.applied, ...unknown.applied, ...latest.applied], [false]);
 
+  // Both questions that would overwrite files offer a keep button, listed first by the UI.
+  const keeps = [];
+  const keepUi = fakeUi();
+  keepUi.confirm = async (message, detail, button, keep) => {
+    keeps.push([button, keep]);
+    return button === "Update";
+  };
+  await runGroupUpdate([item("c", "changed"), item("e", "edited"), item("u", "uncomparable")], keepUi, "G", false);
+  assert.deepStrictEqual(keeps, [
+    ["Update", undefined],
+    ["Overwrite and Update", "Keep Edited Items"],
+    ["Reinstall", "Keep Them"],
+  ]);
+
   summary = await runGroupUpdate([item("e", "edited")], fakeUi([true]), "G", false);
   assert.deepStrictEqual(summary.updated, ["e"]);
 

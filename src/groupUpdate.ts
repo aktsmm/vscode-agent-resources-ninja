@@ -32,8 +32,8 @@ export interface GroupUpdateUi {
       isCancelled: () => boolean,
     ) => Promise<T>,
   ): Promise<T>;
-  /** A modal question; false when dismissed. */
-  confirm(message: string, detail: string, button: string): Promise<boolean>;
+  /** A modal question; false when dismissed. `keep` is listed first so Enter keeps the files. */
+  confirm(message: string, detail: string, button: string, keep?: string): Promise<boolean>;
   /** Fire and forget: nothing waits for an answer. */
   notify(level: "info" | "warning", message: string): void;
 }
@@ -198,6 +198,7 @@ export async function runGroupUpdate(
         ja ? "上書き前の内容は控えに残します。" : "The current content is kept as a backup."
       }`,
       ja ? "上書きして更新" : "Overwrite and Update",
+      ja ? "編集したものは残す" : "Keep Edited Items",
     );
     if (confirmed) {
       plan.push(...edited.map((entry) => ({ ...entry, overwrite: true })));
@@ -214,6 +215,7 @@ export async function runGroupUpdate(
         ja ? "今の内容は控えに残します。" : "The current content is kept as a backup."
       }`,
       ja ? "入れ直す" : "Reinstall",
+      ja ? "そのまま残す" : "Keep Them",
     );
     if (confirmed) {
       plan.push(...uncomparable.map((entry) => ({ ...entry, overwrite: true })));

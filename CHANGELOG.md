@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.80] - 2026-12-24
+
+### Fixed
+
+- **Enter Keeps Your Edits / Enter では編集が残る** - In every dialog that can overwrite local edits, the keeping choice is now the first (default) button: bulk reinstall (**Reinstall Without Them**), group updates (**Keep Edited Items** / **Keep Them**), a skill update that would discard edits, single and Global Home file reinstall (**Keep My Copy**), renamed-upstream prompts and MCP server keys (**Keep Existing**). Before, pressing Enter as the dialog appeared overwrote the edits / ローカル編集を上書きし得る確認画面は、残す側を最初の（既定の）ボタンにしました。対象は一括再インストール、グループ更新、編集を失うスキル更新、1 件と Global Home のファイルの再インストール、改名の確認、MCP server key です。以前は、確認画面が出た瞬間に Enter を押すと編集が上書きされました。
+
 ## [0.2.79] - 2026-12-24
 
 ### Changed
