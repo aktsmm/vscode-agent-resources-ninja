@@ -30,6 +30,7 @@ import {
   isIncompleteSkillContent,
   isPluginManifestPath,
   isPluginMarkerDirectoryName,
+  isSkillTransactionPath,
   mapContainedSkillParents,
   selectPreferredPluginManifest,
   shouldReplaceBuiltInResourcePath,
@@ -629,6 +630,8 @@ function shouldSkipScanDirectory(
   return (
     lowerName === "node_modules" ||
     lowerName === ".git" ||
+    // Staging and backup folders of an update, not installed resources.
+    isSkillTransactionPath(`/${lowerName}`) ||
     (!includeBuiltInResources && lowerName === "pkg") ||
     (!!options.skipRuntimeDirectories &&
       (GLOBAL_HOME_RUNTIME_DIRECTORY_NAMES.has(lowerName) ||

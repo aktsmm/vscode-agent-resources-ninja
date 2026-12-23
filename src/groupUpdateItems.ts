@@ -247,7 +247,7 @@ export function createGroupUpdateItem(
     }
     if (result.status === "blocked") {
       await discardWorkspaceSkillUpdate(candidate);
-      return { status: "skipped", reason: blockedReasonText(result.reason) };
+      return { status: "skipped", reason: result.notice ?? blockedReasonText(result.reason) };
     }
     return {
       status: "failed",

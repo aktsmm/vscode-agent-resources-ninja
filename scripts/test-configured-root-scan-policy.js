@@ -685,6 +685,19 @@ async function asyncTest(name, fn) {
 async function runWalkTests() {
   const collected = await collectFixtureRelativePaths();
 
+  // Agent Skills Ninja stages an update inside the skills root; none of it is installed.
+  await asyncTest("user walk skips update staging folders", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "rn-walk-txn-"));
+    try {
+      writeFixtureFile("skills/real/SKILL.md", root);
+      writeFixtureFile("skills/.skill-update-1b2c/stage/real/SKILL.md", root);
+      writeFixtureFile("skills/.skill-update-1b2c/backup/SKILL.md", root);
+      assert.deepStrictEqual(await collectFixtureRelativePaths(root), ["skills/real/SKILL.md"]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   await asyncTest("user walk stops at a root-manifest plugin package", () => {
     assert.ok(
       collected.includes("plugins/root-form/plugin.json"),

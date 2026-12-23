@@ -134,7 +134,7 @@ export type WorkspaceSkillPrepareResult =
 
 export type WorkspaceSkillApplyResult =
   | { status: "updated"; backup?: vscode.Uri }
-  | { status: "blocked"; reason: string }
+  | { status: "blocked"; reason: string; notice?: string }
   | { status: "rolled-back"; reason: string; backup?: vscode.Uri }
   | { status: "recovery-required"; reason: string; backup: vscode.Uri };
 
@@ -1321,10 +1321,13 @@ export async function applyWorkspaceSkillUpdate(
   } catch (error) {
     // Only the shared lock throws; applying reports its own failures.
     const name = error instanceof Error ? error.name : "";
+    if (name === "SkillRecoveryPendingError") {
+      // The message names the owning extension and the backup to resolve.
+      return { status: "blocked", reason: "pending-recovery", notice: (error as Error).message };
+    }
     return {
       status: "blocked",
-      reason: name === "SkillFolderBusyError" ? "update-in-progress"
-        : name === "SkillRecoveryPendingError" ? "pending-recovery" : "apply-failed",
+      reason: name === "SkillFolderBusyError" ? "update-in-progress" : "apply-failed",
     };
   }
 }

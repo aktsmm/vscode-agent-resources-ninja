@@ -616,6 +616,7 @@ async function main() {
       },
       messages: { actionReportBug: () => "Report Bug" },
       isJapanese: () => false,
+      keptChangedMessage: () => "Kept because it changed",
       buildReinstallBatchReport: () => ({ title: "safe", body: "safe" }),
       previewAndOpenBugReport: async (...args) => reports.push(args),
       logger: { warn: () => undefined },
@@ -645,6 +646,18 @@ async function main() {
     choose("Retry");
     await new Promise(setImmediate);
     assert.deepStrictEqual(retried, ["retry"]);
+
+    // Items changed by another writer are counted, so the refusal is explained.
+    showFailure("partial", [
+      {
+        result: {
+          success: false,
+          failureKind: "other",
+          error: { message: "Failed: Kept because it changed" },
+        },
+      },
+    ]);
+    assert.match(notifications[3][0], /^partial 1 item\(s\) changed/);
   });
 
   await test("bulk reinstall finishes while notifications stay unanswered", async () => {

@@ -1436,6 +1436,14 @@ export function getBuiltInResourceDedupeKey(resource: {
   return `built-in:${resource.kind || "skill"}:${resource.name.toLowerCase()}`;
 }
 
+/**
+ * True inside the folder an update is staging or backing up in. Agent Skills Ninja puts it
+ * inside the skills root, so scans and watchers must neither list nor write anything there.
+ */
+export function isSkillTransactionPath(fsPath: string): boolean {
+  return /[\\/]\.(skill|resource-ninja)-update-[^\\/]*([\\/]|$)/i.test(fsPath);
+}
+
 export function getResourceMetadataPath(
   resourcePath: string,
   kind: ResourceKind,

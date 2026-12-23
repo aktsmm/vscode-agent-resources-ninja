@@ -3053,7 +3053,7 @@ export async function getInstalledSkills(
     const entries = await vscode.workspace.fs.readDirectory(skillsPath);
     // ディレクトリのみを返す
     return entries
-      .filter(([, type]) => type === vscode.FileType.Directory)
+      .filter(([name, type]) => type === vscode.FileType.Directory && !name.startsWith("."))
       .map(([name]) => name);
   } catch {
     // ディレクトリが存在しない場合は空配列
@@ -3296,8 +3296,9 @@ export async function refreshSkillMetadata(
     }
 
     const entries = await vscode.workspace.fs.readDirectory(skillsPath);
+    // Hidden folders are never skills (an update stages in one).
     const dirs = entries.filter(
-      ([, type]) => type === vscode.FileType.Directory,
+      ([name, type]) => type === vscode.FileType.Directory && !name.startsWith("."),
     );
 
     for (const [folderName] of dirs) {

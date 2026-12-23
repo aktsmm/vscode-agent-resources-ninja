@@ -736,6 +736,13 @@ async function main() {
   await reset();
   result = await prepare();
   candidate = result.candidate;
+  // A refusal by the shared lock keeps its message, which names the owner and the backup.
+  pathSafety.setSkillFolderLocker(async () => {
+    throw Object.assign(new Error("pending in other.ext; backup: B"), { name: "SkillRecoveryPendingError" });
+  });
+  assert.deepEqual(await update.applyWorkspaceSkillUpdate(candidate, approve(candidate)),
+    { status: "blocked", reason: "pending-recovery", notice: "pending in other.ext; backup: B" });
+  pathSafety.setSkillFolderLocker(undefined);
   const stageFile = path.join(candidate.recoveryDirectory.fsPath, "candidate", "SKILL.md");
   await fsp.writeFile(stageFile, "external change");
   await assert.rejects(update.listWorkspaceSkillUpdateFiles(candidate));

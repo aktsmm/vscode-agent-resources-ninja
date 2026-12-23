@@ -38,6 +38,8 @@ export interface WorkspaceUpdateOutcome {
     | "failed"
     | "recovery-required";
   readonly reason?: string;
+  /** What to do, from the shared lock; shown instead of the reason code. */
+  readonly notice?: string;
   readonly recoveryDirectory?: vscode.Uri;
 }
 
@@ -113,6 +115,7 @@ export async function presentWorkspaceSkillUpdates(
     reason: string,
     rateLimited = false,
     directory?: vscode.Uri,
+    notice?: string,
   ) => {
     const classification = rateLimited ? "rate-limit" : ui.classifyBlocked(reason);
     if (classification === "rate-limit") { stopReason = "rate-limit"; }
@@ -125,6 +128,7 @@ export async function presentWorkspaceSkillUpdates(
       target,
       status: classification === "skip" ? "skipped" : "failed",
       reason: classification === "rate-limit" ? "rate-limit" : reason,
+      ...(notice ? { notice } : {}),
     });
   };
 
@@ -244,7 +248,7 @@ export async function presentWorkspaceSkillUpdates(
         });
       } else {
         ui.log("[Workspace update] Application blocked", result.reason);
-        recordBlocked(target, result.reason);
+        recordBlocked(target, result.reason, false, undefined, result.notice);
       }
     } catch (error) {
       recordError(target, error);

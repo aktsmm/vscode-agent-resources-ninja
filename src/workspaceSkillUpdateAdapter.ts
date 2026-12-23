@@ -311,10 +311,13 @@ export function createWorkspaceSkillUpdateAdapter(
           ? `（改名・置き換えのため保留 ${held} 件）`
           : ` (${held} held: renamed or replaced upstream)`
         : "";
-      const summary = (ja
+      // A refusal by the shared lock says what to do, so it is shown as is.
+      const notices = [...new Set(outcomes.map((entry) => entry.notice).filter(Boolean))].slice(0, 2);
+      const summary = [(ja
         ? `更新 ${updated} 件、スキップ ${skipped} 件、失敗・要復旧 ${failed} 件${firstProblem ? `: ${reasonText(firstProblem.reason, ja)}` : ""}`
-        : `Updated ${updated}, skipped ${skipped}, failed/recovery ${failed}${firstProblem ? `: ${reasonText(firstProblem.reason, ja)}` : ""}`) + heldNote;
-      const choice = failed
+        : `Updated ${updated}, skipped ${skipped}, failed/recovery ${failed}${firstProblem ? `: ${reasonText(firstProblem.reason, ja)}` : ""}`) + heldNote,
+        ...notices].join(" ");
+      const choice = failed || notices.length
         ? await vscode.window.showWarningMessage(summary, ...actions)
         : await vscode.window.showInformationMessage(summary, ...actions);
       if (choice === retryAction) {
@@ -329,7 +332,7 @@ export function createWorkspaceSkillUpdateAdapter(
             : entry.status === "recovery-required" ? (ja ? "要復旧" : "Recovery required")
             : (ja ? "失敗" : "Failed"),
           detail: [
-            entry.reason ? reasonText(entry.reason, ja) : "",
+            entry.notice ?? (entry.reason ? reasonText(entry.reason, ja) : ""),
             entry.target.target.fsPath,
             entry.recoveryDirectory ? `${ja ? "保管先" : "Retained"}: ${entry.recoveryDirectory.fsPath}` : "",
           ].filter(Boolean).map((part) => text(part, 500)).join(" — "),

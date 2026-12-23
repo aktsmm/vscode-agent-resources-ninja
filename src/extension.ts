@@ -204,6 +204,7 @@ import {
   getResourceIdentityKeys,
   getResourceMetadataPath,
   isFileBackedHookResourcePath,
+  isSkillTransactionPath,
 } from "./resourceKinds";
 import {
   scanUserResources,
@@ -860,6 +861,13 @@ async function reportUnrestoredCopies(
   }
 }
 
+/** Refusal reason when something else changed a folder between approval and removal. */
+function keptChangedMessage(): string {
+  return isJapanese()
+    ? "確認した後に内容が変わったため残しました"
+    : "Kept because it changed after you approved it";
+}
+
 /** A folder approved for removal is deleted only while it holds nothing new or changed. */
 function approveFolderRemoval(
   folder: vscode.Uri,
@@ -871,11 +879,7 @@ function approveFolderRemoval(
     verify: async () => {
       const current = await folderContentStamp(folder, skipNestedInstalls);
       if (!holdsOnlyApproved(current, approved)) {
-        throw new Error(
-          isJapanese()
-            ? "確認した後に内容が変わったため残しました"
-            : "Kept because it changed after you approved it",
-        );
+        throw new Error(keptChangedMessage());
       }
     },
     finalCheck: () => {
@@ -3443,6 +3447,15 @@ export async function activate(
     records: readonly ReinstallBatchRecord<InstallSkillResult>[],
     retry?: () => unknown,
   ): void {
+    for (const record of records) {
+      if (!record.result.success) {
+        const error = record.result.error;
+        logger.warn(
+          `[Resource Ninja] Reinstall failed: ${record.task?.name} (${record.result.stage}, ${record.result.failureKind})`,
+          error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : "",
+        );
+      }
+    }
     const reportable = records.some(
       (record) =>
         !record.result.success && record.result.failureKind !== "cancelled",
@@ -3455,8 +3468,19 @@ export async function activate(
 
     const reportAction = messages.actionReportBug();
     const report = buildReinstallBatchReport(records, isJapanese());
-    // A refusal by the shared lock says what to do, so it is shown as is.
+    // A refusal by the shared lock says what to do, so it is shown as is. Items another
+    // writer changed meanwhile are counted, so the user knows why they were kept.
+    const changed = records.filter((record) =>
+      (record.result.error as Error | undefined)?.message?.includes(keptChangedMessage()),
+    ).length;
     const refusals = [
+      ...(changed
+        ? [
+            isJapanese()
+              ? `${changed} 件は確認した後に内容が変わったため残しました（別の操作が同じフォルダを書き換えた可能性があります）。もう一度実行してください。`
+              : `${changed} item(s) changed after you approved them and were kept (another operation may have rewritten them). Run it again.`,
+          ]
+        : []),
       ...new Set(
         records
           .map((record) => record.result.error)
@@ -3468,7 +3492,7 @@ export async function activate(
           )
           .map((error) => error.message),
       ),
-    ].slice(0, 2);
+    ].slice(0, 3);
     void Promise.resolve(
       vscode.window.showWarningMessage(
         [message, ...refusals].join(" "),
@@ -14384,6 +14408,10 @@ ${fileUri.fsPath}`,
   const skillMdWatchers: vscode.Disposable[] = [];
 
   const handleSkillMdChange = async (uri: vscode.Uri) => {
+    // Files being staged or backed up by an update are not installed skills.
+    if (isSkillTransactionPath(uri.fsPath)) {
+      return;
+    }
     const key = uri.fsPath;
 
     // 既存のタイマーをクリア

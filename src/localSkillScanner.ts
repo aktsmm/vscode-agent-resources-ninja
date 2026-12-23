@@ -14,6 +14,7 @@ import {
   getResourceMetadataPath,
   isBuiltInResourcePath,
   isIncompleteSkillContent,
+  isSkillTransactionPath,
   mapContainedSkillParents,
 } from "./resourceKinds";
 import {
@@ -593,7 +594,7 @@ export async function scanLocalSkills(
     for (const candidate of candidates) {
       const file = candidate.uri;
       try {
-        if (seenPaths.has(file.fsPath)) {
+        if (seenPaths.has(file.fsPath) || isSkillTransactionPath(file.fsPath)) {
           continue;
         }
         seenPaths.add(file.fsPath);

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Removal and Reset Keep What You Approved / 削除と初期化で承認した内容だけを扱う** - A skill folder is removed only if it still matches what you were asked about, with no unsaved edits or unreadable files, and resetting the cache keeps the folders that hold recovery copies / 確認した内容から変わっている・未保存の編集がある・読み取れないファイルがあるスキルフォルダは削除しません。キャッシュの初期化では、復旧用の控えを残します。
 - **Incomplete Install During a Reinstall / 再インストール中の不完全なインストール** - Reinstalling one resource no longer asks Reinstall / Delete while holding the folder lock: it retries, puts the old copy back and offers **Retry**. After a first install, Delete keeps a copy you changed in the meantime / 1 件の再インストールでは、フォルダをロックしたまま「再インストール／削除」を尋ねません。自動で再試行し、元のコピーを戻して **再試行** を出します。新規インストール後の「削除」は、その間に編集したコピーを残します。
 - **Not-Found Install Releases the Folder at Once / 見つからないインストールはすぐにフォルダを解放** - The "not found" notification after an install no longer holds the shared folder lock until you answer it / インストール後の「見つかりません」の通知に答えるまで、共有フォルダのロックを持ち続けないようにしました。
+- **Running Beside Agent Skills Ninja / Agent Skills Ninja と同時に使う場合** - Scans and watchers no longer list or write into the other extension's update staging folders, `.gitignore` sync waits longer for its shared lock, refusals name the owning extension and backup, and batch results say when items were kept because they changed meanwhile / もう一方の拡張が更新中に使う作業フォルダを一覧に出したり書き込んだりしないようにし、`.gitignore` の同期は共有ロックを長めに待ちます。拒否の理由には持ち主の拡張と控えの場所を示し、一括の結果には確認後に変わったため残した件数を出します。
 
 ## [0.2.78] - 2026-12-23
 
