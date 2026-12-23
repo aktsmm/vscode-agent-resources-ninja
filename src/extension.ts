@@ -4136,7 +4136,7 @@ export async function activate(
             success,
             total,
             failedResources,
-          )}${cancelled ? getBatchCancellationSuffix(completed, included.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, included.length) : ""}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, included.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, included.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
           finalRecords,
         );
       } else {
@@ -11401,7 +11401,7 @@ export async function activate(
             success,
             total,
             failedSkills,
-          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}`,
+          )}${cancelled ? getBatchCancellationSuffix(completed, targets.length) : ""}${rateLimited ? getBatchRateLimitSuffix(completed, targets.length) : ""}${getReinstallRecoverySuffix(finalRecords)}`,
           finalRecords,
         );
       } else {
