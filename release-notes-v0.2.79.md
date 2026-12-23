@@ -11,3 +11,8 @@
 
 - The shared `sources.json` / `index.json` contract is unchanged. `resourceNinja.refCatalogFormat` remains supported and unchanged.
 - The new skill folder lock adds `skill-locks` and `skill-recovery` under the shared `agent-ninja` folder. Full protection needs both extensions on a version with the lock.
+
+## Artifact
+
+- `agent-resources-ninja-0.2.79.vsix`: 662,972 bytes, SHA256 `803EFB82C3C572A3ED460D71C391B9AE1F7FC8F6DB3D607B36FF1601740C9D3E`
+- Checked: 130/130 regression tests including upstream sync, smoke 10 passing (1 pending), isolated install, runtime audit 0, and a combined run with Agent Skills Ninja 0.9.74.
