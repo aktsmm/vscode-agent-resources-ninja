@@ -317,7 +317,7 @@ These act on rows, so they are in the views' menus and row icons, not in the Com
 | Uninstall Resource (`Ctrl` / `Shift` for several) | Row trash icon or right-click in the installed views              |
 | Select and Uninstall                        | `...` menu of the installed views                                       |
 | Uninstall All Workspace Skills              | `...` menu of the workspace view (always asks)                          |
-| Reinstall All / Selected Workspace Skills   | `...` menu of the workspace view                                        |
+| Reinstall Selected Workspace Skills         | `...` menu of the workspace view                                        |
 | Open Resource File / Folder, Reinstall      | Row icons in the installed views                                        |
 | Register / Unregister Local Skill           | Local skill rows in the workspace view                                  |
 | Remove Source Repository                    | Source rows in Remote Resources                                         |

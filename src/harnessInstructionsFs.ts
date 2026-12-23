@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { isOpenDocumentWithin } from "./pathSafety";
 import type { HarnessFileSystem } from "./harnessInstructions";
 
 function isFileNotFoundError(error: unknown): boolean {
@@ -11,11 +12,6 @@ function isFileNotFoundError(error: unknown): boolean {
   }
   const message = error instanceof Error ? error.message : String(error);
   return /(?:ENOENT|FileNotFound)/i.test(message);
-}
-
-function normalizeForCompare(fsPath: string): string {
-  const normalized = fsPath.replace(/\\/g, "/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 export function createVsCodeHarnessFileSystem(): HarnessFileSystem {
@@ -78,10 +74,11 @@ export function createVsCodeHarnessFileSystem(): HarnessFileSystem {
       });
     },
     async isDirty(fsPath) {
-      const key = normalizeForCompare(fsPath);
       return vscode.workspace.textDocuments.some(
         (document) =>
-          document.isDirty && normalizeForCompare(document.uri.fsPath) === key,
+          document.isDirty &&
+          document.uri.scheme === "file" &&
+          isOpenDocumentWithin(fsPath, document.uri.fsPath),
       );
     },
   };

@@ -249,6 +249,7 @@ import {
   isContainedPath,
   isDeletableWithin,
   isRealPathStrictlyInside,
+  isOpenDocumentWithin,
   setSkillInstallGuard,
 } from "./pathSafety";
 import {
@@ -4956,13 +4957,12 @@ export async function activate(
       );
       return false;
     }
-    const existingIdentity = normalizeResourceRootIdentity(existingFsPath);
     if (
       vscode.workspace.textDocuments.some(
         (document) =>
           document.isDirty &&
           document.uri.scheme === "file" &&
-          normalizeResourceRootIdentity(document.uri.fsPath) === existingIdentity,
+          isOpenDocumentWithin(existingFsPath, document.uri.fsPath),
       )
     ) {
       void vscode.window.showWarningMessage(messages.singleReinstallFileDirty(name));
@@ -8531,17 +8531,11 @@ export async function activate(
     if (!checkEdits) {
       return { candidate, safety: "reinstallable", plan };
     }
-    const target = normalizeResourceRootIdentity(candidate.targetFsPath);
     const unsaved = vscode.workspace.textDocuments.some(
       (document) =>
         document.isDirty &&
         document.uri.scheme === "file" &&
-        (normalizeResourceRootIdentity(document.uri.fsPath) === target ||
-          (candidate.isDirectory &&
-            isDocumentInsideDirectory(
-              candidate.targetFsPath,
-              document.uri.fsPath,
-            ))),
+        isOpenDocumentWithin(candidate.targetFsPath, document.uri.fsPath),
     );
     // 独自の説明（When to Use）は入れ直すと消えるので、編集とみなす
     const edits =
@@ -9074,7 +9068,7 @@ export async function activate(
         if (
           document.uri.scheme === "file" &&
           document.isDirty &&
-          isDocumentInsideDirectory(target.fsPath, document.uri.fsPath)
+          isOpenDocumentWithin(target.fsPath, document.uri.fsPath)
         ) {
           return "dirty";
         }

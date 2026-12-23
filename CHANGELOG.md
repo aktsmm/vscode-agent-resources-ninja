@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Bulk Reinstall Keeps Copies That Fail / 一括再インストールは失敗してもコピーを残す** - Reinstall All, group and multiple-selection reinstall keep a copy before removing, put it back when the download fails or is incomplete (with hook registrations), and keep separately installed child skills / すべて再インストール・グループ・複数選択の再インストールは、削除前にコピーを控え、取得に失敗・不完全なら（hook の登録も含めて）元に戻します。別途インストールした子スキルは残ります。
 
+- **Unsaved Edits Are Seen Through Links / リンク経由の未保存の編集も検出** - A file opened through a junction, symlink or short path now counts as unsaved for uninstall, reinstall, updates and Codex instructions / ジャンクション・シンボリックリンク・短いパス経由で開いたファイルの未保存の編集も、アンインストール・再インストール・更新・Codex の指示の書き込みで検出します。
+
 ## [0.2.76] - 2026-12-02
 
 ### Fixed

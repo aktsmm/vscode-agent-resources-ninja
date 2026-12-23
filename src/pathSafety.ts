@@ -132,6 +132,41 @@ function getProjectedRealPath(candidateFsPath: string): string | undefined {
   }
 }
 
+/** Links and 8.3 short names resolved on the existing part of the path. */
+function toNativeRealPath(fsPath: string): string {
+  let current = path.resolve(fsPath);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(current), ...rest);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.resolve(fsPath);
+      }
+      rest.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * For unsaved-edit guards: true when an open document is the target or lies inside
+ * it, also when either was opened through a junction, symlink or short path.
+ */
+export function isOpenDocumentWithin(
+  targetFsPath: string,
+  documentFsPath: string,
+): boolean {
+  return (
+    isContainedPath(targetFsPath, documentFsPath) ||
+    isContainedPath(
+      toNativeRealPath(targetFsPath),
+      toNativeRealPath(documentFsPath),
+    )
+  );
+}
+
 /**
  * Resolves the nearest existing ancestor of both paths and requires the
  * candidate's projected real path to stay strictly below the projected root.

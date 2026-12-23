@@ -238,6 +238,24 @@ async function main() {
     assert.equal(isDocumentInsideDirectory(dir, `${dir}-2${path.sep}SKILL.md`), false);
     assert.equal(isDocumentInsideDirectory(dir, path.join(dir, "..")), false);
   }
+  {
+    // An editor buffer opened through a junction is still the same file.
+    const { isOpenDocumentWithin } = require(path.join(repo, "src", "pathSafety.ts"));
+    const root = fs.mkdtempSync(path.join(require("os").tmpdir(), "rn-dirty-"));
+    try {
+      const real = path.join(root, "real");
+      fs.mkdirSync(real);
+      fs.writeFileSync(path.join(real, "SKILL.md"), "a");
+      const alias = path.join(root, "alias");
+      fs.symlinkSync(real, alias, "junction");
+      assert.equal(isOpenDocumentWithin(real, path.join(alias, "SKILL.md")), true);
+      assert.equal(isOpenDocumentWithin(path.join(alias, "SKILL.md"), path.join(real, "SKILL.md")), true);
+      assert.equal(isOpenDocumentWithin(real, path.join(root, "other.md")), false);
+    } finally {
+      fs.rmSync(path.join(root, "alias"), { force: true, recursive: false });
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
   console.log("PASS workspace skill update check");
 }
 
