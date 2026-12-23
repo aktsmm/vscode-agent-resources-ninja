@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.77] - 2026-12-23
+
 ### Added
 
 - **Uninstall Without Needless Prompts / 無駄な確認のないアンインストール** - A new setting `resourceNinja.uninstallConfirmation` (`auto` by default, `always`, `never`). In `auto`, a resource that reinstalling would restore exactly (registered source, listed, not edited) moves to the Trash without asking, and the notification offers **Reinstall**; edited, local, removed or unverifiable resources are confirmed with the reason. Without a Trash (remote windows) you are always asked and the files are deleted for good / 新しい設定 `resourceNinja.uninstallConfirmation`（既定 `auto`、`always`、`never`）。`auto` では、入れ直せば元に戻るもの（配布元が登録済みで一覧にあり、未編集）は確認せずごみ箱へ移し、通知に **再インストール** を出します。編集済み・自作・上流から削除・確認できないものは理由を示して確認します。ごみ箱を使えない環境（リモート接続先）では必ず確認し、完全に削除します。
