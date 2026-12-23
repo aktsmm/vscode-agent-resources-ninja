@@ -161,8 +161,143 @@ test("the plugin and curated-set pick checks destinations before it asks to inst
   );
   assert.match(
     flow,
-    /const selectedItems = await resolveBatchInstallCollisions\(/,
+    /const resolvedItems = await resolveBatchInstallCollisions\([\s\S]*const selectedItems = await confirmEditedInstall\(\s*resolvedItems,/,
     "everything after the pick must use the reduced list",
+  );
+  const gateAt = flow.indexOf("confirmEditedInstall(");
+  assert.ok(
+    gateAt < confirmAt,
+    "edited copies are asked about before the install confirmation",
+  );
+});
+
+test("installing over an edited or unverified copy asks first and keeps it by default", async () => {
+  const source = ts.createSourceFile(
+    "extension.ts",
+    extensionSource,
+    ts.ScriptTarget.ES2020,
+    true,
+  );
+  let body;
+  const visit = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "confirmEditedInstall") {
+      body = node.getText(source);
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  assert.ok(body, "confirmEditedInstall must exist");
+  const code = ts.transpileModule(body, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+
+  async function run({ installed = [], states = {}, origins = {}, paths = {}, kinds = {}, answer }) {
+    const warnings = [];
+    const vscode = {
+      workspace: {
+        getConfiguration: () => ({}),
+        fs: {
+          stat: async (uri) => {
+            if (!installed.some((name) => uri.fsPath.endsWith(name))) throw new Error("ENOENT");
+          },
+        },
+      },
+      window: {
+        withProgress: async (_options, task) => task(),
+        showInformationMessage: async () => undefined,
+        showWarningMessage: async (_message, options, ...buttons) => {
+          warnings.push({ buttons, detail: options.detail });
+          return answer === undefined ? undefined : buttons[answer];
+        },
+      },
+      ProgressLocation: { Notification: 15 },
+      Uri: { file: (fsPath) => ({ fsPath }) },
+    };
+    const stubs = {
+      vscode,
+      path: path.posix,
+      getResourceKind: (skill) => kinds[skill.name] ?? "agent",
+      getResourceTargetUri: (_workspace, _config, skill) => ({ fsPath: `/ws/${skill.name}` }),
+      getInstalledResourceTargets: (_kind, fullPath) => ({ targetUri: { fsPath: fullPath } }),
+      getResourceMetadataPath: (fullPath) => fullPath,
+      readJsonObject: async (uri) => {
+        const name = path.posix.basename(uri.fsPath);
+        return states[name] === undefined
+          ? { status: "missing" }
+          : {
+              status: "loaded",
+              value: { source: origins[name] ?? "s", remotePath: paths[name] ?? name },
+            };
+      },
+      // Like the real one, this compares the source only.
+      normalizeSkillMetaSource: (meta) => meta.source,
+      checkInstalledEdits: async (fullPath) => ({
+        state: states[path.posix.basename(fullPath)],
+      }),
+      createUpstreamFileLister: () => undefined,
+      isJapanese: () => false,
+    };
+    const gate = new Function(
+      ...Object.keys(stubs),
+      `${code}\nreturn confirmEditedInstall;`,
+    )(...Object.values(stubs));
+    const items = ["new", "clean", "edited", "foreign", "plain"].map((name) => ({
+      skill: { name, source: "s", path: name },
+    }));
+    const result = await gate(items, {}, {});
+    return { names: result?.map((item) => item.skill.name), warnings };
+  }
+
+  const fresh = await run({});
+  assert.deepStrictEqual(fresh.names, ["new", "clean", "edited", "foreign", "plain"]);
+  assert.strictEqual(fresh.warnings.length, 0, "nothing exists yet, so nothing is asked");
+
+  const clean = await run({ installed: ["clean"], states: { clean: "clean" } });
+  assert.strictEqual(clean.warnings.length, 0, "an unchanged copy is replaced silently");
+
+  const existing = {
+    installed: ["clean", "edited", "foreign", "plain"],
+    states: { clean: "clean", edited: "edited", foreign: "clean" },
+    origins: { foreign: "another-source" },
+  };
+  const kept = await run({ ...existing, answer: 0 });
+  assert.deepStrictEqual(kept.names, ["new", "clean"]);
+  assert.strictEqual(kept.warnings.length, 1);
+  assert.deepStrictEqual(kept.warnings[0].buttons, [
+    "Keep Edited Items",
+    "Overwrite Edited Too",
+  ]);
+  assert.match(kept.warnings[0].detail, /edited/);
+  assert.match(kept.warnings[0].detail, /foreign \(not verified\)/);
+  assert.match(kept.warnings[0].detail, /plain \(not verified\)/);
+  assert.doesNotMatch(kept.warnings[0].detail, /clean/);
+
+  const overwritten = await run({ ...existing, answer: 1 });
+  assert.strictEqual(overwritten.names.length, 5);
+
+  const cancelled = await run(existing);
+  assert.strictEqual(cancelled.names, undefined, "Cancel installs nothing");
+
+  const sameSourceOtherFile = await run({
+    installed: ["clean"],
+    states: { clean: "clean" },
+    paths: { clean: "other/folder/clean" },
+    answer: 0,
+  });
+  assert.ok(
+    !sameSourceOtherFile.names.includes("clean"),
+    "another file of the same source is not replaced silently",
+  );
+
+  const reference = await run({ installed: ["edited"], kinds: { edited: "reference" } });
+  assert.strictEqual(reference.warnings.length, 0, "the installer refuses reference notes itself");
+});
+
+test("every install path runs the edited-copy gate before installing", () => {
+  assert.strictEqual(
+    extensionSource.match(/await confirmEditedInstall\(/g)?.length,
+    3,
+    "single install, multi-select batch and plugin/set pick",
   );
 });
 

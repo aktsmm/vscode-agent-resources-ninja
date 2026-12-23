@@ -77,6 +77,7 @@
 - **Remote Resources** では、未インストール行のダブルクリックはインストール、インストール済みの行は開く（またはプレビュー）です。再インストールは行のボタンから行い、local-only 行には remote install/reinstall action を出しません。
 - インストール済みの参照メモは Browse で **Global Home** と表示します。再インストール前にローカル変更の置換を確認し、保存先が曖昧または古い場合は中止します。ワークスペースを開いている必要があります。
 - 再インストールでは、記録済み source metadata（`remotePath`、plugin sidecar の項目、`.skill-meta.json` に保持済みの coexistence フラグ）を維持し、name だけの曖昧一致に落とさず同じ upstream resource へ再接続します。
+- 編集した、または確認できない既存のものがある場所へインストールするときは、先に確認します。既定は残すほうです。
 - MCP config リソースのクリック / ダブルクリックインストールは Workspace MCP Directory へレビュー用にコピーするのみで、`.vscode/mcp.json` は変更しません。互換 server を `.vscode/mcp.json` にマージしたい場合は、コンテキストメニューの **Install Resource** を使って merge オプションを選択してください。既存 server key の上書きは必ず確認します。
 - `.vscode/mcp.json` にマージ済みの MCP config をアンインストールすると、対応する server entry も削除するか確認する明示モーダルを表示し、削除前に backup を作成します。
 - インストール済み MCP config は、確認用コピーだけの状態か `.vscode/mcp.json` に反映済みかを行の詳細とツールチップで確認できます。

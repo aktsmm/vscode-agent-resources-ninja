@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.81] - 2026-12-24
+
+### Fixed
+
+- **Install Asks Before Replacing Edited Copies / 編集したものへの再インストールは確認** - Installing from Browse (single, multi-select, plugin or curated set) over an existing copy with local edits, or one that cannot be verified, now asks first. **Keep Edited Items** is the default and installs only the rest. Before, it was overwritten without a question / 検索一覧からのインストール（1 件・複数選択・プラグインやおすすめセット）で、編集した、または確認できない既存のものがある場合は先に確認します。既定の **編集したものは残す** では、残りだけをインストールします。以前は確認なしで上書きしていました。
+
 ## [0.2.80] - 2026-12-24
 
 ### Fixed

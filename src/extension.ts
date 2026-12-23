@@ -5270,6 +5270,115 @@ export async function activate(
   }
 
   /**
+   * Installing over an existing copy that was edited, has no record or came from elsewhere
+   * asks first. Returns the items to install, or undefined when the user cancels.
+   */
+  async function confirmEditedInstall<T extends { skill: Skill }>(
+    items: readonly T[],
+    workspaceUri: vscode.Uri,
+    installTarget: InstallSkillOptions,
+  ): Promise<T[] | undefined> {
+    const config = vscode.workspace.getConfiguration("resourceNinja");
+    const existing: Array<{ item: T; fullPath: string; kind: ResourceKind }> = [];
+    for (const item of items) {
+      const kind = getResourceKind(item.skill);
+      // The installer refuses to replace a reference note, so there is nothing to offer.
+      if (kind === "reference") {
+        continue;
+      }
+      let target: vscode.Uri;
+      try {
+        target = getResourceTargetUri(workspaceUri, config, item.skill, installTarget);
+      } catch {
+        continue; // The install reports an unusable destination itself.
+      }
+      const fullPath =
+        kind === "skill"
+          ? path.join(target.fsPath, "SKILL.md")
+          : kind === "plugin"
+            ? path.join(target.fsPath, "plugin.json")
+            : target.fsPath;
+      const unit = getInstalledResourceTargets(kind, fullPath).targetUri;
+      if (
+        await vscode.workspace.fs.stat(unit).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        existing.push({ item, fullPath, kind });
+      }
+    }
+    if (existing.length === 0) {
+      return [...items];
+    }
+
+    const ja = isJapanese();
+    const listFiles = createUpstreamFileLister();
+    const flagged = new Map<T, BulkEditState>();
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: ja ? "インストール先の編集を確認中..." : "Checking the destination for local edits...",
+      },
+      async () => {
+        for (const { item, fullPath, kind } of existing) {
+          const meta = await readJsonObject<SkillMeta>(
+            vscode.Uri.file(getResourceMetadataPath(fullPath, kind)),
+          );
+          const samePath = (value: string) =>
+            value.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+          const sameOrigin =
+            meta.status === "loaded" &&
+            normalizeSkillMetaSource(meta.value) ===
+              normalizeSkillMetaSource({ source: item.skill.source, remotePath: item.skill.path }) &&
+            (!meta.value.remotePath ||
+              samePath(meta.value.remotePath) === samePath(item.skill.path));
+          const state = sameOrigin
+            ? (await checkInstalledEdits(fullPath, kind, listFiles)).state
+            : "unverified";
+          if (state !== "clean") {
+            flagged.set(item, state);
+          }
+        }
+      },
+    );
+    if (flagged.size === 0) {
+      return [...items];
+    }
+
+    const keep = ja ? "編集したものは残す" : "Keep Edited Items";
+    const overwrite = ja ? "編集したものも上書き" : "Overwrite Edited Too";
+    const listed = [...flagged]
+      .slice(0, 10)
+      .map(([item, state]) =>
+        state === "edited"
+          ? item.skill.name
+          : ja
+            ? `${item.skill.name}（未確認）`
+            : `${item.skill.name} (not verified)`,
+      )
+      .join("\n");
+    const choice = await vscode.window.showWarningMessage(
+      ja
+        ? `${flagged.size} 個は、インストール先に編集されたコピー（または確認できないコピー）があります。上書きしますか？`
+        : `${flagged.size} item(s) already exist there with local edits (or could not be checked). Overwrite them?`,
+      { modal: true, detail: flagged.size > 10 ? `${listed}\n...` : listed },
+      keep,
+      overwrite,
+    );
+    if (choice === keep) {
+      const kept = items.filter((item) => !flagged.has(item));
+      if (kept.length === 0) {
+        void vscode.window.showInformationMessage(
+          ja ? "インストール先のコピーはそのままです。" : "The existing copy was kept.",
+        );
+      }
+      return kept;
+    }
+    return choice === overwrite ? [...items] : undefined;
+  }
+
+  /**
    * 選んだ複数のリソースを、1 回の確認でまとめてインストールする。
    * 入口は 3 つ（Browse の複数選択、Browse 上部の一覧、ソース行）で、確認・衝突チェック・結果通知は共通。
    * キュレーション済みのセット / プラグイン中身の選択（installBundle）とは別の流れで、
@@ -5321,7 +5430,11 @@ export async function activate(
     if (!resolved) {
       return;
     }
-    const toInstall = resolved.map(({ skill }) => skill);
+    const approved = await confirmEditedInstall(resolved, wsFolder.uri, installTarget);
+    if (!approved?.length) {
+      return;
+    }
+    const toInstall = approved.map(({ skill }) => skill);
     if (!(await confirmHookInstall(toInstall))) {
       return;
     }
@@ -8294,6 +8407,9 @@ export async function activate(
         ? await resolveDefaultInstallTarget(skill)
         : await pickInstallTarget(skill);
     if (!installTarget) {
+      return false;
+    }
+    if (!(await confirmEditedInstall([{ skill }], wsFolder.uri, installTarget))?.length) {
       return false;
     }
 
@@ -11506,12 +11622,20 @@ export async function activate(
       if (!installTarget) {
         return;
       }
-      const selectedItems = await resolveBatchInstallCollisions(
+      const resolvedItems = await resolveBatchInstallCollisions(
         pickedItems,
         wsFolder.uri,
         installTarget,
       );
-      if (!selectedItems) {
+      if (!resolvedItems) {
+        return;
+      }
+      const selectedItems = await confirmEditedInstall(
+        resolvedItems,
+        wsFolder.uri,
+        installTarget,
+      );
+      if (!selectedItems?.length) {
         return;
       }
       if (

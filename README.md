@@ -81,6 +81,7 @@ Managed output follows a ref-first model by default: keep **Use Ref Output** on 
 - In **Remote Resources**, double-click installs an uninstalled row and opens (or previews) an installed one; reinstall stays on the row's inline button, and local-only rows do not present remote install/reinstall actions.
 - Installed reference notes show **Global Home** in Browse. Reinstall asks before replacing local changes and refuses ambiguous or stale destinations; a workspace must be open.
 - Reinstall preserves the recorded source metadata (`remotePath`, plugin sidecar fields, and coexistence flags already stored in `.skill-meta.json` when present) so installed rows reconnect to the same upstream resource instead of degrading to a name-only match.
+- Installing over an existing copy with local edits, or one that cannot be verified, asks first; keeping it is the default.
 - Click and double-click installs of MCP config resources copy the file to the Workspace MCP Directory for review without modifying `.vscode/mcp.json`. To merge compatible servers into `.vscode/mcp.json`, use the context-menu **Install Resource** action and pick the merge option; existing server keys always require overwrite confirmation.
 - Uninstalling an MCP config that has been merged into `.vscode/mcp.json` shows an explicit modal to also remove the matching server entries with a backup before deletion.
 - Installed MCP config resources continue to show whether they are only staged for review or already represented in `.vscode/mcp.json`.

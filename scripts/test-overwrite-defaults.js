@@ -14,6 +14,7 @@ const OVERWRITE_DIALOGS = [
   ["extension.ts", "reinstallBrowseGlobalHomeReference", "keep, confirm"],
   ["extension.ts", "reinstallSingleFileInPlace", "keep, confirm"],
   ["extension.ts", "confirmMcpServerOverwrite", "skip, overwrite"],
+  ["extension.ts", "confirmEditedInstall", "keep, overwrite"],
   ["extension.ts", "confirm", "...(keep ? [keep, button] : [button])"],
   ["workspaceSkillUpdateAdapter.ts", "confirmReassigned", "keep, confirm"],
   [
