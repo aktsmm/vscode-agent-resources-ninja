@@ -247,11 +247,12 @@ export async function listNestedInstalls(
 /**
  * Every file and its content, so a removal can tell the folder changed since approval.
  * `skipNestedInstalls` leaves out installs inside the folder that survive the replacement.
+ * A missing folder is "", one that cannot be read is undefined.
  */
 export async function folderContentStamp(
   folder: vscode.Uri,
   skipNestedInstalls = false,
-): Promise<string> {
+): Promise<string | undefined> {
   const entries: string[] = [];
   const visit = async (directory: vscode.Uri, prefix: string) => {
     const children = await vscode.workspace.fs.readDirectory(directory);
@@ -280,17 +281,28 @@ export async function folderContentStamp(
   try {
     await visit(folder, "");
   } catch {
-    return "";
+    const gone = await Promise.resolve(vscode.workspace.fs.stat(folder)).then(
+      () => false,
+      (error: { code?: string }) =>
+        error?.code === "FileNotFound" || error?.code === "ENOENT",
+    );
+    return gone ? "" : undefined;
   }
   return entries.sort().join("\n");
 }
 
 /** True when `current` has nothing new or changed; files already gone cost nothing. */
-export function holdsOnlyApproved(current: string, approved: string): boolean {
+export function holdsOnlyApproved(
+  current: string | undefined,
+  approved: string | undefined,
+): boolean {
+  if (current === undefined) {
+    return false;
+  }
   if (!current) {
     return true;
   }
-  const entries = new Set(approved.split("\n"));
+  const entries = new Set(approved?.split("\n"));
   return current.split("\n").every((entry) => entries.has(entry));
 }
 

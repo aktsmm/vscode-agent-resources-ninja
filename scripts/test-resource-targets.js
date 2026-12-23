@@ -959,8 +959,8 @@ test("a plugin reinstall unregisters where it was and registers where it lands",
     // that was never created.
     assert.match(
       body,
-      /const installResult = await installSkill\(\s*fullSkill,\s*wsFolder\.uri,\s*context,\s*installOptions,?\s*\)/,
-      `${label} must capture what the install reported`,
+      /const installResult = await installSkill\(\s*fullSkill,\s*wsFolder\.uri,\s*context,\s*\{ \.\.\.installOptions, suppressRecoveryPrompt: true \},?\s*\)/,
+      `${label} must capture what the install reported, without prompting under the folder lock`,
     );
     assert.match(
       body,

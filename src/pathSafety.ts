@@ -223,6 +223,19 @@ export function approveRemoval(fsPath: string, approval: ApprovedRemoval): () =>
   };
 }
 
+type RemovalSnapshot = (fsPath: string) => Promise<() => () => void>;
+let removalSnapshot: RemovalSnapshot | undefined;
+
+/** Installs how a folder is captured for a removal the user is asked about later. */
+export function setRemovalSnapshot(snapshot: RemovalSnapshot | undefined): void {
+  removalSnapshot = snapshot;
+}
+
+/** Captures a folder now; calling the result approves removing it as captured, until released. */
+export async function snapshotForRemoval(fsPath: string): Promise<() => () => void> {
+  return removalSnapshot ? removalSnapshot(fsPath) : () => () => undefined;
+}
+
 type SkillFolderLocker = <T>(
   fsPath: string,
   task: (swap: SkillFolderSwap) => Promise<T>,

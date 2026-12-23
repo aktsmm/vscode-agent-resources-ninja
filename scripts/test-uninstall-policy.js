@@ -309,6 +309,15 @@ async function main() {
     await fs.promises.writeFile(path.join(outer, "new.txt"), "x");
     assert.equal(policy.holdsOnlyApproved(await policy.folderContentStamp(target), approved), false);
     await fs.promises.rm(path.join(outer, "new.txt"));
+    // Unreadable is never approved; only a missing folder is empty.
+    assert.equal(await policy.folderContentStamp(vscode.Uri.file(path.join(outer, "gone"))), "");
+    const { readDirectory } = vscode.workspace.fs;
+    vscode.workspace.fs.readDirectory = async () => {
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    };
+    const unreadable = await policy.folderContentStamp(target);
+    vscode.workspace.fs.readDirectory = readDirectory;
+    assert.equal(policy.holdsOnlyApproved(unreadable, approved), false);
 
     // A bulk reinstall keeps the old copy until the new one is complete.
     const { holdInstalledCopy } = requireTypeScriptModule(

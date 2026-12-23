@@ -81,6 +81,7 @@ import {
   isSkillPathBusy,
   removeUnderSkillFolderLock,
   runWithSkillFolderLock,
+  snapshotForRemoval,
 } from "./pathSafety";
 import {
   collectPluginLocationKeysForRemoval,
@@ -2518,36 +2519,37 @@ async function installSkillUnguarded(
 
   const failure = new SkillInstallIncompleteError(skill.name, skillPath.fsPath);
   if (!options.suppressRecoveryPrompt) {
-    const writtenMeta = JSON.stringify(meta, null, 2);
+    const approve = await snapshotForRemoval(skillPath.fsPath);
     failure.recover = () =>
       recoverIncompleteInstall(
         { skill, workspaceUri, context, options },
-        { skillPath, installRootUri, metaPath, writtenMeta, source },
+        { skillPath, installRootUri, approve, source },
       );
   }
   throw failure;
 }
 
-/** Deletes the incomplete copy only while it is still the one the prompt was about. */
+/** Deletes the incomplete copy only while it holds nothing new since the install. */
 async function removeIncompleteCopy(
+  skill: Skill,
   skillPath: vscode.Uri,
   allowedRootUri: vscode.Uri,
-  metaPath: vscode.Uri,
-  writtenMeta: string,
+  approve: () => () => void,
 ): Promise<boolean> {
-  return runWithSkillFolderLock(skillPath.fsPath, async (swap) => {
-    const current = await Promise.resolve(
-      vscode.workspace.fs.readFile(metaPath),
-    ).then(
-      (bytes) => Buffer.from(bytes).toString("utf-8"),
-      () => undefined,
-    );
-    if (current !== writtenMeta) {
-      return false;
-    }
-    await swap.assertStillOwned();
-    return deleteIncompleteSkillDirectory(skillPath, allowedRootUri);
-  });
+  const release = approve();
+  let deleted = false;
+  try {
+    await removeUnderSkillFolderLock(skillPath.fsPath, async () => {
+      deleted = await deleteIncompleteSkillDirectory(skillPath, allowedRootUri);
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    void vscode.window.showWarningMessage(`${skill.name}: ${reason}`);
+    return false;
+  } finally {
+    release();
+  }
+  return deleted;
 }
 
 /** SKILL.md が無い、または実体と呼べない小ささなら不完全とみなす。 */
@@ -2597,8 +2599,7 @@ async function recoverIncompleteInstall(
   copy: {
     skillPath: vscode.Uri;
     installRootUri: vscode.Uri;
-    metaPath: vscode.Uri;
-    writtenMeta: string;
+    approve: () => () => void;
     source?: Source;
   },
 ): Promise<InstallSkillResult> {
@@ -2608,7 +2609,7 @@ async function recoverIncompleteInstall(
   // 削除に失敗したら半削除の上へ書かず、不完全のまま失敗を返す。
   if (
     (choice === "reinstall" || choice === "delete") &&
-    (await removeIncompleteCopy(copy.skillPath, copy.installRootUri, copy.metaPath, copy.writtenMeta)) &&
+    (await removeIncompleteCopy(skill, copy.skillPath, copy.installRootUri, copy.approve)) &&
     choice === "reinstall"
   ) {
     // 再試行では prompt を抑制するので、失敗しても再帰的にダイアログが出ない。

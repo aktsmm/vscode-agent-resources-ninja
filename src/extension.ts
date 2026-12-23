@@ -254,6 +254,7 @@ import {
   isSkillPathBusy,
   removeUnderSkillFolderLock,
   runWithSkillFolderLock,
+  setRemovalSnapshot,
   setSkillFolderLocker,
   setSkillInstallGuard,
 } from "./pathSafety";
@@ -862,7 +863,7 @@ async function reportUnrestoredCopies(
 /** A folder approved for removal is deleted only while it holds nothing new or changed. */
 function approveFolderRemoval(
   folder: vscode.Uri,
-  approved: string,
+  approved: string | undefined,
   isCancelled: () => boolean = () => false,
   skipNestedInstalls = false,
 ): () => void {
@@ -905,7 +906,7 @@ async function approveAsShown(
   folders: readonly vscode.Uri[],
   skipNestedInstalls = false,
 ): Promise<(isCancelled: () => boolean) => () => void> {
-  const stamps: Array<[vscode.Uri, string]> = [];
+  const stamps: Array<[vscode.Uri, string | undefined]> = [];
   for (const folder of folders) {
     stamps.push([folder, await folderContentStamp(folder, skipNestedInstalls)]);
   }
@@ -1543,6 +1544,13 @@ export async function activate(
   );
   context.subscriptions.push({
     dispose: () => setSkillFolderLocker(undefined),
+  });
+  setRemovalSnapshot(async (fsPath) => {
+    const approve = await approveAsShown([vscode.Uri.file(fsPath)]);
+    return () => approve(() => false);
+  });
+  context.subscriptions.push({
+    dispose: () => setRemovalSnapshot(undefined),
   });
   await publishBeacon(context);
 
@@ -4394,11 +4402,12 @@ export async function activate(
           );
         },
         install: async () => {
+          // Prompts would hold the folder lock; Retry is offered after it is released.
           const installResult = await installSkill(
             fullSkill,
             wsFolder.uri,
             context,
-            installOptions,
+            { ...installOptions, suppressRecoveryPrompt: true },
           );
           if (!installWasClean(installResult)) {
             throw new ReinstallAttemptError(
@@ -9293,7 +9302,7 @@ export async function activate(
       return;
     }
     // What is removed must still be what was checked and confirmed.
-    const stamps = new Map<string, string>();
+    const stamps = new Map<string, string | undefined>();
     for (const entry of checked) {
       if (entry.candidate.isDirectory) {
         stamps.set(
@@ -9358,15 +9367,13 @@ export async function activate(
             increment: 100 / chosen.length,
           });
           try {
-            const stamp = stamps.get(entry.candidate.targetFsPath);
-            const release =
-              stamp === undefined
-                ? undefined
-                : approveFolderRemoval(
-                    vscode.Uri.file(entry.candidate.targetFsPath),
-                    stamp,
-                    () => token.isCancellationRequested,
-                  );
+            const release = stamps.has(entry.candidate.targetFsPath)
+              ? approveFolderRemoval(
+                  vscode.Uri.file(entry.candidate.targetFsPath),
+                  stamps.get(entry.candidate.targetFsPath),
+                  () => token.isCancellationRequested,
+                )
+              : undefined;
             const report = await entry.candidate
               .remove(!trashAvailable)
               .finally(() => release?.());
@@ -10785,11 +10792,12 @@ export async function activate(
             : await uninstallSkill(skill.name, wsFolder.uri);
         },
         install: async () => {
+          // Prompts would hold the folder lock; Retry is offered after it is released.
           const installResult = await installSkill(
             fullSkill,
             wsFolder.uri,
             context,
-            installOptions,
+            { ...installOptions, suppressRecoveryPrompt: true },
           );
           if (!installWasClean(installResult)) {
             throw new ReinstallAttemptError(
