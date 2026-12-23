@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.79] - 2026-12-23
+
+### Changed
+
+- **Group ↻ Updates Only What Changed / グループの ↻ は変わった分だけ更新** - On Skills, Agents, Prompts, Instructions and Cursor Rules groups (Workspace and User / Global) the ↻ button checks upstream without writing and updates only changed copies. Edited copies and copies without a version record are asked about first, and **Reinstall All** is on the right-click menu next to **Update Changed Only**. Hook, MCP and plugin groups still reinstall everything after saying so / ワークスペースと User / Global の Skills・Agents・Prompts・Instructions・Cursor ルールのグループは、↻ で配布元を読み取りだけで確認し、変わったものだけを更新します。編集したものと版の記録がないものは先に確認します。右クリックには **変わった分だけ更新** と **すべて再インストール** があります。hook・MCP・プラグインのグループは、全件を入れ直すことを示してから再インストールします。
+- **User / Global Skills Are Swapped Safely / User / Global のスキルも安全に入れ替え** - Changed skills are downloaded and verified beside the folder before the old copy is replaced, as workspace skills already were. Skills in synchronized, network or linked folders are left alone with the reason. Single files (including OneDrive ones) are written after a copy is saved / 変わったスキルは、ワークスペースと同じく、別の場所に取得して検証してから入れ替えます。同期・ネットワーク・リンク経由の場所のスキルは、理由を示して変更しません。1 ファイルの種類は（OneDrive 内も含め）控えを取ってから書き込みます。
+- **Shared Skill Folder Lock With Agent Skills Ninja / Agent Skills Ninja とスキルフォルダのロックを共有** - Installs, updates, reinstalls and uninstalls of a skill folder wait for the other extension, and an interrupted update blocks both until its copy is handled. Both extensions need a version with this lock for full protection / スキルフォルダのインストール・更新・再インストール・アンインストールは、もう一方の拡張の書き換えと重ならないようにし、中断した更新の控えが残る間は両方とも書き換えません。両方の拡張がこのロックに対応した版で完全に保護されます。
+
+### Fixed
+
+- **Update Failing on a Briefly Locked Folder / 一瞬ロックされたフォルダで更新が失敗** - Moving the old skill folder is retried when antivirus or an indexer holds it for a moment / ウイルス対策や検索インデックスがフォルダを一瞬つかんでいる場合は、旧フォルダの移動をやり直します。
+
 ## [0.2.78] - 2026-12-23
 
 ### Changed

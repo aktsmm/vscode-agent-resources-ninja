@@ -1,0 +1,12 @@
+# Agent Resources Ninja v0.2.79
+
+## Highlights
+
+- **The group ↻ updates only what changed.** Skills, Agents, Prompts, Instructions and Cursor Rules groups, in Workspace Resources and User / Global, check upstream and update changed copies only. Edited copies and copies without a version record are asked about first. **Update Changed Only** and **Reinstall All** are on the right-click menu. Hook, MCP and plugin groups still reinstall everything and say so.
+- **Safer replacement.** User / Global skills are swapped only after the new copy is verified; single files are written after a backup is saved.
+- **Shared skill folder lock** with Agent Skills Ninja, so the two extensions never rewrite the same skill folder at once.
+
+## Compatibility
+
+- The shared `sources.json` / `index.json` contract is unchanged. `resourceNinja.refCatalogFormat` remains supported and unchanged.
+- The new skill folder lock adds `skill-locks` and `skill-recovery` under the shared `agent-ninja` folder. Full protection needs both extensions on a version with the lock.

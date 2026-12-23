@@ -859,6 +859,8 @@ async function reportUnrestoredCopies(
 async function holdReinstallCopy(
   context: vscode.ExtensionContext,
   targets: readonly vscode.Uri[],
+  /** Only for tasks that hold the folder lock; anything else would block itself. */
+  markFolders: boolean,
   afterRestore?: () => Promise<unknown>,
 ): Promise<HeldCopy> {
   const held = await holdInstalledCopy(
@@ -872,7 +874,7 @@ async function holdReinstallCopy(
   // Marks the folders being replaced, so the sibling extension leaves them alone
   // and a crash leaves the pointer to the held copy.
   const marked: string[] = [];
-  for (const target of targets) {
+  for (const target of markFolders ? targets : []) {
     const isFolder = await vscode.workspace.fs.stat(target).then(
       (stat) => (stat.type & vscode.FileType.Directory) !== 0,
       () => false,
@@ -2452,7 +2454,7 @@ export async function activate(
       preserve: async () =>
         holdReinstallCopy(context, [
           await resolveSkillUninstallUri(meta.name, wsFolder.uri),
-        ]),
+        ], true),
       remove: async () => {
         await uninstallSkill(meta.name, wsFolder.uri);
       },
@@ -4257,6 +4259,7 @@ export async function activate(
           return holdReinstallCopy(
             context,
             targets,
+            resource.kind === "skill" || resource.kind === "plugin",
             pluginRootFsPath
               ? () =>
                   offerPluginLocationRegistration([
@@ -10618,7 +10621,7 @@ export async function activate(
           if (!relativePath) {
             return holdReinstallCopy(context, [
               await resolveSkillUninstallUri(skill.name, wsFolder.uri),
-            ]);
+            ], true);
           }
           const target = resolveUninstallPathTarget(relativePath, wsFolder.uri);
           const targets = [target.skillPath];
@@ -10633,7 +10636,8 @@ export async function activate(
             );
           }
           // The uninstall also drops hook and plugin registrations.
-          return holdReinstallCopy(context, targets, async () => {
+          const sharedFolder = resourceKind === "skill" || resourceKind === "plugin";
+          return holdReinstallCopy(context, targets, sharedFolder, async () => {
             const hookUpdate = uninstallResult?.hookConfigUpdate;
             if (hookUpdate?.changed) {
               await restoreHookConfigFromBackup(hookUpdate);

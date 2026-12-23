@@ -514,6 +514,17 @@ async function main() {
   assert.deepEqual(await bytesAt("SKILL.md"), newFiles["SKILL.md"]);
   assert.deepEqual(await fsp.readdir(fixture), ["workspace"]);
 
+  // The group update promises a backup, so a first sync over edits keeps the old copy.
+  await reset();
+  await fsp.writeFile(path.join(target, ".skill-meta.json"), JSON.stringify(legacyMeta));
+  result = await prepare({ initialRevision, sourceId: "octo/demo" });
+  candidate = result.candidate;
+  const editedBytes = await bytesAt("data.bin");
+  const keptFirstSync = await update.applyWorkspaceSkillUpdate(candidate, approve(candidate, { overwriteLocalChanges: true, keepBackup: true }));
+  assert.equal(keptFirstSync.status, "updated");
+  assert.deepEqual(await fsp.readFile(path.join(keptFirstSync.backup.fsPath, "data.bin")), editedBytes);
+  await fsp.rm(path.dirname(keptFirstSync.backup.fsPath), { recursive: true, force: true });
+
   await reset();
   await fsp.writeFile(path.join(target, ".skill-meta.json"), JSON.stringify(legacyMeta));
   result = await prepare({ initialRevision, sourceId: "octo/demo" });

@@ -142,6 +142,12 @@ export async function runGroupUpdate(
     ["excluded", ja ? "再インストール無効" : "reinstall disabled"],
     ["removed", ja ? "配布元にない" : "no longer upstream"],
     ["broken-record", ja ? "版の記録が壊れている" : "unreadable version record"],
+    [
+      "converted",
+      ja
+        ? "変換して保存するため、行の ↻ で入れ直してください"
+        : "converted at install; reinstall it from its row",
+    ],
   ] as const) {
     summary.skipped.push(...of(state).map(({ item }) => ({ name: item.name, reason })));
   }

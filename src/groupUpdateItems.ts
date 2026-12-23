@@ -162,6 +162,8 @@ export function createGroupUpdateItem(
       : undefined;
     return classifyForUpdate({
       meta,
+      // Claude rules are converted at install (applyTo to paths), so upstream bytes differ.
+      converted: kind === "instruction" && /[\\/]\.claude[\\/]rules[\\/]/i.test(fullPath),
       target: location && {
         owner: location.owner,
         repo: location.repo,
@@ -231,6 +233,8 @@ export function createGroupUpdateItem(
         candidateId: candidate.id,
         mode: overwrite ? "single" : "bulk",
         overwriteLocalChanges: overwrite,
+        // The dialog promised a backup, also for a copy without a version record.
+        keepBackup: overwrite,
       },
       context.guard,
     );

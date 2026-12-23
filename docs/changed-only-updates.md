@@ -8,16 +8,30 @@ A remote-backed resource is compared by the **Git object id of the unit that was
 
 | Kind | Fetch unit and revision | Changed-only in this release |
 | --- | --- | --- |
-| skill | Tree id of the skill folder (`remotePath`), or blob for a single-file skill | Local workspace: **Check Workspace Skill Updates** and the 14-day check, then **Update All** or **Details** |
-| agent, prompt, instruction, cursor-rule | Blob id of the single file | Installs record verified baselines; update checks are not yet available |
+| skill | Tree id of the skill folder (`remotePath`), or blob for a single-file skill | Local workspace: **Check Workspace Skill Updates** and the 14-day check, then **Update All** or **Details**. Group ↻ in Workspace and User / Global |
+| agent, prompt, instruction, cursor-rule | Blob id of the single file | Group ↻ in Workspace and User / Global |
 | reference | Blob id of the single file | Out of scope: installed only to the global home, so no changed-only update check; reinstalling from the same source refreshes it |
-| hook | Blob id of the hook config file; tree id of the parent folder when scripts are copied with it | Installs record verified baselines; update checks are not yet available |
-| mcp | Blob id of the config file | Installs record verified baselines; update checks and review are not yet available |
+| hook | Blob id of the hook config file; tree id of the parent folder when scripts are copied with it | Not offered: group ↻ says it reinstalls everything |
+| mcp | Blob id of the config file | Not offered: group ↻ says it reinstalls everything |
 | plugin | Tree id of the plugin root | Excluded. A plugin is a managed copy that can include executable assets, so only an explicit forced reinstall replaces it |
 | local or custom resource | None (not remote-backed) | Never checked against a remote |
 | native plugin-host installs (Copilot CLI, Claude Code, Codex, Cursor) | Owned by the host | Out of scope |
 
 The recorded baseline is the `sourceRevision` field of the resource's metadata sidecar (`owner`, `repo`, `ref`, `remotePath`, `commitSha`, `contentSha`, `kind`). For skills, `.skill-meta.json` and the field shape are shared with Agent Skills Ninja. Missing or malformed baselines are unverified by automatic checks; only a genuinely absent baseline can be considered for the manual first-sync flow.
+
+## Group refresh
+
+The ↻ on a kind group (Workspace Resources and User / Global), and **Update Changed Only** on its right-click menu, act on exactly that group and root (`src/groupUpdate.ts`, `src/groupUpdateItems.ts`).
+
+1. A read-only check with cancellable progress classifies each item: changed, up to date, matching upstream without a record, edited, without a record, unreadable record, renamed or reassigned upstream, removed, local, or read-only / built-in. A rate limit or an unreachable GitHub stops the run before anything changes.
+2. Changed items are updated after one confirmation; edited items and items without a record are each asked about separately. Matching items only get their version recorded.
+3. Skill folders use the staged replacement above; User / Global skills stage beside their root (outside every skills root). Single files are fetched at the checked commit, verified, re-checked, written atomically after a copy is saved, and restored only if the target still holds what was written. Overwritten edits are kept under the extension's storage (`update-backups`).
+
+**Reinstall All** on the right-click menu keeps the previous repair behaviour. Contained child skills are carried with their parent.
+
+## Shared skill folder lock
+
+Skill folder writes (install, update, reinstall, uninstall, delete) take a per-folder lock shared with Agent Skills Ninja in `agent-ninja/skill-locks`, and a destructive swap leaves a recovery marker in `agent-ninja/skill-recovery` until it is verified (`src/skillFolderLock.ts`). A marker whose backup still exists blocks further writes to that folder from either extension.
 
 ## Decisions
 
@@ -75,12 +89,12 @@ A folder inside the skill that is not part of upstream and holds a skill of its 
 
 ## Not covered yet
 
-- Any single reinstall of hook, mcp or plugin resources and of user/global skills (tracked in #4). They are refused rather than falling back to delete-first. Single-file kinds are written in place with a restore, which is not an atomic rename: a crash during the overwrite leaves the saved copy only under the storage folder.
+- Any single reinstall of hook, mcp or plugin resources and of user/global skills (tracked in #4). They are refused rather than falling back to delete-first; user/global skills can be updated through their group. Single-file kinds are written in place with a restore, which is not an atomic rename: a crash during the overwrite leaves the saved copy only under the storage folder.
 - A fresh install into a skill folder with an unresolved recovery record is blocked inside the workspace. A record that cannot be looked up (a path outside the workspace, an unreadable parent) does not block.
 - Files above 100 MiB, more than 500 MiB in total or more than 10,000 entries still make a skill non-updatable (`unsafe-or-oversize-file`, nothing is written). A large file that is not part of upstream relies on size and modification time between snapshots.
 - A bundled child skill's own `.skill-meta.json` (a nested folder that upstream also ships) still counts as a saved local addition, and a local-only skill folder without a sidecar is not carried.
-- Kinds other than skill, user/global skills, and the group reinstall entry points (tracked in #4).
-- Shared, synchronized or network locations, and resource-copy writer ownership across extension hosts and the skill-only sibling. The shared store lock does not protect resource files.
+- Kinds other than skills and single-file resources (hook, mcp, plugin) have no changed-only update (tracked in #4).
+- Shared, synchronized or network locations for skill folders, and writes by applications other than the two Ninja extensions. A copy of an extension without the shared lock does not take it.
 - Recovering after the host exits in the middle of a switch: activation inspects ancestor directories for recovery records associated with open local workspaces and offers a read-only list of targets, backup locations and record paths, even when the target is missing. The record may belong to another still-running window. An unreadable or malformed record is reported as an incomplete inspection. No restore or cleanup is offered yet: existing records do not contain a verified snapshot of the old copy, so their contents alone cannot prove restoration is safe. The next update attempt still reports "recovery required" and makes no changes. The two renames are not an atomic switch, and file ACLs and timestamps are not restored.
 
 ## Verification

@@ -67,6 +67,7 @@ async function testClassification() {
     "removed",
   );
   assert.strictEqual(await state({ meta: { source: "s" } }), "record-only");
+  assert.strictEqual(await state({ converted: true }), "converted");
   assert.strictEqual(
     await state({ meta: { source: "s" }, detectEdits: async () => "edited" }),
     "uncomparable",

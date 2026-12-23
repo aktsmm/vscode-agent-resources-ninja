@@ -18,8 +18,10 @@ export type ChangeState =
   | "record-only"
   /** Upstream moved, but the copy was edited: never overwritten without asking. */
   | "edited"
-  /** No version record (or a converted copy), so changes cannot be told apart. */
+  /** No version record, so changes cannot be told apart. */
   | "uncomparable"
+  /** Converted at install; replacing it here would write it unconverted. */
+  | "converted"
   /** A version record that cannot be read; left alone. */
   | "broken-record"
   /** No longer in the index or upstream. */
@@ -76,7 +78,7 @@ export async function classifyForUpdate(
     return { state: "removed" };
   }
   if (input.converted) {
-    return { state: "uncomparable" };
+    return { state: "converted" };
   }
   const hasRecord = meta.sourceRevision !== undefined && meta.sourceRevision !== null;
   const baseline = parseSourceRevision(meta.sourceRevision);

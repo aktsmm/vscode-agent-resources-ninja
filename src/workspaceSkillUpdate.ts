@@ -169,6 +169,8 @@ export interface WorkspaceSkillApproval {
   candidateId: string;
   mode: "single" | "bulk";
   overwriteLocalChanges?: boolean;
+  /** Keeps the old copy even on a first sync, which otherwise removes it. */
+  keepBackup?: boolean;
 }
 
 /**
@@ -1440,11 +1442,15 @@ async function applyLockedSkillUpdate(
     await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
     await releaseRecord();
+    const overwritesLocal = !state.firstSync && state.localChanges.length > 0;
     const retained = await cleanupAfterSuccess(
-      state, backupPath, !state.firstSync && state.localChanges.length > 0,
+      state, backupPath, approval.keepBackup === true || overwritesLocal,
     );
     return retained
-      ? { status: "updated", backup: state.firstSync ? candidate.recoveryDirectory : backup }
+      ? {
+          status: "updated",
+          backup: state.firstSync && approval.keepBackup !== true ? candidate.recoveryDirectory : backup,
+        }
       : { status: "updated" };
   } catch (error) {
     const reason = safeReason(error, APPLY_REASONS, "apply-failed");
