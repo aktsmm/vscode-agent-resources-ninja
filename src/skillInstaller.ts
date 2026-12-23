@@ -518,32 +518,39 @@ async function handleSkillNotFound(
     const reportBug = messages.actionReportBug();
     const clearStoredToken = messages.actionClearStoredGitHubToken();
     const hasStoredToken = await hasClearableGitHubToken();
-    const choice = await vscode.window.showErrorMessage(
-      buildSkillNotFoundMessage(skill.name, token),
-      openSettings,
-      updateIndex,
-      reportBug,
-      ...(hasStoredToken ? [clearStoredToken] : []),
-    );
-
-    if (choice === openSettings) {
-      await vscode.commands.executeCommand(
-        "workbench.action.openSettings",
-        "resourceNinja.githubToken",
+    // Not awaited: the install holds the folder lock until this function returns.
+    void Promise.resolve(
+      vscode.window.showErrorMessage(
+        buildSkillNotFoundMessage(skill.name, token),
+        openSettings,
+        updateIndex,
+        reportBug,
+        ...(hasStoredToken ? [clearStoredToken] : []),
+      ),
+    )
+      .then(async (choice) => {
+        if (choice === openSettings) {
+          await vscode.commands.executeCommand(
+            "workbench.action.openSettings",
+            "resourceNinja.githubToken",
+          );
+        } else if (choice === updateIndex) {
+          await vscode.commands.executeCommand("resourceNinja.updateIndex");
+        } else if (choice === reportBug) {
+          await openBugReport(
+            skill,
+            source,
+            failedUrl,
+            "404 Not Found",
+            Boolean(token),
+          );
+        } else if (choice === clearStoredToken) {
+          await vscode.commands.executeCommand("resourceNinja.clearGitHubToken");
+        }
+      })
+      .catch((error) =>
+        logger.warn("[Resource Ninja] Failed to handle the not-found action:", error),
       );
-    } else if (choice === updateIndex) {
-      await vscode.commands.executeCommand("resourceNinja.updateIndex");
-    } else if (choice === reportBug) {
-      await openBugReport(
-        skill,
-        source,
-        failedUrl,
-        "404 Not Found",
-        Boolean(token),
-      );
-    } else if (choice === clearStoredToken) {
-      await vscode.commands.executeCommand("resourceNinja.clearGitHubToken");
-    }
   }
 
   throw new SkillNotFoundHandledError(skill.name);

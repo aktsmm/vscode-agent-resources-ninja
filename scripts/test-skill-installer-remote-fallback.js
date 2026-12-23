@@ -148,7 +148,9 @@ function createVscodeStub(writes, options = {}) {
     window: {
       showErrorMessage: async (...args) => {
         errorMessages.push(args);
-        return options.errorMessageChoice;
+        return options.errorMessageUnanswered
+          ? new Promise(() => {})
+          : options.errorMessageChoice;
       },
       showWarningMessage: async (...args) => {
         (options.warningMessages || []).push(args);
@@ -925,6 +927,37 @@ async function run() {
       assert.deepStrictEqual(executedCommands, [
         ["workbench.action.openSettings", "resourceNinja.githubToken"],
       ]);
+      passed++;
+    }
+
+    // --- Test 6b: 通知に答えなくても install は終わり、フォルダの claim を手放す ---
+    {
+      writes.clear();
+      const errorMessages = [];
+      const { installSkill } = loadInstaller(writes, {
+        skillIndex: privateSourceIndex,
+        errorMessages,
+        errorMessageUnanswered: true,
+      });
+      global.fetch = async () => ({
+        ok: false,
+        status: 404,
+        statusText: "Not Found",
+        text: async () => "not found",
+      });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let timer;
+        await assert.rejects(
+          Promise.race([
+            installSkill(privateSkill, makeUri("/tmp/workspace"), {}),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("install waited")), 2000);
+            }),
+          ]).finally(() => clearTimeout(timer)),
+          /Skill not found: private-demo/,
+        );
+      }
+      assert.strictEqual(errorMessages.length, 2);
       passed++;
     }
 
@@ -2519,7 +2552,7 @@ async function run() {
   }
 
   console.log(
-    `PASS: test-skill-installer-remote-fallback.js (${passed}/37 cases)`,
+    `PASS: test-skill-installer-remote-fallback.js (${passed}/38 cases)`,
   );
 }
 
