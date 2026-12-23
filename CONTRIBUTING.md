@@ -18,6 +18,8 @@ The extension targets the VS Code Extension API and TypeScript strict mode. Use 
 - Keep English and Japanese package localization keys synchronized.
 - Add an English/Japanese entry under `CHANGELOG.md` `Unreleased` for user-visible behavior.
 - Do not change shared-store lock payloads, stale windows, or reclaim naming without coordinating the sibling extension contract.
+- The `sources.json` merge rules are a contract with the sibling extension: each extension keeps the IDs it last saw in the file (base) and the removed IDs, keeps entries it does not know, deletes only IDs the user explicitly removed, and does not revive an ID removed from the file (from a bundled preset or a stale cache) until it reappears there or is added explicitly. Change both extensions together.
+- Keep `uninstallConfirmation` (values, decision rules and dialog wording, apart from resource-specific terms) identical to the sibling extension, and change both together.
 - Load production modules in tests instead of reimplementing their behavior.
 - Preserve unrelated working-tree changes and generated local resources.
 
