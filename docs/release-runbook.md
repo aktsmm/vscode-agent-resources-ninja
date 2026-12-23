@@ -69,7 +69,19 @@ The wrapper checks the Process-scoped PAT first and then the User-scoped PAT. Ne
 
 ## 6. Commit and Tag
 
-Review the exact staged files before committing. Then commit, push `master`, and push a new annotated `vX.Y.Z` tag according to the repository Git policy. Never force-push or replace an existing release tag.
+Review the exact staged files before committing. Then commit and push `master` according to the repository Git policy.
+
+Wait for the CI workflow to succeed on the pushed commit before tagging, publishing, or creating the GitHub Release. Local gates do not replace it: CI runs on a clean Windows checkout.
+
+```powershell
+$sha = git rev-parse HEAD
+gh run list --workflow ci.yml --commit $sha --json databaseId,status,conclusion
+gh run watch <databaseId> --exit-status
+```
+
+An empty list means the run has not started yet, not that it passed. If CI fails, fix it in a new commit, push, and wait again; rebuild the VSIX if the fix touches a packaged input.
+
+Then push a new annotated `vX.Y.Z` tag on the commit that passed. Never force-push or replace an existing release tag.
 
 ## 7. Publish the Built VSIX
 
@@ -99,6 +111,7 @@ A release is complete only when version, commit, tag, push, Marketplace publish,
 - 生成済み VSIX の publish は `-VsceArgs` 配列形式だけを使用します。
 - `npm run release:vsce -- publish -i <path>` は使いません。
 - release 前は offline test に加えて `npm run test:upstream` が必須です。
+- tag・publish・GitHub Release は、push した commit の CI 成功を確認してから行います。
 - 英日それぞれの隔離 Extension Host smoke は `npm run test:locales`、生成済み VSIX の隔離インストールと読み戻しは `npm run verify:vsix` で確認します。
 - Marketplace と GitHub Release の成果物は、ローカル VSIX とサイズ・SHA256 を照合します。
 - PAT、秘密情報、個人環境の絶対パスを成果物やログへ残しません。
