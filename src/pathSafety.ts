@@ -187,6 +187,41 @@ export function isRealPathStrictlyInside(
   );
 }
 
+/** What a destructive swap inside the lock needs from the cross-extension contract. */
+export interface SkillFolderSwap {
+  /** Re-reads the lock; throws once it was reclaimed. Call before the final move. */
+  assertStillOwned(): Promise<void>;
+  /** Records where the old copy goes, before it moves. */
+  markSwap(backupPath: string): Promise<void>;
+  /** Removes the record once the swap or rollback is verified. */
+  clearSwap(): Promise<void>;
+}
+
+type SkillFolderLocker = <T>(
+  fsPath: string,
+  task: (swap: SkillFolderSwap) => Promise<T>,
+) => Promise<T>;
+let skillFolderLocker: SkillFolderLocker | undefined;
+
+const UNSHARED_SWAP: SkillFolderSwap = {
+  assertStillOwned: async () => undefined,
+  markSwap: async () => undefined,
+  clearSwap: async () => undefined,
+};
+
+/** Installs the cross-extension skill folder lock; injected so writers stay testable. */
+export function setSkillFolderLocker(locker: SkillFolderLocker | undefined): void {
+  skillFolderLocker = locker;
+}
+
+/** Runs a write to an installed skill folder under the shared lock, when one is set. */
+export function runWithSkillFolderLock<T>(
+  fsPath: string,
+  task: (swap: SkillFolderSwap) => Promise<T>,
+): Promise<T> {
+  return skillFolderLocker ? skillFolderLocker(fsPath, task) : task(UNSHARED_SWAP);
+}
+
 const activeSkillPathOperations: { path: string }[] = [];
 
 type SkillInstallGuard = (fsPath: string) => Promise<boolean>;

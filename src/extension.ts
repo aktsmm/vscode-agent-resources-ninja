@@ -251,6 +251,8 @@ import {
   isRealPathStrictlyInside,
   isOpenDocumentWithin,
   isSkillPathBusy,
+  runWithSkillFolderLock,
+  setSkillFolderLocker,
   setSkillInstallGuard,
 } from "./pathSafety";
 import {
@@ -269,6 +271,11 @@ import {
   runReinstallTask,
   classifyReinstallFailure,
 } from "./reinstallRecovery";
+import {
+  removeSharedRecoveryMarker,
+  withSkillFolderLock,
+  writeSharedRecoveryMarker,
+} from "./skillFolderLock";
 import {
   findUnrestoredHolds,
   holdInstalledCopy,
@@ -849,16 +856,45 @@ async function holdReinstallCopy(
       `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     ),
   );
-  if (!afterRestore) {
-    return held;
+  // Marks the folders being replaced, so the sibling extension leaves them alone
+  // and a crash leaves the pointer to the held copy.
+  const marked: string[] = [];
+  for (const target of targets) {
+    const isFolder = await vscode.workspace.fs.stat(target).then(
+      (stat) => (stat.type & vscode.FileType.Directory) !== 0,
+      () => false,
+    );
+    if (isFolder) {
+      await runWithSkillFolderLock(target.fsPath, (swap) =>
+        swap.markSwap(held.location),
+      );
+      marked.push(target.fsPath);
+    }
   }
+  const unmark = async () => {
+    for (const fsPath of marked) {
+      await runWithSkillFolderLock(fsPath, (swap) => swap.clearSwap());
+    }
+  };
   return {
     ...held,
+    discard: async () => {
+      await held.discard();
+      await unmark();
+    },
     restore: async () => {
       await held.restore();
-      await afterRestore();
+      await unmark();
+      await afterRestore?.();
     },
   };
+}
+
+/** Holds a skill folder for one reinstall task; nested installs reuse the lock. */
+function lockSkillFolderFor(
+  folder: () => Promise<vscode.Uri>,
+): <R>(run: () => Promise<R>) => Promise<R> {
+  return async (run) => runWithSkillFolderLock((await folder()).fsPath, run);
 }
 
 async function deleteInstalledResourceByPath(
@@ -876,10 +912,12 @@ async function deleteInstalledResourceByPath(
       `Refused to delete ${targetUri.fsPath} outside ${allowedRootFsPath}`,
     );
   }
-  await vscode.workspace.fs.delete(targetUri, {
-    recursive: isDirectoryTarget,
-    useTrash: true,
-  });
+  await runWithSkillFolderLock(targetUri.fsPath, async () =>
+    vscode.workspace.fs.delete(targetUri, {
+      recursive: isDirectoryTarget,
+      useTrash: true,
+    }),
+  );
 
   // Keyed off the folder that was actually removed, so a caller that reinstalls
   // elsewhere drops the entry for the location the plugin left.
@@ -1397,6 +1435,20 @@ export async function activate(
   activeExtensionContext = context;
   registerLogger(context);
   logger.info("Agent Resources Ninja is now active!");
+  // Skill folder writes are shared with Agent Skills Ninja.
+  setSkillFolderLocker((fsPath, task) =>
+    withSkillFolderLock(fsPath, (lease) =>
+      task({
+        assertStillOwned: () => lease.assertStillOwned(),
+        markSwap: (backupPath) =>
+          writeSharedRecoveryMarker(fsPath, backupPath),
+        clearSwap: () => removeSharedRecoveryMarker(fsPath),
+      }),
+    ),
+  );
+  context.subscriptions.push({
+    dispose: () => setSkillFolderLocker(undefined),
+  });
   await publishBeacon(context);
 
   const currentGitignoreRoots = (): vscode.Uri[] =>
@@ -2381,6 +2433,9 @@ export async function activate(
     const task: ReinstallTask<InstallSkillResult> = {
       name: meta.name,
       resourceKind: "skill",
+      exclusive: lockSkillFolderFor(() =>
+        resolveSkillUninstallUri(meta.name, wsFolder.uri),
+      ),
       preserve: async () =>
         holdReinstallCopy(context, [
           await resolveSkillUninstallUri(meta.name, wsFolder.uri),
@@ -3274,9 +3329,23 @@ export async function activate(
 
     const reportAction = messages.actionReportBug();
     const report = buildReinstallBatchReport(records, isJapanese());
+    // A refusal by the shared lock says what to do, so it is shown as is.
+    const refusals = [
+      ...new Set(
+        records
+          .map((record) => record.result.error)
+          .filter(
+            (error): error is Error =>
+              error instanceof Error &&
+              (error.name === "SkillFolderBusyError" ||
+                error.name === "SkillRecoveryPendingError"),
+          )
+          .map((error) => error.message),
+      ),
+    ].slice(0, 2);
     void Promise.resolve(
       vscode.window.showWarningMessage(
-        message,
+        [message, ...refusals].join(" "),
         ...(retryAction ? [retryAction] : []),
         ...(reportable ? [reportAction] : []),
       ),
@@ -4160,6 +4229,13 @@ export async function activate(
       const task: ReinstallTask<InstallSkillResult> = {
         name: resource.name,
         resourceKind: resource.kind,
+        exclusive:
+          resource.kind === "skill" || resource.kind === "plugin"
+            ? lockSkillFolderFor(async () =>
+                getInstalledResourceTargets(resource.kind, resource.fullPath)
+                  .targetUri,
+              )
+            : undefined,
         preserve: () => {
           const { targets, pluginRootFsPath } = getInstalledResourceTargets(
             resource.kind,
@@ -8746,10 +8822,12 @@ export async function activate(
             ? await updateHookConfigForUninstall(wsFolder.uri, resourceUri)
             : undefined;
         try {
-          await vscode.workspace.fs.delete(targetUri, {
-            recursive: target.isDirectory,
-            useTrash: !permanently,
-          });
+          await runWithSkillFolderLock(targetUri.fsPath, async () =>
+            vscode.workspace.fs.delete(targetUri, {
+              recursive: target.isDirectory,
+              useTrash: !permanently,
+            }),
+          );
         } catch (error) {
           if (
             hookConfigUpdate?.changed &&
@@ -10482,6 +10560,15 @@ export async function activate(
       const task: ReinstallTask<InstallSkillResult> = {
         name: skill.name,
         resourceKind,
+        exclusive:
+          resourceKind === "skill" || resourceKind === "plugin"
+            ? lockSkillFolderFor(async () =>
+                relativePath
+                  ? resolveUninstallPathTarget(relativePath, wsFolder.uri)
+                      .skillPath
+                  : resolveSkillUninstallUri(skill.name, wsFolder.uri),
+              )
+            : undefined,
         preserve: async () => {
           if (!relativePath) {
             return holdReinstallCopy(context, [

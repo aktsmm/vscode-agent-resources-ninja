@@ -26,6 +26,8 @@ export interface ReinstallTask<T> {
   /** Fixed enum only; the bug report counts it and never carries the name. */
   resourceKind?: ResourceKind;
   preserve?: () => Promise<HeldCopy>;
+  /** Holds the resource for the whole remove-and-install, e.g. the skill folder lock. */
+  exclusive?: <R>(run: () => Promise<R>) => Promise<R>;
   remove: () => Promise<void>;
   install: () => Promise<T>;
 }
@@ -121,12 +123,36 @@ export function isReinstallRetryable(kind?: ReinstallFailureKind): boolean {
 
 export async function runReinstallTask<T>(
   task: ReinstallTask<T>,
-  options: {
-    skipRemoval?: boolean;
-    alreadyRemoved?: boolean;
-    initialAttempts?: number;
-    automaticRetries?: number;
-  } = {},
+  options: ReinstallRunOptions = {},
+): Promise<ReinstallTaskResult<T>> {
+  if (!task.exclusive) {
+    return runClaimedReinstallTask(task, options);
+  }
+  try {
+    return await task.exclusive(() => runClaimedReinstallTask(task, options));
+  } catch (error) {
+    // Only acquiring can throw; the task itself reports its own failures.
+    return {
+      success: false,
+      attempts: options.initialAttempts ?? 0,
+      removed: options.alreadyRemoved === true,
+      stage: "not-started",
+      failureKind: "other",
+      error,
+    };
+  }
+}
+
+interface ReinstallRunOptions {
+  skipRemoval?: boolean;
+  alreadyRemoved?: boolean;
+  initialAttempts?: number;
+  automaticRetries?: number;
+}
+
+async function runClaimedReinstallTask<T>(
+  task: ReinstallTask<T>,
+  options: ReinstallRunOptions,
 ): Promise<ReinstallTaskResult<T>> {
   let removed = options.alreadyRemoved === true;
   let attempts = options.initialAttempts ?? 0;

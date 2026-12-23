@@ -79,6 +79,7 @@ import {
   isSafePathSegment,
   isSkillInstallBlocked,
   isSkillPathBusy,
+  runWithSkillFolderLock,
 } from "./pathSafety";
 import {
   collectPluginLocationKeysForRemoval,
@@ -1893,24 +1894,30 @@ export async function installSkill(
 ): Promise<InstallSkillResult> {
   resetGitHubCredentialBlocklist();
   const config = vscode.workspace.getConfiguration("resourceNinja");
+  const kind = getResourceKind(skill);
   const claimedPath =
-    getResourceKind(skill) === "skill"
+    kind === "skill" || kind === "plugin"
       ? getResourceTargetUri(workspaceUri, config, skill, options)
       : undefined;
   // A skill folder is one tree: an install must not run while an update or
   // another install holds the same folder, a parent or a child of it.
   let release: (() => void) | undefined;
-  if (claimedPath?.scheme === "file") {
+  if (kind === "skill" && claimedPath?.scheme === "file") {
     release = beginSkillPathOperation(claimedPath.fsPath);
     if (!release) {
       throw new Error(messages.skillOperationInProgress(skill.name));
     }
   }
   try {
-    if (claimedPath?.scheme === "file" && (await isSkillInstallBlocked(claimedPath.fsPath))) {
+    if (kind === "skill" && claimedPath?.scheme === "file" &&
+        (await isSkillInstallBlocked(claimedPath.fsPath))) {
       throw new Error(messages.skillRecoveryPending(skill.name));
     }
-    return await installSkillUnguarded(skill, workspaceUri, context, options);
+    const install = () =>
+      installSkillUnguarded(skill, workspaceUri, context, options);
+    return claimedPath?.scheme === "file"
+      ? await runWithSkillFolderLock(claimedPath.fsPath, install)
+      : await install();
   } finally {
     release?.();
   }
@@ -2756,10 +2763,12 @@ export async function uninstallSkill(
         `Refused to delete ${skillPath.fsPath} outside ${skillsRootUri.fsPath}`,
       );
     }
-    await vscode.workspace.fs.delete(skillPath, {
-      recursive: true,
-      useTrash: !options.permanently,
-    });
+    await runWithSkillFolderLock(skillPath.fsPath, async () =>
+      vscode.workspace.fs.delete(skillPath, {
+        recursive: true,
+        useTrash: !options.permanently,
+      }),
+    );
   } catch (error) {
     throw new Error(`Failed to delete skill directory: ${error}`);
   }
@@ -2913,10 +2922,12 @@ export async function uninstallSkillByPath(
         `Refused to delete ${skillPath.fsPath} outside ${deleteRootUri.fsPath}`,
       );
     }
-    await vscode.workspace.fs.delete(skillPath, {
-      recursive: true,
-      useTrash: !options.permanently,
-    });
+    await runWithSkillFolderLock(skillPath.fsPath, async () =>
+      vscode.workspace.fs.delete(skillPath, {
+        recursive: true,
+        useTrash: !options.permanently,
+      }),
+    );
     if (pluginRootFsPath) {
       await unregisterPluginLocations(
         [skillPath.fsPath],

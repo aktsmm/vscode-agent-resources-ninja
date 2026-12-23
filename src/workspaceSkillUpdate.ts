@@ -26,7 +26,13 @@ import {
   refreshSingleSkillMetadata,
   stripSkillMetaLocalPaths,
 } from "./skillInstaller";
-import { beginSkillPathOperation, isSafePathSegment, isSkillPathBusy } from "./pathSafety";
+import {
+  beginSkillPathOperation,
+  isSafePathSegment,
+  isSkillPathBusy,
+  runWithSkillFolderLock,
+  type SkillFolderSwap,
+} from "./pathSafety";
 import {
   getConfiguredAdditionalSkillRoots,
   getConfiguredSkillsDirectory,
@@ -1287,6 +1293,31 @@ export async function applyWorkspaceSkillUpdate(
   dirtyDocumentGuard?: DirtyDocumentGuard,
 ): Promise<WorkspaceSkillApplyResult> {
   const state = candidates.get(candidate);
+  if (!state) {
+    return { status: "blocked", reason: "approval-required-or-invalid-candidate" };
+  }
+  try {
+    return await runWithSkillFolderLock(state.target, (swap) =>
+      applyLockedSkillUpdate(candidate, approval, swap, dirtyDocumentGuard),
+    );
+  } catch (error) {
+    // Only the shared lock throws; applying reports its own failures.
+    const name = error instanceof Error ? error.name : "";
+    return {
+      status: "blocked",
+      reason: name === "SkillFolderBusyError" ? "update-in-progress"
+        : name === "SkillRecoveryPendingError" ? "pending-recovery" : "apply-failed",
+    };
+  }
+}
+
+async function applyLockedSkillUpdate(
+  candidate: WorkspaceSkillCandidate,
+  approval: WorkspaceSkillApproval,
+  swap: SkillFolderSwap,
+  dirtyDocumentGuard?: DirtyDocumentGuard,
+): Promise<WorkspaceSkillApplyResult> {
+  const state = candidates.get(candidate);
   if (!state || state.used || !approval || candidate.id !== approval.candidateId ||
       (approval.mode !== "single" && approval.mode !== "bulk") ||
       (state.localChanges.length > 0 &&
@@ -1323,6 +1354,7 @@ export async function applyWorkspaceSkillUpdate(
       }
     }
     recoveryRecord = undefined;
+    await swap.clearSwap().catch(() => undefined);
   };
   const checkGuard = async (): Promise<void> => {
     if (!dirtyDocumentGuard) { return; }
@@ -1370,6 +1402,8 @@ export async function applyWorkspaceSkillUpdate(
     }
     recoveryRecord = { path: recordPath, identity: await fileIdentity(recordPath, "file"), content };
     state.used = true;
+    await swap.assertStillOwned();
+    await swap.markSwap(backupPath);
     await fs.rename(state.target, backupPath);
     moved = true;
     await assertIdentity(backupPath, "directory", identity.original);

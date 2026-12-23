@@ -800,7 +800,7 @@ test("the picker, the default and the create flow honor the legacy profile setti
 
 test("a reinstall refuses before it removes anything when the destination moves", () => {
   const start = extensionSource.indexOf("const reinstallUserResource = async (");
-  const body = extensionSource.slice(start, start + 9000);
+  const body = extensionSource.slice(start, start + 10000);
   const guard = body.indexOf("isReinstallDestinationInOriginalRoot(");
   const removal = body.indexOf("deleteInstalledResourceByPath(");
   assert.ok(guard !== -1 && removal !== -1, "guard and removal both exist");

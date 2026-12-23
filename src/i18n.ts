@@ -21,6 +21,10 @@ const jaMessages = {
   installTargetOpenLabel: "インストール先にする",
   uninstallSuccess: "{0} をアンインストールしました",
   uninstallFailed: "アンインストール失敗: {0}",
+  skillWriteBusy:
+    "このスキルは別の操作で書き換え中です。終わってからもう一度実行してください。",
+  sharedRecoveryPending:
+    "中断したスキル更新が残っています（{0}）。バックアップ: {1}。内容を確認して必要なファイルを戻し、バックアップを削除してから実行してください。",
   selectSkillToUninstall: "アンインストールするスキルを選択",
   searchPlaceholder: "リソース名またはキーワードを入力...",
   searchCommandTitle: "リソースを検索",
@@ -332,6 +336,10 @@ const enMessages: MessageDictionary = {
   installTargetOpenLabel: "Use as install target",
   uninstallSuccess: "{0} uninstalled successfully",
   uninstallFailed: "Uninstall failed: {0}",
+  skillWriteBusy:
+    "This skill is being changed by another operation. Try again when it finishes.",
+  sharedRecoveryPending:
+    "An interrupted skill update is pending ({0}). Backup: {1}. Restore anything you need from it, delete the backup, then try again.",
   selectSkillToUninstall: "Select skill to uninstall",
   searchPlaceholder: "Enter resource name or keyword...",
   searchCommandTitle: "Search Resources",
@@ -693,6 +701,9 @@ export const messages = {
   // アンインストール関連
   uninstallSuccess: (name: string) => localize("uninstallSuccess", name),
   uninstallFailed: (error: string) => localize("uninstallFailed", error),
+  skillWriteBusy: () => localize("skillWriteBusy"),
+  sharedRecoveryPending: (extension: string, backup: string) =>
+    localize("sharedRecoveryPending", extension, backup),
   selectSkillToUninstall: () => localize("selectSkillToUninstall"),
 
   // 検索関連
