@@ -160,6 +160,8 @@ export interface WorkspaceSkillUpdateOptions {
    * user can restore the pristine copy. Never set by passive checks.
    */
   forceReplace?: boolean;
+  /** `workspace` is a User / Global skills folder rather than an open workspace. */
+  scope?: "user";
 }
 
 export interface WorkspaceSkillApproval {
@@ -221,6 +223,7 @@ interface InternalCandidate {
   staged: Snapshot;
   transactionIdentity: FileIdentity;
   revision: SourceRevision;
+  userScope?: boolean;
   localChanges: WorkspaceSkillLocalChange[];
   firstSync: boolean;
   getSkillsRoots: WorkspaceSkillUpdateOptions["getSkillsRoots"];
@@ -407,14 +410,15 @@ function isWithinOrEqual(root: string, candidate: string): boolean {
   return path.relative(root, candidate) === "" || inside(root, candidate);
 }
 
-function assertWorkspace(root: string): void {
+/** `userScope` roots are User / Global skills folders, which no workspace has to contain. */
+function assertWorkspace(root: string, userScope = false): void {
   if (!vscode.env || !("remoteName" in vscode.env)) {
     throw new Error("unknown-extension-host");
   }
   if (vscode.env.remoteName !== undefined) {
     throw new Error("remote-extension-host");
   }
-  if (!vscode.workspace.workspaceFolders?.some((folder) =>
+  if (!userScope && !vscode.workspace.workspaceFolders?.some((folder) =>
     folder.uri.scheme === "file" &&
     path.relative(path.resolve(folder.uri.fsPath), root) === "")) {
     throw new Error("workspace-not-open");
@@ -424,11 +428,12 @@ function assertWorkspace(root: string): void {
 async function assertOutsideSkillsRoots(
   location: string, target: string,
   getSkillsRoots: WorkspaceSkillUpdateOptions["getSkillsRoots"],
+  userScope = false,
 ): Promise<void> {
   const extraRoots = await getSkillsRoots();
   if (!Array.isArray(extraRoots)) { throw new Error("unknown-skills-roots"); }
-  const folders = vscode.workspace.workspaceFolders;
-  if (!folders?.length) { throw new Error("unknown-skills-roots"); }
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (!folders.length && !userScope) { throw new Error("unknown-skills-roots"); }
   const roots = [...extraRoots];
   for (const folder of folders) {
     if (folder.uri.scheme !== "file") { throw new Error("unknown-skills-roots"); }
@@ -462,11 +467,12 @@ async function assertOutsideSkillsRoots(
 async function transactionParent(
   root: string, target: string,
   getSkillsRoots: WorkspaceSkillUpdateOptions["getSkillsRoots"],
+  userScope = false,
 ): Promise<string> {
   let current = root;
   for (;;) {
     try {
-      await assertOutsideSkillsRoots(current, target, getSkillsRoots);
+      await assertOutsideSkillsRoots(current, target, getSkillsRoots, userScope);
       await assertNoLinks(current);
       if ((await fs.stat(current)).dev !== (await fs.stat(root)).dev) {
         throw new Error("different-volume");
@@ -869,9 +875,10 @@ export async function prepareWorkspaceSkillUpdate(
   let transaction: string | undefined;
   let transactionIdentity: FileIdentity | undefined;
   try {
-    assertWorkspace(root);
+    const userScope = options.scope === "user";
+    assertWorkspace(root, userScope);
     await checkLocation(root, target);
-    const parent = await transactionParent(root, target, options.getSkillsRoots);
+    const parent = await transactionParent(root, target, options.getSkillsRoots, userScope);
     await assertNoPendingRecovery(parent, target);
     const before = await snapshot(target);
     const meta = before.metadataObject;
@@ -947,7 +954,7 @@ export async function prepareWorkspaceSkillUpdate(
     }
     transaction = await fs.mkdtemp(path.join(parent, ".resource-ninja-update-"));
     transactionIdentity = await fileIdentity(transaction, "directory");
-    await assertOutsideSkillsRoots(transaction, target, options.getSkillsRoots);
+    await assertOutsideSkillsRoots(transaction, target, options.getSkillsRoots, userScope);
     const stage = path.join(transaction, "candidate");
     await fs.mkdir(stage);
     const stageIdentity = await fileIdentity(stage, "directory");
@@ -983,7 +990,7 @@ export async function prepareWorkspaceSkillUpdate(
       throw new Error("target-changed-during-prepare");
     }
     await assertIdentity(stage, "directory", stageIdentity);
-    await assertOutsideSkillsRoots(transaction, target, options.getSkillsRoots);
+    await assertOutsideSkillsRoots(transaction, target, options.getSkillsRoots, userScope);
     const candidate: WorkspaceSkillCandidate = Object.freeze({
       id: randomUUID(), target: options.target, firstSync,
       revision: Object.freeze({ ...current }),
@@ -997,7 +1004,7 @@ export async function prepareWorkspaceSkillUpdate(
     candidates.set(candidate, {
       root, target, transaction, stage, baseline: before, staged,
       transactionIdentity, revision: current, localChanges, firstSync,
-      getSkillsRoots: options.getSkillsRoots, used: false,
+      getSkillsRoots: options.getSkillsRoots, used: false, userScope,
     });
     transaction = undefined;
     return { status: "ready", candidate };
@@ -1237,7 +1244,7 @@ async function rollbackUpdate(
 ): Promise<void> {
   const parent = path.dirname(state.target);
   const verifyBackup = async (): Promise<void> => {
-    assertWorkspace(state.root);
+    assertWorkspace(state.root, state.userScope);
     await assertNoLinks(parent);
     await assertNoLinks(state.transaction);
     await assertIdentity(parent, "directory", identity.parent);
@@ -1247,7 +1254,7 @@ async function rollbackUpdate(
       throw new Error("backup-changed");
     }
     await assertIdentity(backupPath, "directory", identity.original);
-    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots);
+    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
   };
   await verifyBackup();
@@ -1368,9 +1375,9 @@ async function applyLockedSkillUpdate(
     throw new Error("dirty-or-unknown-document");
   };
   try {
-    assertWorkspace(state.root);
+    assertWorkspace(state.root, state.userScope);
     await checkLocation(state.root, state.target);
-    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots);
+    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
     if (!samePreviewSnapshot(state.baseline, await snapshot(state.target)) ||
         !samePreviewSnapshot(state.staged, await snapshot(state.stage))) {
@@ -1404,13 +1411,24 @@ async function applyLockedSkillUpdate(
     state.used = true;
     await swap.assertStillOwned();
     await swap.markSwap(backupPath);
-    await fs.rename(state.target, backupPath);
+    // Antivirus or an indexer can hold the folder for a moment on Windows. A failed rename
+    // moves nothing, so a bounded retry is safe.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(state.target, backupPath);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (attempt >= 4 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) { throw error; }
+        await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+      }
+    }
     moved = true;
     await assertIdentity(backupPath, "directory", identity.original);
     if (!sameSnapshot(state.baseline, await snapshot(backupPath))) {
       throw new Error("backup-changed-during-switch");
     }
-    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots);
+    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
     await fs.mkdir(state.target);
     owned = { root: await fileIdentity(state.target, "directory"), entries: new Map() };
@@ -1419,7 +1437,7 @@ async function applyLockedSkillUpdate(
         !sameSnapshot(state.baseline, await snapshot(backupPath))) {
       throw new Error("post-switch-verification-failed");
     }
-    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots);
+    await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
     await releaseRecord();
     const retained = await cleanupAfterSuccess(
@@ -1513,8 +1531,8 @@ async function assertPreviewState(
   candidate: WorkspaceSkillCandidate, state: InternalCandidate,
 ): Promise<void> {
   if (previewState(candidate) !== state) { throw new Error("invalid-preview-candidate"); }
-  assertWorkspace(state.root);
-  await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots);
+  assertWorkspace(state.root, state.userScope);
+  await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
   await assertIdentity(state.transaction, "directory", state.transactionIdentity);
   if (!samePreviewSnapshot(state.baseline, await snapshot(state.target)) ||
       !samePreviewSnapshot(state.staged, await snapshot(state.stage))) {

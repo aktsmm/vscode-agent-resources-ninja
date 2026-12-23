@@ -593,6 +593,16 @@
         "icon": "$(sync)"
       },
       {
+        "command": "resourceNinja.updateChangedResourceGroup",
+        "title": "%command.updateChangedResourceGroup%",
+        "category": "Agent Resources Ninja"
+      },
+      {
+        "command": "resourceNinja.reinstallAllResourceGroup",
+        "title": "%command.reinstallAllResourceGroup%",
+        "category": "Agent Resources Ninja"
+      },
+      {
         "command": "resourceNinja.uninstallAll",
         "title": "%command.uninstallAll%",
         "category": "Agent Resources Ninja",
@@ -969,6 +979,14 @@
         },
         {
           "command": "resourceNinja.reinstallResourceGroup",
+          "when": "false"
+        },
+        {
+          "command": "resourceNinja.updateChangedResourceGroup",
+          "when": "false"
+        },
+        {
+          "command": "resourceNinja.reinstallAllResourceGroup",
           "when": "false"
         },
         {
@@ -1367,6 +1385,26 @@
           "command": "resourceNinja.reinstallResourceGroup",
           "when": "view == resourceNinja.installedView && viewItem == workspaceResourceType",
           "group": "inline@1"
+        },
+        {
+          "command": "resourceNinja.updateChangedResourceGroup",
+          "when": "view == resourceNinja.installedView && viewItem == workspaceResourceType",
+          "group": "2_update@1"
+        },
+        {
+          "command": "resourceNinja.reinstallAllResourceGroup",
+          "when": "view == resourceNinja.installedView && viewItem == workspaceResourceType",
+          "group": "2_update@2"
+        },
+        {
+          "command": "resourceNinja.updateChangedResourceGroup",
+          "when": "view == resourceNinja.userResourcesView && (viewItem == kind || viewItem == plugin)",
+          "group": "2_update@1"
+        },
+        {
+          "command": "resourceNinja.reinstallAllResourceGroup",
+          "when": "view == resourceNinja.userResourcesView && (viewItem == kind || viewItem == plugin)",
+          "group": "2_update@2"
         },
         {
           "command": "resourceNinja.editWhenToUse",

@@ -264,6 +264,24 @@ async function main() {
     assert.equal(await single(blobSha("body\n")), "clean");
     assert.equal(await single(blobSha("other")), "edited");
 
+    // An update replaces the folder, so a removed file counts as an edit there.
+    const trimmed = path.join(root, "trimmed");
+    await fs.promises.mkdir(trimmed);
+    await fs.promises.writeFile(path.join(trimmed, "SKILL.md"), "# c\n");
+    const listed = (countDeletions) =>
+      detectLocalEdits({
+        target: vscode.Uri.file(trimmed),
+        isDirectory: true,
+        revision: { ...revision, contentSha: "0".repeat(40) },
+        listFiles: async () => [
+          { path: "SKILL.md", sha: blobSha("# c\n") },
+          { path: "extra.md", sha: blobSha("x") },
+        ],
+        countDeletions,
+      });
+    assert.equal(await listed(false), "clean");
+    assert.equal(await listed(true), "edited");
+
     // Deleting a folder also deletes installs and managed roots inside it.
     const outer = path.join(root, "outer");
     await fs.promises.mkdir(path.join(outer, "inner"), { recursive: true });

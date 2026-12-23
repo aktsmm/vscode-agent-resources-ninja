@@ -1122,13 +1122,13 @@ test("the batch install registers what each install reported, and only when clea
 test("batch reinstall commands stop between resources and report unprocessed items", () => {
   const commands = [
     [
-      "reinstallUserResourceGroupCmd",
-      "const reinstallUserResourceGroupCmd = vscode.commands.registerCommand(",
+      "reinstallUserGroup",
+      "const reinstallUserGroup = async (",
       "// Command: Refresh Local",
     ],
     [
-      "reinstallResourceGroupCmd",
-      "const reinstallResourceGroupCmd = vscode.commands.registerCommand(",
+      "reinstallWorkspaceGroup",
+      "const reinstallWorkspaceGroup = async (",
       "// Command: Uninstall all skills",
     ],
     [

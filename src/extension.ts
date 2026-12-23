@@ -276,6 +276,13 @@ import {
   withSkillFolderLock,
   writeSharedRecoveryMarker,
 } from "./skillFolderLock";
+import { runGroupUpdate, type GroupUpdateUi } from "./groupUpdate";
+import {
+  COMPARABLE_UPDATE_KINDS,
+  createGroupUpdateItem,
+  type GroupUpdateContext,
+  type GroupUpdateTarget,
+} from "./groupUpdateItems";
 import {
   findUnrestoredHolds,
   holdInstalledCopy,
@@ -803,9 +810,15 @@ function getInstalledResourceTargets(kind: ResourceKind, fullPath: string) {
 async function reportUnrestoredCopies(
   context: vscode.ExtensionContext,
 ): Promise<void> {
-  const holds = await findUnrestoredHolds(
-    vscode.Uri.joinPath(context.globalStorageUri, "reinstall-hold"),
-  );
+  const holds = (
+    await Promise.all(
+      ["reinstall-hold", "reinstall-backups"].map((folder) =>
+        findUnrestoredHolds(
+          vscode.Uri.joinPath(context.globalStorageUri, folder),
+        ),
+      ),
+    )
+  ).flat();
   const key = "resourceNinja.reportedReinstallHolds";
   const reported = context.globalState.get<string[]>(key, []);
   const fresh = holds.filter((hold) => !reported.includes(hold.location));
@@ -4493,9 +4506,10 @@ export async function activate(
     );
   }
 
-  const reinstallUserResourceGroupCmd = vscode.commands.registerCommand(
-    "resourceNinja.reinstallUserResourceGroup",
-    async (item?: UserResourceTreeItem) => {
+  const reinstallUserGroup = async (
+    item: UserResourceTreeItem | undefined,
+    mode: "auto" | "all",
+  ): Promise<void> => {
       if (!item) {
         return;
       }
@@ -4504,6 +4518,28 @@ export async function activate(
         await userResourcesProvider.resolveCurrentGroupResources(item);
       if (!targets) {
         showStaleResourceGroupMessage();
+        return;
+      }
+
+      const groupLabel =
+        item.label?.toString() ||
+        (isJapanese() ? "リソースグループ" : "Resource group");
+      const comparable =
+        item.nodeType === "kind" && !!item.kind && COMPARABLE_UPDATE_KINDS.has(item.kind);
+      if (mode === "auto" && comparable) {
+        await runChangedOnlyUpdate(
+          groupLabel,
+          targets
+            // A contained skill is carried along with its parent skill.
+            .filter((resource) => !resource.isContainedSkill)
+            .map((resource) =>
+              toGroupUpdateTarget(
+                resource,
+                resource.rootFsPath,
+                !!resource.isBuiltIn || !!resource.isReadOnly,
+              ),
+            ),
+        );
         return;
       }
 
@@ -4517,15 +4553,21 @@ export async function activate(
         return;
       }
 
-      const groupLabel =
-        item.label?.toString() ||
-        (isJapanese() ? "リソースグループ" : "Resource group");
       const confirmLabel = isJapanese() ? "再インストール" : "Reinstall";
       const confirm = await vscode.window.showWarningMessage(
         isJapanese()
           ? `${groupLabel} の ${remoteTargets.length} 個のリモートリソースを再インストールしますか？`
           : `Reinstall ${remoteTargets.length} remote-installed resource(s) in ${groupLabel}?`,
-        { modal: true },
+        {
+          modal: true,
+          ...(comparable
+            ? {}
+            : {
+                detail: isJapanese()
+                  ? "この種類は変わった分だけの更新に対応していないため、全件を入れ直します。"
+                  : "This type cannot be updated selectively, so it reinstalls everything.",
+              }),
+        },
         confirmLabel,
       );
       if (confirm !== confirmLabel) {
@@ -4581,7 +4623,10 @@ export async function activate(
             ? `${groupLabel} の ${success}/${total} 個を再インストールしました`
             : `Reinstalled ${success}/${total} resources in ${groupLabel}`,
       });
-    },
+  };
+  const reinstallUserResourceGroupCmd = vscode.commands.registerCommand(
+    "resourceNinja.reinstallUserResourceGroup",
+    (item?: UserResourceTreeItem) => reinstallUserGroup(item, "auto"),
   );
 
   // Command: Refresh Local
@@ -10734,9 +10779,132 @@ export async function activate(
   );
 
   // Command: Reinstall remote-installed resources in a workspace resource-kind group
-  const reinstallResourceGroupCmd = vscode.commands.registerCommand(
-    "resourceNinja.reinstallResourceGroup",
-    async (item?: SkillTreeItem) => {
+  /** The checked revision is applied per item; the group row is re-resolved before this runs. */
+  async function runChangedOnlyUpdate(
+    label: string,
+    targets: GroupUpdateTarget[],
+  ): Promise<void> {
+    const ja = isJapanese();
+    if (targets.length === 0) {
+      vscode.window.showInformationMessage(
+        ja ? "このグループに確認できるリソースはありません" : "This group has nothing to check",
+      );
+      return;
+    }
+    await runInBulkGate(async () => {
+      const wsFolder = vscode.workspace.workspaceFolders?.[0];
+      let loaded: Promise<GroupUpdateContext> | undefined;
+      const load = () =>
+        (loaded ??= (async () => {
+          const index = skillIndex ?? (await loadSkillIndex(context));
+          const token = await getGitHubToken();
+          const resolver = createRevisionResolver(token);
+          const listFiles = createUpstreamFileLister();
+          return {
+            index,
+            indexResources: getIndexResources(index),
+            findSkill: (meta) =>
+              findIndexedSkillForInstalledMeta(index, meta as unknown as SkillMeta),
+            resolve: async (target) => {
+              if (getLowGitHubQuota()) {
+                throw Object.assign(new Error("GitHub quota is low"), {
+                  kind: "rate-limit",
+                });
+              }
+              return resolver(target);
+            },
+            listFiles,
+            upstream: await createUpstreamOptions(),
+            token,
+            backups: {
+              pending: path.join(context.globalStorageUri.fsPath, "reinstall-backups"),
+              kept: path.join(context.globalStorageUri.fsPath, "update-backups"),
+            },
+            getSkillsRoots: async () => getUserResourceRootUris(wsFolder?.uri),
+            guard: workspaceUpdateGuard,
+            workspaceFolders: (vscode.workspace.workspaceFolders ?? [])
+              .filter((folder) => folder.uri.scheme === "file")
+              .map((folder) => folder.uri),
+          } satisfies GroupUpdateContext;
+        })());
+      const summary = await runGroupUpdate(
+        targets.map((target) => createGroupUpdateItem(target, load)),
+        groupUpdateUi,
+        label,
+        ja,
+      );
+      if (summary.updated.length === 0 && summary.latest.length === 0) {
+        return;
+      }
+      workspaceProvider.refresh();
+      userResourcesProvider.refresh();
+      browseProvider.refresh();
+      if (
+        summary.updated.length > 0 &&
+        wsFolder &&
+        getConfiguredAutoUpdateInstruction(
+          vscode.workspace.getConfiguration("resourceNinja"),
+        )
+      ) {
+        await updateInstructionFile(wsFolder.uri, context).catch((error) =>
+          logger.warn("[Resource Ninja] Instruction output was not regenerated", error),
+        );
+      }
+    });
+  }
+
+  const groupUpdateUi: GroupUpdateUi = {
+    progress: (title, task) =>
+      Promise.resolve(
+        vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title,
+            cancellable: true,
+          },
+          (progress, token) =>
+            task(
+              (message) => progress.report({ message }),
+              () => token.isCancellationRequested,
+            ),
+        ),
+      ),
+    confirm: async (message, detail, button) =>
+      (await vscode.window.showWarningMessage(
+        message,
+        { modal: true, detail },
+        button,
+      )) === button,
+    notify: (level, message) => {
+      void (level === "warning"
+        ? vscode.window.showWarningMessage(message)
+        : vscode.window.showInformationMessage(message));
+    },
+  };
+
+  function toGroupUpdateTarget(
+    resource: { name: string; kind: ResourceKind; fullPath?: string },
+    rootFsPath: string,
+    readOnly: boolean,
+  ): GroupUpdateTarget {
+    const targets = resource.fullPath
+      ? getInstalledResourceTargets(resource.kind, resource.fullPath)
+      : undefined;
+    return {
+      name: resource.name,
+      kind: resource.kind,
+      fullPath: resource.fullPath,
+      rootFsPath,
+      readOnly,
+      targetUri: targets?.targetUri,
+      isDirectory: targets?.isDirectoryTarget,
+    };
+  }
+
+  const reinstallWorkspaceGroup = async (
+    item: SkillTreeItem | undefined,
+    mode: "auto" | "all",
+  ): Promise<void> => {
       if (
         !item ||
         item.contextValue !== "workspaceResourceType" ||
@@ -10770,6 +10938,34 @@ export async function activate(
       }
 
       const children = await workspaceProvider.getChildren(currentGroup);
+      const kindLabel = item.resourceKind
+        ? getResourceKindLabel(item.resourceKind, isJapanese())
+        : isJapanese()
+          ? "リソース"
+          : "Resources";
+      const comparable = COMPARABLE_UPDATE_KINDS.has(item.resourceKind);
+      if (mode === "auto" && comparable) {
+        await runChangedOnlyUpdate(
+          kindLabel,
+          children.flatMap((child) => {
+            const resource = child.skill as (Skill & Partial<LocalSkill>) | undefined;
+            return resource
+              ? [
+                  toGroupUpdateTarget(
+                    {
+                      name: resource.name,
+                      kind: item.resourceKind!,
+                      fullPath: resource.fullPath,
+                    },
+                    wsFolder.uri.fsPath,
+                    child.contextValue === "builtInResource",
+                  ),
+                ]
+              : [];
+          }),
+        );
+        return;
+      }
       const remoteInstalledItems = children.filter(
         (child) =>
           child.contextValue === "installedRemoteSkill" ||
@@ -10785,30 +10981,23 @@ export async function activate(
         return;
       }
 
-      const kindLabel = item.resourceKind
-        ? getResourceKindLabel(item.resourceKind, isJapanese())
-        : isJapanese()
-          ? "リソース"
-          : "Resources";
       const confirmLabel = isJapanese() ? "再インストール" : "Reinstall";
-      // For skills, ↻ can also update only what changed upstream.
-      const changedLabel =
-        item.resourceKind === "skill"
-          ? isJapanese()
-            ? "変更分だけ更新"
-            : "Update Changed Only"
-          : undefined;
       const confirm = await vscode.window.showWarningMessage(
         isJapanese()
           ? `${kindLabel} グループの ${remoteInstalledItems.length} 個のリモートリソースを再インストールしますか？`
           : `Reinstall ${remoteInstalledItems.length} remote-installed resource(s) in ${kindLabel}?`,
-        { modal: true },
-        ...(changedLabel ? [changedLabel, confirmLabel] : [confirmLabel]),
+        {
+          modal: true,
+          ...(comparable
+            ? {}
+            : {
+                detail: isJapanese()
+                  ? "この種類は変わった分だけの更新に対応していないため、全件を入れ直します。"
+                  : "This type cannot be updated selectively, so it reinstalls everything.",
+              }),
+        },
+        confirmLabel,
       );
-      if (changedLabel && confirm === changedLabel) {
-        await runWorkspaceSkillUpdateCheck(true);
-        return;
-      }
       if (confirm !== confirmLabel) {
         return;
       }
@@ -10891,8 +11080,29 @@ export async function activate(
             ? `${kindLabel} グループの ${success} 個のリソースを再インストールしました`
             : `Reinstalled ${success} resource(s) in ${kindLabel}`,
       });
-    },
+  };
+  const reinstallResourceGroupCmd = vscode.commands.registerCommand(
+    "resourceNinja.reinstallResourceGroup",
+    (item?: SkillTreeItem) => reinstallWorkspaceGroup(item, "auto"),
   );
+  // Right-click on a group row, in both views, with the same wording as Agent Skills Ninja.
+  const runGroupMenu = (
+    item: SkillTreeItem | UserResourceTreeItem | undefined,
+    mode: "auto" | "all",
+  ) =>
+    item instanceof UserResourceTreeItem
+      ? reinstallUserGroup(item, mode)
+      : reinstallWorkspaceGroup(item, mode);
+  const groupMenuCmds = [
+    vscode.commands.registerCommand(
+      "resourceNinja.updateChangedResourceGroup",
+      (item?: SkillTreeItem | UserResourceTreeItem) => runGroupMenu(item, "auto"),
+    ),
+    vscode.commands.registerCommand(
+      "resourceNinja.reinstallAllResourceGroup",
+      (item?: SkillTreeItem | UserResourceTreeItem) => runGroupMenu(item, "all"),
+    ),
+  ];
 
   // Command: Uninstall all skills (with warning)
   const uninstallAllCmd = vscode.commands.registerCommand(
@@ -13926,6 +14136,7 @@ ${fileUri.fsPath}`,
     reinstallAllCmd,
     reinstallCmd,
     reinstallResourceGroupCmd,
+    ...groupMenuCmds,
     uninstallAllCmd,
     installBundleCmd,
     installPluginResourcesCmd,
@@ -14115,12 +14326,24 @@ ${fileUri.fsPath}`,
       ),
     );
   if (vscode.env.remoteName === undefined) {
-    void Promise.all(
-      (vscode.workspace.workspaceFolders ?? [])
+    void (async () => {
+      const roots = (vscode.workspace.workspaceFolders ?? [])
         .filter((folder) => folder.uri.scheme === "file")
-        .map((folder) => findWorkspaceRecoveryRecords(folder.uri)),
-    ).then(async (results) => {
-      const records = results.flatMap((result) => result.records);
+        .map((folder) => folder.uri);
+      // Updating User / Global skills leaves the same records beside their folders.
+      for (const root of getUserResourceRootUris(vscode.workspace.workspaceFolders?.[0]?.uri)) {
+        const skills = vscode.Uri.joinPath(root, "skills");
+        if (await vscode.workspace.fs.stat(skills).then(() => true, () => false)) {
+          roots.push(skills);
+        }
+      }
+      return Promise.all(roots.map((root) => findWorkspaceRecoveryRecords(root)));
+    })().then(async (results) => {
+      const records = [
+        ...new Map(
+          results.flatMap((result) => result.records).map((record) => [record.record, record]),
+        ).values(),
+      ];
       if (results.some((result) => result.incomplete)) {
         logger.warn("[Workspace update] Recovery record inspection was incomplete");
         void vscode.window.showWarningMessage(

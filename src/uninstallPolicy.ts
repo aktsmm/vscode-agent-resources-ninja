@@ -320,6 +320,8 @@ export async function detectLocalEdits(input: {
   listFiles: (revision: SourceRevision) => Promise<RevisionFile[]>;
   /** Told why upstream could not be listed, so a caller can tell "offline" apart. */
   onListError?: (error: unknown) => void;
+  /** An update replaces the folder, so a file the user removed counts as an edit too. */
+  countDeletions?: boolean;
 }): Promise<LocalEditState> {
   const { target, isDirectory, revision } = input;
   if (!revision) {
@@ -390,10 +392,24 @@ export async function detectLocalEdits(input: {
         ) {
           return "edited";
         }
+        found.add(relativePath);
       }
       return "clean";
     };
-    return await visit(target, "");
+    const found = new Set<string>();
+    const state = await visit(target, "");
+    if (state === "clean" && input.countDeletions) {
+      for (const name of expected.keys()) {
+        if (
+          !found.has(name) &&
+          !isGeneratedLocalPath(name) &&
+          !isOwnMetadataSidecarFileName(name)
+        ) {
+          return "edited";
+        }
+      }
+    }
+    return state;
   } catch {
     return "unverified";
   }

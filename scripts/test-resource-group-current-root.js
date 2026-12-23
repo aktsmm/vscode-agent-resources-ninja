@@ -384,7 +384,7 @@ async function main() {
   );
 
   const groupStart = extensionSource.indexOf(
-    "const reinstallResourceGroupCmd = vscode.commands.registerCommand(",
+    "const reinstallWorkspaceGroup = async (",
   );
   const groupEnd = extensionSource.indexOf(
     "// Command: Uninstall all skills",

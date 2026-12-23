@@ -159,12 +159,32 @@ test("workspace resource kind groups expose bulk reinstall action", () => {
   );
   assert.strictEqual(
     nls["command.reinstallResourceGroup"],
-    "Reinstall Resource Group",
+    "Update Resource Group",
   );
   assert.strictEqual(
     nlsJa["command.reinstallResourceGroup"],
-    "リソースグループを再インストール",
+    "リソースグループを更新",
   );
+  // The row ↻ updates what changed; reinstalling everything is a right-click action.
+  for (const command of [
+    "resourceNinja.updateChangedResourceGroup",
+    "resourceNinja.reinstallAllResourceGroup",
+  ]) {
+    assert.ok(
+      itemMenuHas(
+        command,
+        "view == resourceNinja.installedView && viewItem == workspaceResourceType",
+      ),
+    );
+    assert.ok(
+      itemMenuHas(
+        command,
+        "view == resourceNinja.userResourcesView && (viewItem == kind || viewItem == plugin)",
+      ),
+    );
+  }
+  assert.strictEqual(nlsJa["command.updateChangedResourceGroup"], "変わった分だけ更新");
+  assert.strictEqual(nlsJa["command.reinstallAllResourceGroup"], "すべて再インストール");
   assert.match(extensionSource, /resourceNinja\.reinstallResourceGroup/);
   assert.match(extensionSource, /workspaceResourceType/);
 });
