@@ -244,11 +244,21 @@ export async function listNestedInstalls(
   return [...found];
 }
 
-/** Every file and its content, so a removal can tell the folder changed since approval. */
-export async function folderContentStamp(folder: vscode.Uri): Promise<string> {
+/**
+ * Every file and its content, so a removal can tell the folder changed since approval.
+ * `skipNestedInstalls` leaves out installs inside the folder that survive the replacement.
+ */
+export async function folderContentStamp(
+  folder: vscode.Uri,
+  skipNestedInstalls = false,
+): Promise<string> {
   const entries: string[] = [];
   const visit = async (directory: vscode.Uri, prefix: string) => {
-    for (const [name, type] of await vscode.workspace.fs.readDirectory(directory)) {
+    const children = await vscode.workspace.fs.readDirectory(directory);
+    if (skipNestedInstalls && prefix && children.some(([name]) => name === ".skill-meta.json")) {
+      return;
+    }
+    for (const [name, type] of children) {
       const relativePath = prefix ? `${prefix}/${name}` : name;
       if (isGeneratedLocalPath(relativePath)) {
         continue;
@@ -273,6 +283,15 @@ export async function folderContentStamp(folder: vscode.Uri): Promise<string> {
     return "";
   }
   return entries.sort().join("\n");
+}
+
+/** True when `current` has nothing new or changed; files already gone cost nothing. */
+export function holdsOnlyApproved(current: string, approved: string): boolean {
+  if (!current) {
+    return true;
+  }
+  const entries = new Set(approved.split("\n"));
+  return current.split("\n").every((entry) => entries.has(entry));
 }
 
 /** 改行コードと BOM だけの違いは編集とみなさない。 */

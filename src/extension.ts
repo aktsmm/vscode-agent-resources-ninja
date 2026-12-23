@@ -379,6 +379,7 @@ import {
   getUninstallConfirmationMode,
   getUninstallPrompt,
   folderContentStamp,
+  holdsOnlyApproved,
   listNestedInstalls,
   needsUninstallConfirmation,
   type UninstallSafety,
@@ -858,15 +859,17 @@ async function reportUnrestoredCopies(
   }
 }
 
-/** A folder approved for removal is deleted only while it still looks as approved. */
+/** A folder approved for removal is deleted only while it holds nothing new or changed. */
 function approveFolderRemoval(
   folder: vscode.Uri,
   approved: string,
   isCancelled: () => boolean = () => false,
+  skipNestedInstalls = false,
 ): () => void {
   return approveRemoval(folder.fsPath, {
     verify: async () => {
-      if ((await folderContentStamp(folder)) !== approved) {
+      const current = await folderContentStamp(folder, skipNestedInstalls);
+      if (!holdsOnlyApproved(current, approved)) {
         throw new Error(
           isJapanese()
             ? "確認した後に内容が変わったため残しました"
@@ -900,14 +903,15 @@ function approveFolderRemoval(
  */
 async function approveAsShown(
   folders: readonly vscode.Uri[],
+  skipNestedInstalls = false,
 ): Promise<(isCancelled: () => boolean) => () => void> {
   const stamps: Array<[vscode.Uri, string]> = [];
   for (const folder of folders) {
-    stamps.push([folder, await folderContentStamp(folder)]);
+    stamps.push([folder, await folderContentStamp(folder, skipNestedInstalls)]);
   }
   return (isCancelled) => {
     const releases = stamps.map(([folder, stamp]) =>
-      approveFolderRemoval(folder, stamp, isCancelled),
+      approveFolderRemoval(folder, stamp, isCancelled, skipNestedInstalls),
     );
     return () => releases.forEach((release) => release());
   };
@@ -2597,7 +2601,7 @@ export async function activate(
     if (!outcome) {
       return false;
     }
-    const { run, targets, skipped, index } = outcome;
+    const { run, targets, skipped, index, approvals } = outcome;
     await request.afterRun();
 
     const nothingToDo = (items: readonly T[]) =>
@@ -2659,7 +2663,13 @@ export async function activate(
                       location: vscode.ProgressLocation.Notification,
                       title: request.progressTitle,
                     },
-                    () => retryReinstallBatch(records),
+                    async () => {
+                      // Restored copies must still match what was checked.
+                      const releases = approvals.map((approve) => approve(() => false));
+                      return retryReinstallBatch(records).finally(() =>
+                        releases.forEach((release) => release()),
+                      );
+                    },
                   ),
                 ),
               );
@@ -2799,7 +2809,8 @@ export async function activate(
                 ? getInstalledResourceTargets(kind, installedPath)
                 : undefined;
             if (folder?.isDirectoryTarget) {
-              approvals.push(await approveAsShown([folder.targetUri]));
+              // Nested installs are restored from the hold, so they may change meanwhile.
+              approvals.push(await approveAsShown([folder.targetUri], true));
             }
             return result;
           },
@@ -2858,6 +2869,7 @@ export async function activate(
           run,
           targets: plan.targets,
           skipped: plan.skipped.length,
+          approvals,
           index,
         };
       },

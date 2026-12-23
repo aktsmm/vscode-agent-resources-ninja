@@ -167,6 +167,9 @@ export interface InstallSkillResult {
  * 呼び出し元の既存 try/catch がそのまま失敗として数えられるように例外で表す。
  */
 export class SkillInstallIncompleteError extends Error {
+  /** Offers to reinstall or delete the copy; run after the folder lock is released. */
+  recover?: () => Promise<InstallSkillResult>;
+
   constructor(
     public readonly skillName: string,
     public readonly skillPath: string,
@@ -1909,6 +1912,7 @@ export async function installSkill(
       throw new Error(messages.skillOperationInProgress(skill.name));
     }
   }
+  let recover: (() => Promise<InstallSkillResult>) | undefined;
   try {
     if (kind === "skill" && claimedPath?.scheme === "file" &&
         (await isSkillInstallBlocked(claimedPath.fsPath))) {
@@ -1919,9 +1923,15 @@ export async function installSkill(
     return claimedPath?.scheme === "file"
       ? await runWithSkillFolderLock(claimedPath.fsPath, install)
       : await install();
+  } catch (error) {
+    if (!(error instanceof SkillInstallIncompleteError) || !error.recover) {
+      throw error;
+    }
+    recover = error.recover;
   } finally {
     release?.();
   }
+  return recover();
 }
 
 async function installSkillUnguarded(
@@ -2506,25 +2516,38 @@ async function installSkillUnguarded(
     return { destinationUri: skillPath };
   }
 
+  const failure = new SkillInstallIncompleteError(skill.name, skillPath.fsPath);
   if (!options.suppressRecoveryPrompt) {
-    const choice = await promptIncompleteSkillInstall(skillPath, skill, source);
-    if (choice === "reinstall") {
-      // 部分ダウンロードの残骸を持ち越さないよう、Reinstall コマンドと同じく消してから入れ直す。
-      // 削除に失敗したら半削除の上へ書かず、不完全のまま失敗を返す。
-      if (await deleteIncompleteSkillDirectory(skillPath, installRootUri)) {
-        // 再試行では prompt を抑制するので、失敗しても再帰的にダイアログが出ない。
-        return await installSkillUnguarded(skill, workspaceUri, context, {
-          ...options,
-          suppressRecoveryPrompt: true,
-        });
-      }
-    }
-    if (choice === "delete") {
-      await deleteIncompleteSkillDirectory(skillPath, installRootUri);
-    }
+    const writtenMeta = JSON.stringify(meta, null, 2);
+    failure.recover = () =>
+      recoverIncompleteInstall(
+        { skill, workspaceUri, context, options },
+        { skillPath, installRootUri, metaPath, writtenMeta, source },
+      );
   }
+  throw failure;
+}
 
-  throw new SkillInstallIncompleteError(skill.name, skillPath.fsPath);
+/** Deletes the incomplete copy only while it is still the one the prompt was about. */
+async function removeIncompleteCopy(
+  skillPath: vscode.Uri,
+  allowedRootUri: vscode.Uri,
+  metaPath: vscode.Uri,
+  writtenMeta: string,
+): Promise<boolean> {
+  return runWithSkillFolderLock(skillPath.fsPath, async (swap) => {
+    const current = await Promise.resolve(
+      vscode.workspace.fs.readFile(metaPath),
+    ).then(
+      (bytes) => Buffer.from(bytes).toString("utf-8"),
+      () => undefined,
+    );
+    if (current !== writtenMeta) {
+      return false;
+    }
+    await swap.assertStillOwned();
+    return deleteIncompleteSkillDirectory(skillPath, allowedRootUri);
+  });
 }
 
 /** SKILL.md が無い、または実体と呼べない小ささなら不完全とみなす。 */
@@ -2558,6 +2581,43 @@ async function deleteIncompleteSkillDirectory(
     );
     return false;
   }
+}
+
+/**
+ * Offers to reinstall or delete an incomplete copy. Runs after the folder claim and shared
+ * lock are released, so an unanswered prompt blocks no one.
+ */
+async function recoverIncompleteInstall(
+  request: {
+    skill: Skill;
+    workspaceUri: vscode.Uri;
+    context: vscode.ExtensionContext;
+    options: InstallSkillOptions;
+  },
+  copy: {
+    skillPath: vscode.Uri;
+    installRootUri: vscode.Uri;
+    metaPath: vscode.Uri;
+    writtenMeta: string;
+    source?: Source;
+  },
+): Promise<InstallSkillResult> {
+  const { skill, workspaceUri, context, options } = request;
+  const choice = await promptIncompleteSkillInstall(copy.skillPath, skill, copy.source);
+  // 部分ダウンロードの残骸を持ち越さないよう、Reinstall コマンドと同じく消してから入れ直す。
+  // 削除に失敗したら半削除の上へ書かず、不完全のまま失敗を返す。
+  if (
+    (choice === "reinstall" || choice === "delete") &&
+    (await removeIncompleteCopy(copy.skillPath, copy.installRootUri, copy.metaPath, copy.writtenMeta)) &&
+    choice === "reinstall"
+  ) {
+    // 再試行では prompt を抑制するので、失敗しても再帰的にダイアログが出ない。
+    return installSkill(skill, workspaceUri, context, {
+      ...options,
+      suppressRecoveryPrompt: true,
+    });
+  }
+  throw new SkillInstallIncompleteError(skill.name, copy.skillPath.fsPath);
 }
 
 /**

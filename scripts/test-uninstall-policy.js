@@ -296,6 +296,20 @@ async function main() {
       "a folder that is itself a managed root is reported",
     );
 
+    // An approval refuses new or changed files, not missing ones; bulk ignores nested installs.
+    const approved = await policy.folderContentStamp(target);
+    const approvedBulk = await policy.folderContentStamp(target, true);
+    await fs.promises.writeFile(path.join(outer, "inner", ".skill-meta.json"), '{"v":2}');
+    assert.equal(policy.holdsOnlyApproved(await policy.folderContentStamp(target), approved), false);
+    assert.equal(policy.holdsOnlyApproved(await policy.folderContentStamp(target, true), approvedBulk), true);
+    await fs.promises.writeFile(path.join(outer, "inner", ".skill-meta.json"), "{}");
+    await fs.promises.rm(path.join(outer, "plain"), { recursive: true });
+    assert.equal(policy.holdsOnlyApproved(await policy.folderContentStamp(target), approved), true);
+    await fs.promises.mkdir(path.join(outer, "plain"));
+    await fs.promises.writeFile(path.join(outer, "new.txt"), "x");
+    assert.equal(policy.holdsOnlyApproved(await policy.folderContentStamp(target), approved), false);
+    await fs.promises.rm(path.join(outer, "new.txt"));
+
     // A bulk reinstall keeps the old copy until the new one is complete.
     const { holdInstalledCopy } = requireTypeScriptModule(
       path.join(src, "reinstallHold.ts"),

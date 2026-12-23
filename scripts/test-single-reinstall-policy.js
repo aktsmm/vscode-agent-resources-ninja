@@ -218,4 +218,6 @@ test("the skill installer claims its folder and always releases it", () => {
   const unguardedEnd = unguarded.indexOf("\nasync function isSkillContentIncomplete(");
   assert.ok(unguardedEnd > 0);
   assert.doesNotMatch(unguarded.slice(0, unguardedEnd), /[^\w.]installSkill\(/);
+  // The incomplete-install prompt and its retry run only after the claim is released.
+  assert.match(wrapper, /recover = error\.recover;[\s\S]*release\?\.\(\);\s*}\s*return recover\(\);/);
 });
