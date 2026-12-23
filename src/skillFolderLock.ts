@@ -195,15 +195,24 @@ export async function writeSharedRecoveryMarker(
   await fs.rename(temporary, path.join(directory, `${key}.json`));
 }
 
-/** Removes only our own marker. */
-export async function removeSharedRecoveryMarker(target: string): Promise<void> {
+/**
+ * Removes our marker for this backup. Another transaction's marker is left alone; one that
+ * cannot be read or removed throws, so the caller keeps its own record.
+ */
+export async function removeSharedRecoveryMarker(
+  target: string,
+  backupPath: string,
+): Promise<void> {
   const { key } = await skillFolderKey(target);
   const filePath = sharedPath(SKILL_RECOVERY_DIRECTORY, `${key}.json`);
   const marker = await readMarker(filePath);
+  if (marker === "unreadable") {
+    throw new Error(`Unreadable recovery marker: ${filePath}`);
+  }
   if (
     marker &&
-    marker !== "unreadable" &&
-    marker.extensionId === SKILL_LOCK_EXTENSION_ID
+    marker.extensionId === SKILL_LOCK_EXTENSION_ID &&
+    marker.backupPath === backupPath
   ) {
     await fs.rm(filePath, { force: true });
   }

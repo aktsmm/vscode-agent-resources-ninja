@@ -324,6 +324,24 @@ async function main() {
     );
     assert.equal(fs.existsSync(path.join(root, "hold")), false);
 
+    // The shared marker is cleared before the copy is retired; a failure keeps the copy,
+    // and a copy that vanished never leads to deleting the target.
+    const hookLog = [];
+    const marked = await holdInstalledCopy([target], vscode.Uri.file(path.join(root, "marked-hold")), {
+      beforeRestore: async () => hookLog.push("restore"),
+      beforeRetire: async () => { throw new Error("marker stuck"); },
+    });
+    await assert.rejects(marked.restore(), /marker stuck/);
+    assert.ok(fs.existsSync(path.join(root, "marked-hold")), "the copy stays with its marker");
+    assert.deepStrictEqual(hookLog, ["restore"]);
+    const gone = await holdInstalledCopy([target], vscode.Uri.file(path.join(root, "gone-hold")));
+    await fs.promises.rm(path.join(root, "gone-hold", "0"), { recursive: true });
+    const before = (await fs.promises.readdir(outer)).sort();
+    await assert.rejects(gone.restore(), /held copy is missing/);
+    assert.deepStrictEqual((await fs.promises.readdir(outer)).sort(), before);
+    await fs.promises.rm(path.join(root, "marked-hold"), { recursive: true });
+    await fs.promises.rm(path.join(root, "gone-hold"), { recursive: true });
+
     // Restoring survives a locked folder and a writer that recreates it.
     const { findUnrestoredHolds, isBeingReplaced } = requireTypeScriptModule(
       path.join(src, "reinstallHold.ts"),
@@ -439,7 +457,7 @@ async function main() {
     ["auto", "always", "never"],
   );
   const extension = fs.readFileSync(path.join(src, "extension.ts"), "utf8");
-  assert.match(extension, /entry\.candidate\.remove\(!trashAvailable\)/);
+  assert.match(extension, /entry\.candidate\s*\.remove\(!trashAvailable\)/);
   // A custom "When to Use" lives only in the sidecar, so reinstalling would lose it.
   assert.match(extension, /unsaved \|\| meta\.customWhenToUse\s*\?\s*"edited"/);
   // The toast must not reinstall over a copy that appeared after the uninstall,

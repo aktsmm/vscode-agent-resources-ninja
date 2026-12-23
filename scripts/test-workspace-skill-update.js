@@ -1318,6 +1318,59 @@ async function main() {
     assert.deepEqual(await bytesAt("SKILL.md"), oldFiles["SKILL.md"]);
     assert.equal((await bytesAt("child/refs/data.txt")).toString(), "child data\n");
   }
+
+  // Shared contract 4a: the marker is written before the last check, a save made meanwhile is
+  // not moved away, the lease is checked before rollback deletes, and cancel keeps the copy.
+  {
+    const calls = [];
+    const locker = (hooks) => (fsPath, task) =>
+      task({
+        assertStillOwned: async () => { calls.push("lease"); await hooks.lease?.(); },
+        markSwap: async () => { calls.push("mark"); await hooks.mark?.(); },
+        clearSwap: async () => { calls.push("clear"); await hooks.clear?.(); },
+      });
+    const apply = async (hooks, approval = {}) => {
+      calls.length = 0;
+      await reset();
+      const ready = await prepare();
+      assert.equal(ready.status, "ready", ready.reason);
+      pathSafety.setSkillFolderLocker(locker(hooks));
+      try {
+        return await update.applyWorkspaceSkillUpdate(ready.candidate, approve(ready.candidate, approval));
+      } finally {
+        pathSafety.setSkillFolderLocker(undefined);
+      }
+    };
+    let result = await apply({ mark: () => fsp.writeFile(path.join(target, "late.txt"), "saved meanwhile") });
+    assert.equal(result.status, "blocked");
+    assert.equal(result.reason, "snapshot-changed");
+    assert.equal((await bytesAt("late.txt")).toString(), "saved meanwhile");
+
+    result = await apply({}, { isCancelled: () => true });
+    assert.equal(result.reason, "cancelled");
+    assert.deepEqual(await bytesAt("SKILL.md"), oldFiles["SKILL.md"]);
+    assert.ok(calls.includes("clear"), "a marker written before the check is cleared");
+
+    // A lost lease while rolling back keeps the backup instead of deleting anything.
+    let lost = false;
+    const originalCopyFile = fsp.copyFile;
+    let copies = 0;
+    fsp.copyFile = async (...args) => {
+      if (++copies === 2) { lost = true; throw new Error("injected"); }
+      return originalCopyFile(...args);
+    };
+    try {
+      result = await apply({ lease: () => { if (lost) { throw new Error("lease lost"); } } });
+    } finally {
+      fsp.copyFile = originalCopyFile;
+    }
+    assert.equal(result.status, "recovery-required", `${result.status} ${result.reason} copies=${copies} calls=${calls}`);
+    assert.ok(!calls.includes("clear"), "the marker stays while the backup is needed");
+
+    // A marker that cannot be removed keeps the update's own recovery record.
+    result = await apply({ clear: () => { throw new Error("unreadable marker"); } });
+    assert.notEqual(result.status, "updated");
+  }
   console.log("workspace skill update tests passed");
 }
 

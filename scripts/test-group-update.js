@@ -210,6 +210,12 @@ async function testSingleFile() {
     assert.strictEqual((await plain.updateSingleFile(stale, update, options)).status, "changed");
     assert.strictEqual(fs.readFileSync(target, "utf8"), "sibling");
 
+    // Unsaved edits or a cancel seen at the last moment keep the file.
+    reset();
+    result = await plain.updateSingleFile(await capture(plain), update, { ...options, blocked: () => true });
+    assert.strictEqual(result.status, "blocked");
+    assert.strictEqual(fs.readFileSync(target, "utf8"), "old");
+
     // A failure restores only what we wrote; a third party's content stays.
     const faulty = (interfere) => {
       const real = require("fs/promises");
@@ -255,8 +261,58 @@ async function testSingleFile() {
   }
 }
 
+// The adapter checks a recorded copy even when the (stale) index no longer lists the skill.
+async function testAdapterWithoutIndexEntry() {
+  const upstreamMoves = source("upstreamMoves.ts", {
+    "./githubFetch": { fetchGitHubWithOptionalAuthRetry: async () => { throw new Error("offline"); } },
+    "./gitHubRefSafety": source("gitHubRefSafety.ts"),
+  });
+  const installedUpstream = source("installedUpstream.ts", {
+    "./resourceRevision": revisions,
+    "./upstreamMoves": upstreamMoves,
+  });
+  const meta = { name: "x", source: "s", remotePath: "skills/x", sourceRevision: revision("1") };
+  const { createGroupUpdateItem } = source("groupUpdateItems.ts", {
+    vscode: {
+      Uri: { file: (fsPath) => ({ fsPath, scheme: "file" }) },
+      workspace: {
+        textDocuments: [],
+        fs: { readFile: async () => Buffer.from(JSON.stringify(meta)) },
+      },
+    },
+    "./changedUpdates": { classifyForUpdate },
+    "./i18n": { isJapanese: () => false },
+    "./installedUpstream": {
+      ...installedUpstream,
+      findReassignment: async () => undefined,
+    },
+    "./pathSafety": source("pathSafety.ts"),
+    "./resourceKinds": { getResourceMetadataPath: (fullPath) => `${fullPath}.meta` },
+    "./resourceRevision": revisions,
+    "./singleFileReplace": {},
+    "./skillInstaller": {},
+    "./skillIndex": { getResourceKind: (resource) => resource.kind || "skill" },
+    "./uninstallPolicy": { detectLocalEdits: async () => "clean" },
+    "./workspaceSkillUpdate": {},
+    "./gitHubRefSafety": source("gitHubRefSafety.ts"),
+  });
+  const context = (sources) => async () => ({
+    index: { sources, redirects: [] },
+    indexResources: [],
+    findSkill: () => undefined,
+    resolve: async () => revision("2", "b"),
+    upstream: {},
+    listFiles: async () => [],
+  });
+  const target = { name: "x", kind: "skill", fullPath: "/w/skills/x/SKILL.md", rootFsPath: "/w", targetUri: { fsPath: "/w/skills/x" }, isDirectory: true };
+  const classify = (sources) => createGroupUpdateItem(target, context(sources)).classify();
+  assert.strictEqual((await classify([{ id: "s" }])).state, "changed");
+  assert.strictEqual((await classify([])).state, "removed", "an unregistered source is not updated from");
+}
+
 (async () => {
   await testClassification();
+  await testAdapterWithoutIndexEntry();
   await testGroupRun();
   await testSingleFile();
   console.log("RESULT=PASS");

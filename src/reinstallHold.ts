@@ -36,13 +36,27 @@ async function exists(uri: vscode.Uri): Promise<boolean> {
   }
 }
 
+/** Steps of the shared skill folder contract around restoring or retiring a copy. */
+export interface HoldHooks {
+  /** Throws when the folder may not be written now. */
+  beforeRestore?(target: vscode.Uri): Promise<void>;
+  /** Clears the recovery marker; a failure keeps the copy. */
+  beforeRetire?(): Promise<void>;
+}
+
 /** 別の書き込みや一時的なロックと重なっても戻せるように、少し待ってやり直す。 */
 async function putBack(
   target: vscode.Uri,
   copy: vscode.Uri | undefined,
+  beforeRestore?: HoldHooks["beforeRestore"],
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
+      // Without the copy, deleting the target would lose both.
+      if (copy && !(await exists(copy))) {
+        throw new Error("The held copy is missing");
+      }
+      await beforeRestore?.(target);
       if (await exists(target)) {
         await vscode.workspace.fs.delete(target, {
           recursive: true,
@@ -69,6 +83,7 @@ async function putBack(
 export async function holdInstalledCopy(
   targets: readonly vscode.Uri[],
   holdDirectory: vscode.Uri,
+  hooks: HoldHooks = {},
 ): Promise<HeldCopy> {
   const held: Array<{ target: vscode.Uri; copy?: vscode.Uri }> = [];
   const nested: string[] = [];
@@ -137,8 +152,10 @@ export async function holdInstalledCopy(
     async restore() {
       try {
         for (const { target, copy } of held) {
-          await putBack(target, copy);
+          await putBack(target, copy, hooks.beforeRestore);
         }
+        // Restored first, then the marker, then the record.
+        await hooks.beforeRetire?.();
         await finish();
       } finally {
         release();
@@ -160,6 +177,7 @@ export async function holdInstalledCopy(
             }
           }
         }
+        await hooks.beforeRetire?.();
         await finish();
       } finally {
         release();

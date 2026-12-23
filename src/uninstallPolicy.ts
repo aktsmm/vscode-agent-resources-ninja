@@ -244,6 +244,37 @@ export async function listNestedInstalls(
   return [...found];
 }
 
+/** Every file and its content, so a removal can tell the folder changed since approval. */
+export async function folderContentStamp(folder: vscode.Uri): Promise<string> {
+  const entries: string[] = [];
+  const visit = async (directory: vscode.Uri, prefix: string) => {
+    for (const [name, type] of await vscode.workspace.fs.readDirectory(directory)) {
+      const relativePath = prefix ? `${prefix}/${name}` : name;
+      if (isGeneratedLocalPath(relativePath)) {
+        continue;
+      }
+      if (entries.length > MAX_COMPARED_FILES) {
+        return;
+      }
+      const uri = vscode.Uri.joinPath(directory, name);
+      if (type === vscode.FileType.Directory) {
+        await visit(uri, relativePath);
+      } else if (type === vscode.FileType.File) {
+        entries.push(`${relativePath}\0${gitBlobSha(await vscode.workspace.fs.readFile(uri))}`);
+      } else {
+        // Links are recorded, never followed.
+        entries.push(`${relativePath}\0link`);
+      }
+    }
+  };
+  try {
+    await visit(folder, "");
+  } catch {
+    return "";
+  }
+  return entries.sort().join("\n");
+}
+
 /** 改行コードと BOM だけの違いは編集とみなさない。 */
 function matchesContent(bytes: Uint8Array, sha: string): boolean {
   return (

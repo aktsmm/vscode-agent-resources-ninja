@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Update Failing on a Briefly Locked Folder / 一瞬ロックされたフォルダで更新が失敗** - Moving the old skill folder is retried when antivirus or an indexer holds it for a moment / ウイルス対策や検索インデックスがフォルダを一瞬つかんでいる場合は、旧フォルダの移動をやり直します。
+- **Update Failing on a Briefly Locked Folder / 一瞬ロックされたフォルダで更新が失敗** - Moving the old skill folder is retried when antivirus or an indexer holds it for a moment, and launching VS Code from PowerShell 7 no longer makes the Windows location check time out / ウイルス対策や検索インデックスがフォルダを一瞬つかんでいる場合は、旧フォルダの移動をやり直します。PowerShell 7 から VS Code を起動した場合に、場所の確認が時間切れになる問題も直しました。
+- **Removal and Reset Keep What You Approved / 削除と初期化で承認した内容だけを扱う** - A skill folder is removed only if it still matches what you were asked about, with no unsaved edits, and resetting the cache keeps the folders that hold recovery copies / 確認した内容から変わっていたり未保存の編集があったりするスキルフォルダは削除しません。キャッシュの初期化では、復旧用の控えを残します。
 
 ## [0.2.78] - 2026-12-23
 

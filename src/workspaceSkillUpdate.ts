@@ -62,7 +62,7 @@ const PREPARE_REASONS = new Set([
 ]);
 const APPLY_REASONS = new Set([
   ...PREPARE_REASONS, "dirty-or-unknown-document", "snapshot-changed",
-  "backup-changed-during-switch", "post-switch-verification-failed",
+  "backup-changed-during-switch", "post-switch-verification-failed", "cancelled",
 ]);
 const PREVIEW_REASONS = new Set([
   "invalid-preview-candidate", "update-in-progress", "preview-snapshot-changed",
@@ -171,6 +171,8 @@ export interface WorkspaceSkillApproval {
   overwriteLocalChanges?: boolean;
   /** Keeps the old copy even on a first sync, which otherwise removes it. */
   keepBackup?: boolean;
+  /** Checked synchronously right before the old copy moves; never after. */
+  isCancelled?: () => boolean;
 }
 
 /**
@@ -345,12 +347,16 @@ async function checkLocation(root: string, target: string): Promise<void> {
       `@{drive=[int]$disk.DriveType;shares=$shares} | ConvertTo-Json -Compress -Depth 3`;
     // The first CIM query after a cold start can exceed the limit; one more try is enough, and a
     // second failure stays fail-closed with a reason the user can read instead of a generic one.
+    // Windows PowerShell must not inherit PowerShell 7's module path, which slows it past the limit.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "psmodulepath"),
+    );
     let output: string | undefined;
     for (let attempt = 0; attempt < 2 && output === undefined; attempt++) {
       try {
         output = (await execFileAsync("powershell.exe", [
           "-NoProfile", "-NonInteractive", "-Command", command,
-        ], { timeout: 10000, windowsHide: true })).stdout;
+        ], { timeout: 10000, windowsHide: true, env })).stdout;
       } catch {
         output = undefined;
       }
@@ -1243,6 +1249,7 @@ async function rollbackUpdate(
   identity: RollbackIdentity,
   owned: OwnedTree | undefined,
   checkGuard: () => Promise<void>,
+  swap: SkillFolderSwap,
 ): Promise<void> {
   const parent = path.dirname(state.target);
   const verifyBackup = async (): Promise<void> => {
@@ -1258,6 +1265,8 @@ async function rollbackUpdate(
     await assertIdentity(backupPath, "directory", identity.original);
     await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
+    // Another owner of the lock may be writing now: never delete or restore without it.
+    await swap.assertStillOwned();
   };
   await verifyBackup();
   let targetExists = false;
@@ -1350,6 +1359,8 @@ async function applyLockedSkillUpdate(
       throw new Error("recovery-record-changed");
     }
     await assertIdentity(recoveryRecord.path, "file", recoveryRecord.identity);
+    // The shared marker goes first; if it cannot, the record stays to resolve it.
+    await swap.clearSwap(backupPath);
     // Antivirus or an indexer can hold the file for a moment on Windows; a bounded retry keeps a
     // finished switch from being treated as failed.
     for (let attempt = 0; ; attempt++) {
@@ -1363,7 +1374,6 @@ async function applyLockedSkillUpdate(
       }
     }
     recoveryRecord = undefined;
-    await swap.clearSwap().catch(() => undefined);
   };
   const checkGuard = async (): Promise<void> => {
     if (!dirtyDocumentGuard) { return; }
@@ -1386,7 +1396,6 @@ async function applyLockedSkillUpdate(
       throw new Error("snapshot-changed");
     }
     await assertLargeContentUnchanged(state.target, state.baseline);
-    await checkGuard();
     identity = {
       original: await fileIdentity(state.target, "directory"),
       parent: await fileIdentity(path.dirname(state.target), "directory"),
@@ -1416,6 +1425,15 @@ async function applyLockedSkillUpdate(
     // Antivirus or an indexer can hold the folder for a moment on Windows. A failed rename
     // moves nothing, so a bounded retry is safe.
     for (let attempt = 0; ; attempt++) {
+      // Re-checked after the last await above: saves made meanwhile are not moved away.
+      await swap.assertStillOwned();
+      if (!samePreviewSnapshot(state.baseline, await snapshot(state.target))) {
+        throw new Error("snapshot-changed");
+      }
+      await checkGuard();
+      if (approval.isCancelled?.()) {
+        throw new Error("cancelled");
+      }
       try {
         await fs.rename(state.target, backupPath);
         break;
@@ -1432,6 +1450,7 @@ async function applyLockedSkillUpdate(
     }
     await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
+    await swap.assertStillOwned();
     await fs.mkdir(state.target);
     owned = { root: await fileIdentity(state.target, "directory"), entries: new Map() };
     await copySnapshot(state.stage, state.target, state.staged, owned);
@@ -1457,7 +1476,7 @@ async function applyLockedSkillUpdate(
     if (moved) {
       if (!guardFailed && identity) {
         try {
-          await rollbackUpdate(state, backupPath, identity, owned, checkGuard);
+          await rollbackUpdate(state, backupPath, identity, owned, checkGuard, swap);
           await checkGuard();
           if (!sameSnapshot(state.baseline, await snapshot(state.target), true)) {
             throw new Error("rollback-verification-failed");

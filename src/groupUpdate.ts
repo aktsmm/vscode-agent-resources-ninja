@@ -11,6 +11,7 @@ export interface GroupUpdateItem {
   apply(
     classification: ChangeClassification,
     overwrite: boolean,
+    isCancelled: () => boolean,
   ): Promise<ApplyOutcome>;
   /** Records the version of a copy that already equals upstream. */
   record?(classification: ChangeClassification): Promise<void>;
@@ -43,6 +44,8 @@ export interface GroupUpdateSummary {
   latest: string[];
   keptEdited: string[];
   notCompared: string[];
+  /** Local, built-in, read-only or disabled items: counted only. */
+  notTargeted: string[];
   skipped: Array<{ name: string; reason: string }>;
   failed: Array<{ name: string; reason: string }>;
   backups: string[];
@@ -86,6 +89,7 @@ export async function runGroupUpdate(
     latest: [],
     keptEdited: [],
     notCompared: [],
+    notTargeted: [],
     skipped: [],
     failed: [],
     backups: [],
@@ -137,16 +141,17 @@ export async function runGroupUpdate(
       }
     }
   }
+  summary.notTargeted.push(
+    ...[...of("local"), ...of("excluded")].map(({ item }) => item.name),
+  );
   for (const [state, reason] of [
-    ["local", ja ? "ローカル専用" : "local only"],
-    ["excluded", ja ? "再インストール無効" : "reinstall disabled"],
     ["removed", ja ? "配布元にない" : "no longer upstream"],
     ["broken-record", ja ? "版の記録が壊れている" : "unreadable version record"],
     [
       "converted",
       ja
-        ? "変換して保存するため、行の ↻ で入れ直してください"
-        : "converted at install; reinstall it from its row",
+        ? "変換して保存するため一括更新の対象外です（入れ直すにはアンインストールしてからインストール）"
+        : "converted at install, so not updated here (uninstall, then install it again)",
     ],
   ] as const) {
     summary.skipped.push(...of(state).map(({ item }) => ({ name: item.name, reason })));
@@ -232,7 +237,7 @@ export async function runGroupUpdate(
             break;
           }
           report(`${item.name} (${index + 1}/${plan.length})`);
-          const outcome = await item.apply(result, overwrite).catch(
+          const outcome = await item.apply(result, overwrite, isCancelled).catch(
             (error): ApplyOutcome => ({
               status: "failed",
               reason: error instanceof Error ? error.message : String(error),
@@ -281,8 +286,9 @@ export function describeGroupUpdate(
   };
   add(summary.keptEdited.length, "編集ありで保持", "kept with edits");
   add(summary.notCompared.length, "比較できず保持", "not compared");
-  add(summary.skipped.length, "対象外", "skipped");
+  add(summary.skipped.length, "未更新", "not updated");
   add(summary.failed.length, "失敗", "failed");
+  add(summary.notTargeted.length, "対象外", "local or read-only");
   const details = [...summary.failed, ...summary.skipped]
     .slice(0, 3)
     .map(({ name, reason }) => `${name}: ${reason}`)

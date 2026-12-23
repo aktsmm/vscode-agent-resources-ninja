@@ -193,8 +193,34 @@ export interface SkillFolderSwap {
   assertStillOwned(): Promise<void>;
   /** Records where the old copy goes, before it moves. */
   markSwap(backupPath: string): Promise<void>;
-  /** Removes the record once the swap or rollback is verified. */
-  clearSwap(): Promise<void>;
+  /** Removes our record for that backup; throws when it cannot, so our own record is kept. */
+  clearSwap(backupPath: string): Promise<void>;
+}
+
+/** What the user approved for removal, checked again right before the delete. */
+export interface ApprovedRemoval {
+  /** Re-reads the folder; throws when it no longer matches. */
+  verify(): Promise<void>;
+  /** Synchronous last check (cancel, unsaved editors); throws to keep the folder. */
+  finalCheck(): void;
+}
+
+const approvedRemovals = new Map<string, ApprovedRemoval>();
+
+function removalKey(fsPath: string): string {
+  const resolved = path.resolve(fsPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** Applies to deletes of exactly this folder until released. */
+export function approveRemoval(fsPath: string, approval: ApprovedRemoval): () => void {
+  const key = removalKey(fsPath);
+  approvedRemovals.set(key, approval);
+  return () => {
+    if (approvedRemovals.get(key) === approval) {
+      approvedRemovals.delete(key);
+    }
+  };
 }
 
 type SkillFolderLocker = <T>(
@@ -220,6 +246,23 @@ export function runWithSkillFolderLock<T>(
   task: (swap: SkillFolderSwap) => Promise<T>,
 ): Promise<T> {
   return skillFolderLocker ? skillFolderLocker(fsPath, task) : task(UNSHARED_SWAP);
+}
+
+/**
+ * Deletes under the lock: lease, then the approved content, then the synchronous checks,
+ * with nothing awaited between them and the delete.
+ */
+export function removeUnderSkillFolderLock(
+  fsPath: string,
+  remove: () => PromiseLike<void>,
+): Promise<void> {
+  return runWithSkillFolderLock(fsPath, async (swap) => {
+    const approval = approvedRemovals.get(removalKey(fsPath));
+    await swap.assertStillOwned();
+    await approval?.verify();
+    approval?.finalCheck();
+    await remove();
+  });
 }
 
 const activeSkillPathOperations: { path: string }[] = [];

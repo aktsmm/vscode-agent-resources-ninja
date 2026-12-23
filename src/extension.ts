@@ -250,7 +250,9 @@ import {
   isDeletableWithin,
   isRealPathStrictlyInside,
   isOpenDocumentWithin,
+  approveRemoval,
   isSkillPathBusy,
+  removeUnderSkillFolderLock,
   runWithSkillFolderLock,
   setSkillFolderLocker,
   setSkillInstallGuard,
@@ -376,6 +378,7 @@ import {
   detectLocalEdits,
   getUninstallConfirmationMode,
   getUninstallPrompt,
+  folderContentStamp,
   listNestedInstalls,
   needsUninstallConfirmation,
   type UninstallSafety,
@@ -855,6 +858,68 @@ async function reportUnrestoredCopies(
   }
 }
 
+/** A folder approved for removal is deleted only while it still looks as approved. */
+function approveFolderRemoval(
+  folder: vscode.Uri,
+  approved: string,
+  isCancelled: () => boolean = () => false,
+): () => void {
+  return approveRemoval(folder.fsPath, {
+    verify: async () => {
+      if ((await folderContentStamp(folder)) !== approved) {
+        throw new Error(
+          isJapanese()
+            ? "確認した後に内容が変わったため残しました"
+            : "Kept because it changed after you approved it",
+        );
+      }
+    },
+    finalCheck: () => {
+      if (isCancelled()) {
+        throw new Error(isJapanese() ? "中止したため残しました" : "Kept: cancelled");
+      }
+      if (
+        vscode.workspace.textDocuments.some(
+          (document) =>
+            document.isDirty &&
+            document.uri.scheme === "file" &&
+            isOpenDocumentWithin(folder.fsPath, document.uri.fsPath),
+        )
+      ) {
+        throw new Error(
+          isJapanese() ? "未保存の編集があるため残しました" : "Kept: it has unsaved edits",
+        );
+      }
+    },
+  });
+}
+
+/**
+ * Stamps folders as they are when the user is asked; calling the result approves their
+ * removal, and the returned release ends that approval.
+ */
+async function approveAsShown(
+  folders: readonly vscode.Uri[],
+): Promise<(isCancelled: () => boolean) => () => void> {
+  const stamps: Array<[vscode.Uri, string]> = [];
+  for (const folder of folders) {
+    stamps.push([folder, await folderContentStamp(folder)]);
+  }
+  return (isCancelled) => {
+    const releases = stamps.map(([folder, stamp]) =>
+      approveFolderRemoval(folder, stamp, isCancelled),
+    );
+    return () => releases.forEach((release) => release());
+  };
+}
+
+/** Global storage folders that hold copies the user may still need. */
+const RECOVERY_STORAGE_FOLDERS = new Set([
+  "reinstall-hold",
+  "reinstall-backups",
+  "update-backups",
+]);
+
 /** Copies what a bulk reinstall is about to remove, so a failed download keeps it. */
 async function holdReinstallCopy(
   context: vscode.ExtensionContext,
@@ -863,43 +928,53 @@ async function holdReinstallCopy(
   markFolders: boolean,
   afterRestore?: () => Promise<unknown>,
 ): Promise<HeldCopy> {
-  const held = await holdInstalledCopy(
-    targets,
-    vscode.Uri.joinPath(
-      context.globalStorageUri,
-      "reinstall-hold",
-      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    ),
+  const holdDirectory = vscode.Uri.joinPath(
+    context.globalStorageUri,
+    "reinstall-hold",
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
   );
-  // Marks the folders being replaced, so the sibling extension leaves them alone
+  // Folders being replaced are marked, so the sibling extension leaves them alone
   // and a crash leaves the pointer to the held copy.
-  const marked: string[] = [];
+  const marked = new Set<string>();
   for (const target of markFolders ? targets : []) {
     const isFolder = await vscode.workspace.fs.stat(target).then(
       (stat) => (stat.type & vscode.FileType.Directory) !== 0,
       () => false,
     );
     if (isFolder) {
-      await runWithSkillFolderLock(target.fsPath, (swap) =>
-        swap.markSwap(held.location),
-      );
-      marked.push(target.fsPath);
+      marked.add(target.fsPath);
     }
   }
-  const unmark = async () => {
+  const held = await holdInstalledCopy(targets, holdDirectory, {
+    beforeRestore: async (target) => {
+      if (marked.has(target.fsPath)) {
+        await runWithSkillFolderLock(target.fsPath, (swap) =>
+          swap.assertStillOwned(),
+        );
+      }
+    },
+    beforeRetire: async () => {
+      for (const fsPath of marked) {
+        await runWithSkillFolderLock(fsPath, (swap) =>
+          swap.clearSwap(holdDirectory.fsPath),
+        );
+      }
+    },
+  });
+  try {
     for (const fsPath of marked) {
-      await runWithSkillFolderLock(fsPath, (swap) => swap.clearSwap());
+      await runWithSkillFolderLock(fsPath, (swap) =>
+        swap.markSwap(holdDirectory.fsPath),
+      );
     }
-  };
+  } catch (error) {
+    await held.discard().catch(() => undefined);
+    throw error;
+  }
   return {
     ...held,
-    discard: async () => {
-      await held.discard();
-      await unmark();
-    },
     restore: async () => {
       await held.restore();
-      await unmark();
       await afterRestore?.();
     },
   };
@@ -927,7 +1002,7 @@ async function deleteInstalledResourceByPath(
       `Refused to delete ${targetUri.fsPath} outside ${allowedRootFsPath}`,
     );
   }
-  await runWithSkillFolderLock(targetUri.fsPath, async () =>
+  await removeUnderSkillFolderLock(targetUri.fsPath, () =>
     vscode.workspace.fs.delete(targetUri, {
       recursive: isDirectoryTarget,
       useTrash: true,
@@ -1457,7 +1532,8 @@ export async function activate(
         assertStillOwned: () => lease.assertStillOwned(),
         markSwap: (backupPath) =>
           writeSharedRecoveryMarker(fsPath, backupPath),
-        clearSwap: () => removeSharedRecoveryMarker(fsPath),
+        clearSwap: (backupPath) =>
+          removeSharedRecoveryMarker(fsPath, backupPath),
       }),
     ),
   );
@@ -2615,6 +2691,7 @@ export async function activate(
         let index = await loadSkillIndex(context);
         const options = await createUpstreamOptions();
         const listFiles = createUpstreamFileLister();
+        const approvals: Array<Awaited<ReturnType<typeof approveAsShown>>> = [];
         const isRemote = (item: T): boolean => {
           const meta = request.meta(item);
           return (
@@ -2709,11 +2786,22 @@ export async function activate(
                 ? `ローカルの編集を確認中 (${position + 1}/${total})`
                 : `Checking local edits (${position + 1}/${total})`,
             });
-            return checkInstalledEdits(
-              await request.installedPath(item),
+            const installedPath = await request.installedPath(item);
+            const result = await checkInstalledEdits(
+              installedPath,
               request.kind(item),
               listFiles,
             );
+            // The folder as checked is what may be removed.
+            const kind = request.kind(item);
+            const folder =
+              installedPath && kind
+                ? getInstalledResourceTargets(kind, installedPath)
+                : undefined;
+            if (folder?.isDirectoryTarget) {
+              approvals.push(await approveAsShown([folder.targetUri]));
+            }
+            return result;
           },
           confirmEdited: async (entries) =>
             request.interactive
@@ -2740,6 +2828,9 @@ export async function activate(
         if (plan.status === "cancelled") {
           return undefined;
         }
+        const releases = approvals.map((approve) =>
+          approve(() => token.isCancellationRequested),
+        );
         const run = await runBulkItems(plan.targets, {
           isCancelled: () => token.isCancellationRequested,
           isQuotaLow: () => !!getLowGitHubQuota(),
@@ -2762,7 +2853,7 @@ export async function activate(
                 ),
           isRateLimited: (record) =>
             record.result.failureKind === "rate-limit",
-        });
+        }).finally(() => releases.forEach((release) => release()));
         return {
           run,
           targets: plan.targets,
@@ -4759,6 +4850,12 @@ export async function activate(
         return;
       }
 
+      const approve = await approveAsShown(
+        resources
+          .map((resource) => getInstalledResourceTargets(resource.kind, resource.fullPath))
+          .filter((target) => target.isDirectoryTarget)
+          .map((target) => target.targetUri),
+      );
       const moveToTrash = isJapanese() ? "ごみ箱へ移動" : "Move to Trash";
       const confirm = await vscode.window.showWarningMessage(
         isJapanese()
@@ -4786,6 +4883,7 @@ export async function activate(
           cancellable: true,
         },
         async (progress, token) => {
+          const releaseApprovals = approve(() => token.isCancellationRequested);
           for (const resource of resources) {
             if (token.isCancellationRequested) {
               cancelled = true;
@@ -4815,6 +4913,7 @@ export async function activate(
             }
             completed++;
           }
+          releaseApprovals();
         },
       );
 
@@ -8870,7 +8969,7 @@ export async function activate(
             ? await updateHookConfigForUninstall(wsFolder.uri, resourceUri)
             : undefined;
         try {
-          await runWithSkillFolderLock(targetUri.fsPath, async () =>
+          await removeUnderSkillFolderLock(targetUri.fsPath, () =>
             vscode.workspace.fs.delete(targetUri, {
               recursive: target.isDirectory,
               useTrash: !permanently,
@@ -9181,6 +9280,16 @@ export async function activate(
     if (checkCancelled) {
       return;
     }
+    // What is removed must still be what was checked and confirmed.
+    const stamps = new Map<string, string>();
+    for (const entry of checked) {
+      if (entry.candidate.isDirectory) {
+        stamps.set(
+          entry.candidate.targetFsPath,
+          await folderContentStamp(vscode.Uri.file(entry.candidate.targetFsPath)),
+        );
+      }
+    }
 
     let chosen = checked;
     if (
@@ -9237,7 +9346,18 @@ export async function activate(
             increment: 100 / chosen.length,
           });
           try {
-            const report = await entry.candidate.remove(!trashAvailable);
+            const stamp = stamps.get(entry.candidate.targetFsPath);
+            const release =
+              stamp === undefined
+                ? undefined
+                : approveFolderRemoval(
+                    vscode.Uri.file(entry.candidate.targetFsPath),
+                    stamp,
+                    () => token.isCancellationRequested,
+                  );
+            const report = await entry.candidate
+              .remove(!trashAvailable)
+              .finally(() => release?.());
             notes.push(...report.notes);
             if (entry.plan && report.removedMergedMcp) {
               entry.plan.options = {
@@ -10837,6 +10957,9 @@ export async function activate(
         label,
         ja,
       );
+      for (const { name, reason } of [...summary.failed, ...summary.skipped]) {
+        logger.info(`[Resource Ninja] Not updated: ${name}: ${reason}`);
+      }
       if (summary.updated.length === 0 && summary.latest.length === 0) {
         return;
       }
@@ -11125,6 +11248,12 @@ export async function activate(
         return;
       }
 
+      const approve = await approveAsShown(
+        await Promise.all(
+          installed.map((name) => resolveSkillUninstallUri(name, wsFolder.uri)),
+        ),
+      );
+
       // 2段階確認
       const confirm1 = await vscode.window.showWarningMessage(
         isJapanese()
@@ -11163,6 +11292,7 @@ export async function activate(
           cancellable: true,
         },
         async (progress, token) => {
+          const releaseApprovals = approve(() => token.isCancellationRequested);
           for (const skillName of installed) {
             if (token.isCancellationRequested) {
               cancelled = true;
@@ -11181,6 +11311,7 @@ export async function activate(
             }
             completed++;
           }
+          releaseApprovals();
         },
       );
 
@@ -13952,11 +14083,18 @@ ${fileUri.fsPath}`,
         selected.value === "settings" ||
         selected.value === "all"
       ) {
-        const globalStoragePath = context.globalStorageUri.fsPath;
         try {
-          await vscode.workspace.fs.delete(vscode.Uri.file(globalStoragePath), {
-            recursive: true,
-          });
+          // Recovery copies (and the markers pointing at them) survive a reset.
+          for (const [name] of await vscode.workspace.fs.readDirectory(
+            context.globalStorageUri,
+          )) {
+            if (!RECOVERY_STORAGE_FOLDERS.has(name)) {
+              await vscode.workspace.fs.delete(
+                vscode.Uri.joinPath(context.globalStorageUri, name),
+                { recursive: true },
+              );
+            }
+          }
         } catch {
           // フォルダが存在しない場合は無視
         }

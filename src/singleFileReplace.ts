@@ -111,6 +111,7 @@ async function restore(snapshot: SingleFileSnapshot): Promise<boolean> {
 export type SingleFileUpdateResult =
   | { status: "updated"; backup?: string }
   | { status: "changed" }
+  | { status: "blocked" }
   | { status: "linked" }
   | { status: "restored" }
   | { status: "restore-failed"; backup: string };
@@ -159,15 +160,24 @@ async function hasLinkedFolder(root: string, directory: string): Promise<boolean
 }
 
 /** Writes beside the target and renames over it, so a reader never sees a partial file. */
-async function writeAtomically(target: string, bytes: Uint8Array, before: () => Promise<boolean>): Promise<boolean> {
+async function writeAtomically(
+  target: string,
+  bytes: Uint8Array,
+  unchanged: () => Promise<boolean>,
+  blocked: () => boolean,
+): Promise<"written" | "changed" | "blocked"> {
   const temporary = `${target}.rn-update-${randomUUID()}.tmp`;
   try {
     await fs.writeFile(temporary, bytes, { flag: "wx" });
-    if (!(await before())) {
-      return false;
+    if (!(await unchanged())) {
+      return "changed";
+    }
+    // Synchronous, so nothing runs between this check and the rename.
+    if (blocked()) {
+      return "blocked";
     }
     await fs.rename(temporary, target);
-    return true;
+    return "written";
   } finally {
     await fs.rm(temporary, { force: true }).catch(() => undefined);
   }
@@ -183,7 +193,13 @@ async function writeAtomically(target: string, bytes: Uint8Array, before: () => 
 export async function updateSingleFile(
   snapshot: SingleFileSnapshot,
   update: { bytes: Uint8Array; metadataBytes: Uint8Array },
-  options: { root: string; backupRoot: string; keepRoot?: string },
+  options: {
+    root: string;
+    backupRoot: string;
+    keepRoot?: string;
+    /** Cancel or unsaved edits; checked synchronously right before the write. */
+    blocked?: () => boolean;
+  },
 ): Promise<SingleFileUpdateResult> {
   if (await hasLinkedFolder(options.root, path.dirname(snapshot.target))) {
     return { status: "linked" };
@@ -210,9 +226,15 @@ export async function updateSingleFile(
     }
   };
   try {
-    if (!(await writeAtomically(snapshot.target, update.bytes, () => isUnchanged(snapshot)))) {
+    const written = await writeAtomically(
+      snapshot.target,
+      update.bytes,
+      () => isUnchanged(snapshot),
+      options.blocked ?? (() => false),
+    );
+    if (written !== "written") {
       await discard();
-      return { status: "changed" };
+      return { status: written };
     }
     await fs.writeFile(snapshot.metadata, update.metadataBytes);
     if (

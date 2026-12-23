@@ -157,7 +157,9 @@ export function createGroupUpdateItem(
       installedAt: meta.installedAt,
       sourceRevision: meta.sourceRevision,
     };
-    const location = indexed
+    // A recorded copy can be checked without its index entry (a stale index), but not from a
+    // source that is no longer registered.
+    const location = context.index.sources.some((entry) => entry.id === source)
       ? await locateInstalledResource(context.index, upstreamMeta, context.upstream)
       : undefined;
     return classifyForUpdate({
@@ -193,6 +195,7 @@ export function createGroupUpdateItem(
   const applyFolder = async (
     classification: ChangeClassification,
     overwrite: boolean,
+    isCancelled: () => boolean,
   ): Promise<ApplyOutcome> => {
     const context = await loadContext();
     const folder = targetUri!;
@@ -235,6 +238,7 @@ export function createGroupUpdateItem(
         overwriteLocalChanges: overwrite,
         // The dialog promised a backup, also for a copy without a version record.
         keepBackup: overwrite,
+        isCancelled,
       },
       context.guard,
     );
@@ -256,6 +260,7 @@ export function createGroupUpdateItem(
   const applyFile = async (
     classification: ChangeClassification,
     overwrite: boolean,
+    isCancelled: () => boolean,
   ): Promise<ApplyOutcome> => {
     const context = await loadContext();
     const current = classification.current;
@@ -300,6 +305,7 @@ export function createGroupUpdateItem(
         root: input.rootFsPath,
         backupRoot: context.backups.pending,
         keepRoot: overwrite ? context.backups.kept : undefined,
+        blocked: () => isCancelled() || hasUnsaved(file),
       },
     );
     switch (result.status) {
@@ -309,6 +315,13 @@ export function createGroupUpdateItem(
         return { status: "skipped", reason: blockedReasonText("linked-or-invalid-directory") };
       case "changed":
         return { status: "skipped", reason: isJapanese() ? "確認後に変わりました" : "it changed after the check" };
+      case "blocked":
+        return {
+          status: "skipped",
+          reason: isCancelled()
+            ? isJapanese() ? "中止" : "cancelled"
+            : blockedReasonText("dirty-or-unknown-document"),
+        };
       case "restored":
         return { status: "failed", reason: isJapanese() ? "元に戻しました" : "the original was restored" };
       default:
@@ -322,10 +335,10 @@ export function createGroupUpdateItem(
   return {
     name,
     classify,
-    apply: (classification, overwrite) =>
+    apply: (classification, overwrite, isCancelled) =>
       isDirectory
-        ? applyFolder(classification, overwrite)
-        : applyFile(classification, overwrite),
+        ? applyFolder(classification, overwrite, isCancelled)
+        : applyFile(classification, overwrite, isCancelled),
     record: async (classification) => {
       if (!meta || !classification.current || !fullPath) {
         return;

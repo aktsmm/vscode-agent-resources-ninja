@@ -125,16 +125,21 @@ async function main() {
     fs.mkdirSync(backup);
     await writeSharedRecoveryMarker(a, backup);
     await expectRejects(withSkillFolderLock(skills, async () => {}), "SkillRecoveryPendingError");
-    await removeSharedRecoveryMarker(a);
+    await removeSharedRecoveryMarker(a, path.join(root, "other-backup"));
+    await expectRejects(withSkillFolderLock(a, async () => {}), "SkillRecoveryPendingError");
+    await removeSharedRecoveryMarker(a, backup);
     await withSkillFolderLock(a, async () => {});
     fs.mkdirSync(markers, { recursive: true });
+    fs.writeFileSync(path.join(markers, `${key}.json`), "{broken");
+    await assert.rejects(removeSharedRecoveryMarker(a, backup), /Unreadable/);
+    fs.rmSync(path.join(markers, `${key}.json`));
     const sibling = {
       version: 1, id: "x", extensionId: "yamapan.agent-skill-ninja", pid: 999999,
       startedAt: new Date().toISOString(), targetPath: canonical, backupPath: backup,
     };
     fs.writeFileSync(path.join(markers, `${key}.json`), JSON.stringify(sibling));
     await assert.rejects(withSkillFolderLock(a, async () => {}), /yamapan\.agent-skill-ninja/);
-    await removeSharedRecoveryMarker(a);
+    await removeSharedRecoveryMarker(a, backup);
     assert.ok(fs.existsSync(path.join(markers, `${key}.json`)), "only our own marker is removed");
     fs.rmSync(backup, { recursive: true });
     await withSkillFolderLock(a, async () => {});
@@ -150,11 +155,29 @@ async function main() {
     await new Promise((resolve) => holder.once("exit", resolve));
     await withSkillFolderLock(a, async () => {});
 
+    await checkApprovedRemoval(a);
     checkSiblingInterop(shared, a, key);
     console.log("RESULT=PASS");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+/** A delete runs only when the lease holds, the content is as approved and nothing is unsaved. */
+async function checkApprovedRemoval(target) {
+  const pathSafety = requireTypeScriptModule(path.join(srcDir, "pathSafety.ts"));
+  let removed = 0;
+  const remove = async () => { removed++; };
+  for (const approval of [
+    { verify: async () => { throw new Error("changed"); }, finalCheck: () => {} },
+    { verify: async () => {}, finalCheck: () => { throw new Error("unsaved"); } },
+  ]) {
+    const release = pathSafety.approveRemoval(target, approval);
+    await assert.rejects(pathSafety.removeUnderSkillFolderLock(target, remove));
+    release();
+  }
+  await pathSafety.removeUnderSkillFolderLock(target, remove);
+  assert.strictEqual(removed, 1);
 }
 
 /** The sibling's compiled lock module must see ours, and we must see its lock and marker. */
@@ -226,7 +249,7 @@ async function interop(shared, target, key) {
     sibling.withSkillFolderLock(target, async () => {}),
     /yamapan\.agent-resources-ninja/,
   );
-  await ours.removeSharedRecoveryMarker(target);
+  await ours.removeSharedRecoveryMarker(target, backup);
   console.log("interop ok");
 }
 

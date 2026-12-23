@@ -79,6 +79,7 @@ import {
   isSafePathSegment,
   isSkillInstallBlocked,
   isSkillPathBusy,
+  removeUnderSkillFolderLock,
   runWithSkillFolderLock,
 } from "./pathSafety";
 import {
@@ -2763,7 +2764,7 @@ export async function uninstallSkill(
         `Refused to delete ${skillPath.fsPath} outside ${skillsRootUri.fsPath}`,
       );
     }
-    await runWithSkillFolderLock(skillPath.fsPath, async () =>
+    await removeUnderSkillFolderLock(skillPath.fsPath, () =>
       vscode.workspace.fs.delete(skillPath, {
         recursive: true,
         useTrash: !options.permanently,
@@ -2922,7 +2923,7 @@ export async function uninstallSkillByPath(
         `Refused to delete ${skillPath.fsPath} outside ${deleteRootUri.fsPath}`,
       );
     }
-    await runWithSkillFolderLock(skillPath.fsPath, async () =>
+    await removeUnderSkillFolderLock(skillPath.fsPath, () =>
       vscode.workspace.fs.delete(skillPath, {
         recursive: true,
         useTrash: !options.permanently,
