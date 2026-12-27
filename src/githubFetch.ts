@@ -1,12 +1,14 @@
 import { resolveGitHubTokenAfterFailure } from "./githubAuth";
 import {
   getGitHubBlocklistOwner,
+  getGitHubCredentialBlockCause,
   getGitHubCredentialBlocklistEpoch,
   GITHUB_CREDENTIAL_BLOCK_TTL_MS,
   isGitHubCredentialBlocked,
   markGitHubCredentialBlocked,
 } from "./githubCredentialBlocklist";
 import {
+  annotateGitHubRequestAuth,
   annotateGitHubRootCause,
   classifyGitHubFailure,
   classifyGitHubResponse,
@@ -515,7 +517,20 @@ export async function fetchGitHubWithOptionalAuthRetry(
       if (kind !== "sso-required" && kind !== "classic-pat-forbidden") {
         return;
       }
-      if (markGitHubCredentialBlocked(targetUrl, token, blocklistEpoch)) {
+      const cause: GitHubRootCause = {
+        kind,
+        owner: getGitHubBlocklistOwner(targetUrl),
+        ssoAuthorizationUrl: extractSsoAuthorizationUrl(candidate.headers),
+      };
+      if (
+        markGitHubCredentialBlocked(
+          targetUrl,
+          token,
+          blocklistEpoch,
+          Date.now(),
+          cause,
+        )
+      ) {
         logger.info(
           `[Resource Ninja] GitHub rejected the active credential for ${getGitHubBlocklistOwner(targetUrl)} (${kind}); it is suppressed for that owner for ${Math.round(GITHUB_CREDENTIAL_BLOCK_TTL_MS / 60000)} minutes, or until the next index update, install, preview, GitHub search, credential reset, or SSO authorization`,
         );
@@ -524,10 +539,7 @@ export async function fetchGitHubWithOptionalAuthRetry(
         !rootCause ||
         rankGitHubFailureKind(kind) < rankGitHubFailureKind(rootCause.kind)
       ) {
-        rootCause = {
-          kind,
-          ssoAuthorizationUrl: extractSsoAuthorizationUrl(candidate.headers),
-        };
+        rootCause = cause;
       }
     };
 
@@ -589,11 +601,13 @@ export async function fetchGitHubWithOptionalAuthRetry(
     }
 
     // Gate on the headers actually sent so the escalated request is covered too.
+    let sentAuthorization = Boolean(requestHeaders.Authorization);
     if (
       requestHeaders.Authorization &&
       (response.status === 401 || response.status === 403)
     ) {
       await recordCredentialFailure(requestUrl, activeToken, response);
+      const authenticatedResponse = response;
       response = await retryGitHubRequestAnonymously(response, true, () =>
         send(
           requestUrl,
@@ -607,6 +621,9 @@ export async function fetchGitHubWithOptionalAuthRetry(
           ),
         ),
       );
+      if (response !== authenticatedResponse) {
+        sentAuthorization = false;
+      }
     }
 
     const triedTokens = new Set<string>();
@@ -646,19 +663,32 @@ export async function fetchGitHubWithOptionalAuthRetry(
       logger.info(
         `[Resource Ninja] GitHub returned ${response.status} for ${describeGitHubRequest(requestUrl)}; retrying with the next credential source: ${fallback.source}`,
       );
-      response = await send(
-        requestUrl,
-        buildRequestHeaders(
-          createGitHubHeaders(requestUrl, requestAccept, fallback.token),
-          options.extraHeaders,
-          false,
-        ),
+      const fallbackHeaders = buildRequestHeaders(
+        createGitHubHeaders(requestUrl, requestAccept, fallback.token),
+        options.extraHeaders,
+        false,
       );
+      sentAuthorization = Boolean(fallbackHeaders.Authorization);
+      response = await send(requestUrl, fallbackHeaders);
       await recordCredentialFailure(requestUrl, fallback.token, response);
     }
 
-    // Annotate only 401/403 so a 404 keeps the meaning branch fallback relies on.
-    if (rootCause && (response.status === 401 || response.status === 403)) {
+    annotateGitHubRequestAuth(response, sentAuthorization);
+    const rateLimited =
+      !response.ok &&
+      (response.status === 403 || response.status === 429) &&
+      (await classifyGitHubResponse(response)) === "rate-limit";
+    // A later request for a refused owner goes out without the credential, so its
+    // anonymous rate limit has to name the refusal recorded for that owner.
+    if (!rootCause && rateLimited && !sentAuthorization) {
+      rootCause = getGitHubCredentialBlockCause(requestUrl, options.token);
+    }
+
+    // Annotate only 401/403/429 so a 404 keeps the meaning branch fallback relies on.
+    if (
+      rootCause &&
+      (response.status === 401 || response.status === 403 || rateLimited)
+    ) {
       annotateGitHubRootCause(response, rootCause);
     }
 

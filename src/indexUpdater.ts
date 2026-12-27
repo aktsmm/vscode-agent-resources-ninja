@@ -85,6 +85,7 @@ import {
 } from "./githubFetch";
 import {
   createGitHubResponseError,
+  formatGitHubFailureLogLine,
   getGitHubEffectiveFailureKind,
   GitHubResponseError,
   isGitHubResponseError,
@@ -534,11 +535,18 @@ async function githubFetch(
 function createPrivateRepositoryAccessError(
   owner: string,
   repo: string,
+  response: Response,
 ): GitHubResponseError {
+  const observed = createGitHubResponseError(response, "", "");
   return new GitHubResponseError(
     "auth-required",
     404,
     messages.privateRepositoryAccessFailed(owner, repo),
+    undefined,
+    {
+      authenticated: observed.authenticated,
+      rateLimit: observed.rateLimit,
+    },
   );
 }
 
@@ -564,6 +572,17 @@ async function fetchGitHubRepositoryMetadata(
       token,
     );
     if (!response.ok) {
+      const bodyText = await response
+        .clone()
+        .text()
+        .catch(() => "");
+      // The scan continues without the metadata, so only this line records why.
+      logger.warn(
+        `${formatGitHubFailureLogLine(
+          `${owner}/${repoName}`,
+          createGitHubResponseError(response, bodyText, ""),
+        )} step=repository-metadata`,
+      );
       return undefined;
     }
 
@@ -862,24 +881,11 @@ export async function scanRepositoryForSkills(
           ),
         );
       }
-      if (!token) {
-        throw createPrivateRepositoryAccessError(owner, repoName);
-      }
-      throw new GitHubResponseError(
-        "auth-required",
-        404,
-        messages.repositoryOrBranchAccessFailed(owner, repoName, branch),
-      );
+      // Missing repository, missing branch, or no access: GitHub answers the same 404.
+      throw createPrivateRepositoryAccessError(owner, repoName, fallbackResponse);
     }
-    if (response.status === 401 || (response.status === 404 && !token)) {
-      throw createPrivateRepositoryAccessError(owner, repoName);
-    }
-    if (response.status === 404 && token) {
-      throw new GitHubResponseError(
-        "auth-required",
-        404,
-        messages.repositoryOrBranchAccessFailed(owner, repoName, branch),
-      );
+    if (response.status === 401 || response.status === 404) {
+      throw createPrivateRepositoryAccessError(owner, repoName, response);
     }
     const bodyText = await response
       .clone()
@@ -2313,7 +2319,10 @@ export async function updateIndexFromSourcesWithResult(
       scannedSourceIds.push(source.id);
       succeeded.push(source);
     } catch (error) {
-      logger.warn(`Failed to update source ${source.id}:`, error);
+      logger.warn(
+        formatGitHubFailureLogLine(source.id, error),
+        ...(isGitHubResponseError(error) ? [] : [error]),
+      );
       failures.push({ entry: source, error });
       preserveExistingSource(source);
       if (isGitHubResponseError(error) && error.kind === "rate-limit") {
@@ -2593,7 +2602,15 @@ export async function addSource(
     knownSource?.branch,
     knownSource,
     { allowRepositoryChange: options?.allowRepositoryChange },
-  );
+  ).catch((error) => {
+    logger.warn(
+      formatGitHubFailureLogLine(
+        knownSource?.id ?? repoUrl.replace(/^https?:\/\/github\.com\//i, ""),
+        error,
+      ),
+    );
+    throw error;
+  });
   if (!result) {
     throw new Error("No resources found in repository");
   }

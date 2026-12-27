@@ -183,3 +183,18 @@ export function planRateLimitResumeArming(
 
   return { action: "arm", delayMs, waitingOnForeignClaim };
 }
+
+/**
+ * Sources a resume will actually retry. An exhausted or missing record retries
+ * nothing, so its sources must stay visible to the stale check.
+ */
+export function getSourceIdsAwaitingResume(
+  record: (RateLimitResumeArmingInput & { sourceIds: string[] }) | undefined,
+  options: { sessionId: string; claimStaleMs: number; nowMs?: number },
+): ReadonlySet<string> {
+  return new Set(
+    record && planRateLimitResumeArming(record, options).action === "arm"
+      ? record.sourceIds
+      : [],
+  );
+}

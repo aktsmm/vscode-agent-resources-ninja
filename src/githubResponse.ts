@@ -8,9 +8,18 @@ export type GitHubFailureKind =
   | "not-found"
   | "other";
 
+export interface GitHubRateLimitHeaders {
+  remaining?: string;
+  limit?: string;
+  reset?: string;
+}
+
 export interface GitHubResponseErrorDetails {
   /** The failure that started the credential walk, when the surfaced one hides it. */
   rootCauseKind?: GitHubFailureKind;
+  rootCauseOwner?: string;
+  authenticated?: boolean;
+  rateLimit?: GitHubRateLimitHeaders;
   ssoAuthorizationUrl?: string;
   /** Earliest instant a retry is allowed, per GitHub's documented rate-limit ladder. */
   retryNotBefore?: string;
@@ -19,6 +28,11 @@ export interface GitHubResponseErrorDetails {
 export class GitHubResponseError extends Error {
   public readonly rootCauseKind?: GitHubFailureKind;
   public readonly retryNotBefore?: string;
+  /** Owner whose SSO or token policy refused the credential. */
+  public readonly rootCauseOwner?: string;
+  /** Whether the failing request carried a credential; undefined when unknown. */
+  public readonly authenticated?: boolean;
+  public readonly rateLimit?: GitHubRateLimitHeaders;
   declare readonly ssoAuthorizationUrl?: string;
 
   constructor(
@@ -31,6 +45,9 @@ export class GitHubResponseError extends Error {
     super(message);
     this.name = "GitHubResponseError";
     this.rootCauseKind = details?.rootCauseKind;
+    this.rootCauseOwner = details?.rootCauseOwner;
+    this.authenticated = details?.authenticated;
+    this.rateLimit = details?.rateLimit;
     this.retryNotBefore = details?.retryNotBefore;
     // Non-enumerable so serializing this error cannot leak the pending SSO authorization.
     Object.defineProperty(this, "ssoAuthorizationUrl", {
@@ -98,7 +115,21 @@ export function rankGitHubFailureKind(kind: GitHubFailureKind): number {
 
 export interface GitHubRootCause {
   kind: GitHubFailureKind;
+  owner?: string;
   ssoAuthorizationUrl?: string;
+}
+
+const gitHubRequestAuth = new WeakMap<object, boolean>();
+
+export function annotateGitHubRequestAuth(
+  response: object,
+  authenticated: boolean,
+): void {
+  try {
+    gitHubRequestAuth.set(response, authenticated);
+  } catch {
+    // Diagnostics must never break a request.
+  }
 }
 
 // A WeakMap keeps frozen test doubles assignable and leaves the response shape untouched.
@@ -192,7 +223,7 @@ export async function classifyGitHubResponse(
   return classifyGitHubFailure(response, bodyText);
 }
 
-const SSO_AUTHORIZATION_PATH_PATTERN = /^\/orgs\/[^/]+\/sso$/;
+const SSO_AUTHORIZATION_PATH_PATTERN = /^\/(?:orgs|enterprises)\/[^/]+\/sso$/;
 
 /** A URL from a response header must not carry whitespace or control characters. */
 function hasUnsafeUrlCharacters(value: string): boolean {
@@ -339,6 +370,10 @@ export function createGitHubResponseError(
                 : `GitHub API request failed (${response.status})`;
 
   const rootCause = getGitHubRootCause(response);
+  const header = (name: string): string | undefined => {
+    const value = response.headers.get(name);
+    return value && /^\d{1,12}$/.test(value) ? value : undefined;
+  };
   return new GitHubResponseError(
     kind,
     response.status,
@@ -346,6 +381,13 @@ export function createGitHubResponseError(
     resetAt,
     {
       rootCauseKind: rootCause?.kind,
+      rootCauseOwner: rootCause?.owner,
+      authenticated: gitHubRequestAuth.get(response),
+      rateLimit: {
+        remaining: header("x-ratelimit-remaining"),
+        limit: header("x-ratelimit-limit"),
+        reset: header("x-ratelimit-reset"),
+      },
       retryNotBefore:
         kind === "rate-limit" ? getGitHubRetryNotBefore(response) : undefined,
       ssoAuthorizationUrl:
@@ -353,6 +395,73 @@ export function createGitHubResponseError(
         extractSsoAuthorizationUrl(response.headers),
     },
   );
+}
+
+/** The case where SSO pushed a request onto the small anonymous quota. */
+export function isGitHubSsoRateLimit(
+  error: unknown,
+): error is GitHubResponseError {
+  return (
+    isGitHubResponseError(error) &&
+    error.kind === "rate-limit" &&
+    error.rootCauseKind === "sso-required" &&
+    error.authenticated === false
+  );
+}
+
+/**
+ * One diagnostic line per failed source. Only fixed fields go in: never a
+ * message, a URL, a token, or the SSO authorization request.
+ */
+export function formatGitHubFailureLogLine(
+  source: string,
+  error: unknown,
+): string {
+  const prefix = `[Source Index] [FAILED] source=${source}`;
+  if (!isGitHubResponseError(error)) {
+    return `${prefix} status=- kind=other auth=-`;
+  }
+  const auth =
+    error.authenticated === undefined
+      ? "unknown"
+      : error.authenticated
+        ? "authenticated"
+        : "anonymous";
+  const rate = error.rateLimit;
+  return [
+    prefix,
+    `status=${error.status}`,
+    `kind=${error.kind}`,
+    ...(error.rootCauseKind ? [`cause=${error.rootCauseKind}`] : []),
+    `auth=${auth}`,
+    `remaining=${rate?.remaining ?? "-"}`,
+    `limit=${rate?.limit ?? "-"}`,
+    `reset=${rate?.reset ? new Date(Number(rate.reset) * 1000).toISOString() : (error.resetAt ?? "-")}`,
+  ].join(" ");
+}
+
+/**
+ * Groups repeats of one problem, so an automatic notice runs once a day per cause.
+ * Account-wide causes group across sources; anything else stays per source.
+ */
+export function getGitHubFailureCauseKey(
+  error: unknown,
+  source: string,
+): string {
+  if (!isGitHubResponseError(error)) {
+    const kind = (error as { kind?: unknown } | null)?.kind;
+    const name = error instanceof Error ? error.name : "";
+    return `other:${source}:${typeof kind === "string" ? kind : name}`;
+  }
+  const accountWide =
+    error.kind === "rate-limit" ||
+    error.kind === "server-error" ||
+    error.kind === "transport";
+  return [
+    error.kind,
+    error.rootCauseKind ?? "",
+    error.rootCauseOwner ?? (accountWide ? "" : source),
+  ].join(":");
 }
 
 export async function retryGitHubRequestAnonymously(

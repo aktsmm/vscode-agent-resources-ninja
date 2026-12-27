@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.83] - 2026-12-27
+
+### Fixed
+
+- **A Rate Limit Caused by SSO Now Says So / SSO が原因の rate limit は原因を表示** - When GitHub rejects your login for organization SSO and the anonymous 60/hour limit then runs out, the notice says the repository was not judged deleted and offers **Authorize SSO**, **Retry now** and **Show details**. A retry time is shown only when one is armed / organization の SSO でログインが拒否され、認証なしの上限（60 回/時）も使い切ったときは、リポジトリが削除されたとは判定していないことを伝え、**SSO を認可** / **今すぐ再試行** / **詳細を表示** を出します。再試行時刻は予約できたときだけ示します。
+- **Authorize SSO Works for Enterprise Organizations / Enterprise の SSO 認可ボタンが出るように** - GitHub's `/enterprises/…/sso` authorization link (used by MicrosoftDocs and microsoft) was ignored, so the authorize button never appeared / MicrosoftDocs や microsoft が返す `/enterprises/…/sso` の認可リンクを捨てていたため、認可ボタンが出ませんでした。
+- **Clearer Not-Found Message / 404 の文言** - "{owner}/{repo} was not found or you don't have access." / 「{owner}/{repo} が見つからないか、アクセス権がありません。」
+- **Failed Automatic Resumes Are Reported / 自動再開の失敗を通知** - Sources an armed resume will retry are no longer listed as stale, automatic notices repeat at most once a day per cause, and one `[FAILED]` line per source records status, cause, authentication and quota without secrets / 再開を予約した source は「古い」確認に出さず、自動の通知は原因ごとに 1 日 1 回までです。失敗は source ごとに 1 行、status・原因・認証の有無・残り回数を秘密情報なしで記録します。
+
 ## [0.2.82] - 2026-12-27
 
 ### Fixed

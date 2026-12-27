@@ -249,6 +249,29 @@ export function getMutedSourceIds(
   return ids;
 }
 
+export const AUTO_FAILURE_NOTICE_KEY = "resourceNinja.autoFailureNotices";
+
+/** Automatic runs repeat on their own, so each cause is shown once a day. */
+export function takeDailyNotice(
+  stored: unknown,
+  cause: string,
+  today: string,
+): { state: Record<string, string>; show: boolean } {
+  const state: Record<string, string> = {};
+  if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+    for (const [key, date] of Object.entries(
+      stored as Record<string, unknown>,
+    )) {
+      if (date === today) {
+        state[key] = today;
+      }
+    }
+  }
+  const show = state[cause] !== today;
+  state[cause] = today;
+  return { state, show };
+}
+
 export function clearFailure(
   state: SourceFailureState,
   sourceId: string,

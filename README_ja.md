@@ -609,10 +609,11 @@ workspace skill を主 Workspace Skill Directory 以外に置く場合は、`add
 - **リポジトリ同一性** - source は index した GitHub repository id を覚えています。後からその URL が別 repository に解決された場合は更新を拒否するため、削除や rename で空いた名前が第三者に再登録されて同じ source として配信されることがありません。同じ source を再追加すると **別リポジトリへの差し替えを承認** を選べます。repository の rename では id が変わらないため、rename は自動で追従し URL も更新されます。
 - **起動時の上限** - 起動時の更新は 1 回あたり最大 5 source までとし、開始位置をローテーションします。GitHub の quota を一度に使い切らず、失敗し続ける source が後続を止めることもありません。繰り越した source は Output Channel に出力され、次回以降の起動で処理されます。
 - **レート制限バックオフ** - `429` / `502` / `503` / `504` は上限付きのバックオフで再試行します。`Retry-After` と rate limit の reset を尊重し、20 秒を超える待機は諦めます。待機、次の認証ソースへの切り替え、再試行の打ち切りはいずれも Output Channel に記録されます。記録するのは host と path だけで、トークンや query string は出力しません。
-- **自動再開** - rate limit で更新が止まった場合、制限に当たった source と未試行の source を記録し、制限解除後に自動で再試行します。期限は `Retry-After`、`x-ratelimit-reset`、1 分の最小待機の順で決まり、それより前には再試行しません。実行中はステータスバーに進捗を表示し、結果は成否どちらも通知します。再開が再び制限された場合は連鎖せずに停止します。
+- **自動再開** - rate limit で更新が止まった場合、制限に当たった source と未試行の source を記録し、制限解除後に自動で再試行します。期限は `Retry-After`、`x-ratelimit-reset`、1 分の最小待機の順で決まり、それより前には再試行しません。実行中はステータスバーに進捗を表示し、結果は成否どちらも通知します。再開が再び制限された場合は連鎖せずに停止します。再開を予約している間は、その source を「古い」確認から外します。自動で出る失敗の通知は原因ごとに 1 日 1 回までで、自分で実行した操作は毎回通知します。
+- **organization の SSO が原因で制限に達した場合** - SSO で認証が拒否され、認証なしの上限（60 回/時）も使い切ると、リポジトリが削除されたとは判定していないことを伝え、**SSO を認可** / **今すぐ再試行** / **詳細を表示** を出します。再試行の時刻は、自動再開を予約できたときだけ示します。失敗した source ごとに、status・種類・原因・認証の有無・rate limit を Output Channel に `[FAILED]` の 1 行で記録します。トークンや認可リンクは出力しません。
 - **正直な鮮度判定** - source が新鮮と判定されるのは、この端末で実際に scan した場合だけです。同梱カタログの発行日は scan 時刻として扱わないため、一度も index していない source がカタログ日付に隠れて新鮮に見えることはなく、stale として報告されます。各時刻には「どの拡張が書いたか」も記録します。姉妹拡張が書いた時刻はこの拡張自身の scan としては数えず、代わりに共有 scan cache を参照するため、`useSharedResourceIndex` が有効なら姉妹拡張の直近の scan をすぐにやり直すことはありません。明示的な **Update Index** は常に再 scan します。
 
-起動時の上限（1 回 5 source）で繰り越した source と、rate limit で中断した自動更新は、通知を出さずに続きを実行し、`staleSourceIndexUpdateMode` が `never` なら実行しません。一括インストール・再インストール・更新確認・source 更新は、GitHub の残り回数がなくなる前に停止し、リセット時刻を表示します。
+起動時の上限（1 回 5 source）で繰り越した source と、rate limit で中断した自動更新は、通知を出さずに続きを実行し（自動再開が失敗した場合は通知します）、`staleSourceIndexUpdateMode` が `never` なら実行しません。一括インストール・再インストール・更新確認・source 更新は、GitHub の残り回数がなくなる前に停止し、リセット時刻を表示します。
 
 ### 上流の改名・削除
 
@@ -839,7 +840,7 @@ VS Code を起動する環境で `GH_TOKEN`（または `GITHUB_TOKEN`）を設�
 
 GitHub raw file は最初に匿名で取得し、private file が `404` を返した場合は設定済み認証で再試行します。さらに `401`、`403`、private `404` の後は、次の異なる credential を試します。それでも `404` または「見つかりません」と表示される場合、private repository では **設定を開く** から認証を設定してから **インデックス更新** や **バグ報告** を選んでください。認証設定済みの場合は、index path が古いか、token に **Contents: Read** 権限がない可能性があります。bug report には認証状態と credential source だけを記録し、token 値は含めません。
 
-organization SSO または classic PAT policy に拒否された credential は、その repository owner 単位で 10 分間記憶されます。同じ scan の毎 file で同じ拒否を繰り返さないためです。抑止が始まると **Agent Resources Ninja** output channel に owner と拒否理由を示す 1 行を記録するため、後から `404` の原因を追えます。index 更新、source 追加、resource の install、resource preview の表示、GitHub 検索、保存済み token のクリア、**organization の SSO 認可を開く** のいずれかを開始すると、この記録は即座に消えます。repository scan や default branch の取得などの共通 helper は、source / file / lookup ごとに実行されるため意図的に消去しません。記録は memory 上のみに存在し、output channel に書かれない token fingerprint を key にします。
+organization SSO または classic PAT policy に拒否された credential は、その repository owner 単位で 10 分間記憶されます。同じ scan の毎 file で同じ拒否を繰り返さないためです。抑止が始まると **Agent Resources Ninja** output channel に owner と拒否理由を示す 1 行を記録するため、後から `404` の原因を追えます。index 更新、source 追加、resource の install、resource preview の表示、GitHub 検索、保存済み token のクリア、**SSO を認可** / **organization の SSO 認可を開く** のいずれかを開始すると、この記録は即座に消えます。repository scan や default branch の取得などの共通 helper は、source / file / lookup ごとに実行されるため意図的に消去しません。記録は memory 上のみに存在し、output channel に書かれない token fingerprint を key にします。
 
 認証復旧時は **Agent Resources Ninja: 保存・設定済み GitHub トークンをクリア** を使ってください。SecretStorageのコピーとMachine scopeのlegacy `resourceNinja.githubToken`値を削除します。`GH_TOKEN` / `GITHUB_TOKEN`やGitHub CLI credentialは変更しません。旧`.vscode/settings.json`に既にあるtoken entryはMachine scope設定では無視されますが、平文のままファイルに残るため手動で削除してください。環境変数が古い場合は更新または解除してVS Codeをreloadしてください。`GH_TOKEN`は`GITHUB_TOKEN`より優先され、どちらもGitHub CLIより優先されます。
 

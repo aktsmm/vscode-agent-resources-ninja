@@ -135,10 +135,16 @@ const jaMessages = {
   actionAddSourceRepo: "このリポジトリをソースに追加",
   actionOpenGitHub: "GitHub で開く",
   authRequired: "GitHub認証またはリポジトリへのアクセス権を確認してください。",
-  privateRepositoryAccessFailed:
-    "リポジトリ {0}/{1} が見つからないか、現在の認証にアクセス権がありません。private repositoryでは Contents: Read 権限とorganization SSO認可を確認してください。",
-  repositoryOrBranchAccessFailed:
-    "リポジトリ {0}/{1} のbranch {2} が見つからないか、現在の認証にアクセス権がありません。",
+  privateRepositoryAccessFailed: "{0}/{1} が見つからないか、アクセス権がありません。",
+  ssoRateLimitFailed:
+    "{0} を更新できませんでした。リポジトリが削除されたとは判定していません。{1} の SSO が未許可のため認証なしで取得し、上限（60回/時）に達しました。",
+  ssoRateLimitRetryAt: "{0} 以降に再試行します。",
+  ssoRateLimitUpdateManually: "手動で更新してください。",
+  actionAuthorizeSso: "SSO を認可",
+  actionRetryNow: "今すぐ再試行",
+  actionShowFailureDetails: "詳細を表示",
+  rateLimitResumeFailed:
+    "レート制限後の再開で {0} 件のソースを更新できませんでした: {1}。理由: {2}",
   skillDownloadNotFoundNoAuth:
     'スキル "{0}" が見つかりません。プライベート リポジトリの場合は GitHub 認証が必要です。認証を設定するか、インデックスを更新してください。',
   skillDownloadNotFoundWithAuth:
@@ -450,9 +456,16 @@ const enMessages: MessageDictionary = {
   actionOpenGitHub: "Open on GitHub",
   authRequired: "Check GitHub authentication or repository access.",
   privateRepositoryAccessFailed:
-    "Repository {0}/{1} was not found, or the active credential cannot access it. For a private repository, verify Contents: Read permission and organization SSO authorization.",
-  repositoryOrBranchAccessFailed:
-    "Repository {0}/{1} branch {2} was not found, or the active credential cannot access it.",
+    "{0}/{1} was not found or you don't have access.",
+  ssoRateLimitFailed:
+    "Couldn't update {0}. This does not mean the repository is gone. {1} rejected your credential (SSO not authorized), and the anonymous limit (60/hour) is used up.",
+  ssoRateLimitRetryAt: "It retries after {0}.",
+  ssoRateLimitUpdateManually: "Update manually.",
+  actionAuthorizeSso: "Authorize SSO",
+  actionRetryNow: "Retry now",
+  actionShowFailureDetails: "Show details",
+  rateLimitResumeFailed:
+    "Resuming after the rate limit failed for {0} source(s): {1}. Reason: {2}",
   skillDownloadNotFoundNoAuth:
     'Skill "{0}" was not found. Private repositories require GitHub authentication. Configure authentication or update the resource index.',
   skillDownloadNotFoundWithAuth:
@@ -845,11 +858,15 @@ export const messages = {
   authRequired: () => localize("authRequired"),
   privateRepositoryAccessFailed: (owner: string, repo: string) =>
     localize("privateRepositoryAccessFailed", owner, repo),
-  repositoryOrBranchAccessFailed: (
-    owner: string,
-    repo: string,
-    branch: string,
-  ) => localize("repositoryOrBranchAccessFailed", owner, repo, branch),
+  ssoRateLimitFailed: (name: string, owner: string) =>
+    localize("ssoRateLimitFailed", name, owner),
+  ssoRateLimitRetryAt: (time: string) => localize("ssoRateLimitRetryAt", time),
+  ssoRateLimitUpdateManually: () => localize("ssoRateLimitUpdateManually"),
+  actionAuthorizeSso: () => localize("actionAuthorizeSso"),
+  actionRetryNow: () => localize("actionRetryNow"),
+  actionShowFailureDetails: () => localize("actionShowFailureDetails"),
+  rateLimitResumeFailed: (count: number, names: string, reason: string) =>
+    localize("rateLimitResumeFailed", count, names, reason),
   skillDownloadNotFoundNoAuth: (name: string) =>
     localize("skillDownloadNotFoundNoAuth", name),
   skillDownloadNotFoundWithAuth: (name: string) =>

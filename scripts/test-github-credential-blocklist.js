@@ -385,6 +385,126 @@ async function runRequestSuppressionTests() {
   });
 }
 
+const REPO_URL = "https://api.github.com/repos/Contoso/example";
+const SSO_REQUEST_SECRET = "SECRET_AUTH_REQUEST";
+
+function enterpriseSsoResponse() {
+  return new Response(SSO_BODY, {
+    status: 403,
+    headers: {
+      "x-github-sso": `required; url=https://github.com/enterprises/contoso-ent/sso?authorization_request=${SSO_REQUEST_SECRET}`,
+    },
+  });
+}
+
+async function fetchAsError(url, token, handlers) {
+  const { request, calls } = createRecordingRequest(handlers);
+  const response = await githubFetch.fetchGitHubWithOptionalAuthRetry(url, {
+    accept: "application/json",
+    token,
+    request,
+  });
+  const error = githubResponse.createGitHubResponseError(
+    response,
+    await response.clone().text(),
+    "GitHub request failed",
+  );
+  return { error, calls };
+}
+
+/** The first request is refused for SSO and succeeds anonymously. */
+async function rejectOwnerForSso(token = "sso-token") {
+  const { request } = createRecordingRequest([
+    () => enterpriseSsoResponse(),
+    () => new Response("{}", { status: 200 }),
+  ]);
+  await githubFetch.fetchGitHubWithOptionalAuthRetry(REPO_URL, {
+    accept: "application/json",
+    token,
+    request,
+  });
+}
+
+async function runSsoRateLimitTests() {
+  await test("a later anonymous rate limit for the refused owner names SSO", async () => {
+    await rejectOwnerForSso();
+    const { error, calls } = await fetchAsError(API_URL, "sso-token", [
+      () => rateLimitResponse(),
+    ]);
+    assert.strictEqual(calls[0].authorization, undefined);
+    assert.strictEqual(error.kind, "rate-limit", "batch control keeps the kind");
+    assert.strictEqual(error.rootCauseKind, "sso-required");
+    assert.strictEqual(error.rootCauseOwner, "contoso");
+    assert.strictEqual(error.authenticated, false);
+    assert.strictEqual(
+      error.ssoAuthorizationUrl,
+      `https://github.com/enterprises/contoso-ent/sso?authorization_request=${SSO_REQUEST_SECRET}`,
+    );
+    assert.ok(githubResponse.isGitHubSsoRateLimit(error));
+  });
+
+  await test("a 429 anonymous rate limit names SSO too", async () => {
+    await rejectOwnerForSso();
+    const { error } = await fetchAsError(API_URL, "sso-token", [
+      () => new Response("secondary rate limit", { status: 429 }),
+      () => new Response("secondary rate limit", { status: 429 }),
+      () => new Response("secondary rate limit", { status: 429 }),
+    ]);
+    assert.ok(githubResponse.isGitHubSsoRateLimit(error));
+  });
+
+  await test("another owner never gets the SSO cause", async () => {
+    await rejectOwnerForSso();
+    const { error } = await fetchAsError(
+      "https://api.github.com/repos/other/example/git/trees/main",
+      undefined,
+      [() => rateLimitResponse()],
+    );
+    assert.strictEqual(error.rootCauseKind, undefined);
+    assert.ok(!githubResponse.isGitHubSsoRateLimit(error));
+  });
+
+  await test("another credential and an expired record get no SSO cause", async () => {
+    await rejectOwnerForSso();
+    const other = await fetchAsError(API_URL, "other-token", [
+      () => rateLimitResponse(),
+    ]);
+    assert.ok(!githubResponse.isGitHubSsoRateLimit(other.error));
+    assert.strictEqual(
+      blocklist.getGitHubCredentialBlockCause(
+        API_URL,
+        "sso-token",
+        Date.now() + blocklist.GITHUB_CREDENTIAL_BLOCK_TTL_MS + 1000,
+      ),
+      undefined,
+    );
+  });
+
+  await test("a reset credential clears the recorded cause", async () => {
+    await rejectOwnerForSso();
+    blocklist.resetGitHubCredentialBlocklist();
+    assert.strictEqual(
+      blocklist.getGitHubCredentialBlockCause(API_URL, "sso-token"),
+      undefined,
+    );
+  });
+
+  await test("the failure log line has the fields and no secrets", async () => {
+    await rejectOwnerForSso();
+    const { error } = await fetchAsError(API_URL, "sso-token", [
+      () => rateLimitResponse(),
+    ]);
+    const line = githubResponse.formatGitHubFailureLogLine("contoso-src", error);
+    assert.strictEqual(
+      line,
+      "[Source Index] [FAILED] source=contoso-src status=403 kind=rate-limit cause=sso-required auth=anonymous remaining=0 limit=- reset=2026-05-28T20:26:40.000Z",
+    );
+    const everything = [line, JSON.stringify(error), ...loggedLines].join("\n");
+    assert.ok(!everything.includes(SSO_REQUEST_SECRET));
+    assert.ok(!everything.includes("sso-token"));
+  });
+}
+
 async function runEscalationTests() {
   await test("a blocked credential still escalates so the next credential reaches the API", async () => {
     blocklist.markGitHubCredentialBlocked(
@@ -1049,6 +1169,7 @@ async function run() {
   await runEscalationTests();
   await runAttributionTests();
   await runSsoUrlTests();
+  await runSsoRateLimitTests();
   await runObservabilityTests();
   await runLeakGuards();
   await runResetGuard();

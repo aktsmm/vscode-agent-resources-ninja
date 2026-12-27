@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import type { GitHubRootCause } from "./githubResponse";
 
 /**
  * Remembers credentials that GitHub rejected for organization SSO or classic-PAT
@@ -13,7 +14,13 @@ const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
 
 export const GITHUB_CREDENTIAL_BLOCK_TTL_MS = 10 * 60 * 1000;
 
-const blockedOwners = new Map<string, Map<string, number>>();
+interface BlockedCredential {
+  expiresAt: number;
+  /** Why GitHub refused it, so later anonymous failures can still say so. */
+  cause?: GitHubRootCause;
+}
+
+const blockedOwners = new Map<string, Map<string, BlockedCredential>>();
 let blocklistEpoch = 0;
 
 function decodePathSegment(segment: string): string | undefined {
@@ -74,14 +81,14 @@ function fingerprintToken(token: string): string {
 function readLiveFingerprints(
   owner: string,
   now: number,
-): Map<string, number> | undefined {
+): Map<string, BlockedCredential> | undefined {
   const fingerprints = blockedOwners.get(owner);
   if (!fingerprints) {
     return undefined;
   }
 
-  for (const [fingerprint, expiresAt] of fingerprints) {
-    if (expiresAt <= now) {
+  for (const [fingerprint, blocked] of fingerprints) {
+    if (blocked.expiresAt <= now) {
       fingerprints.delete(fingerprint);
     }
   }
@@ -124,6 +131,7 @@ export function markGitHubCredentialBlocked(
   token: string | undefined,
   epoch: number,
   now: number = Date.now(),
+  cause?: GitHubRootCause,
 ): boolean {
   if (!token || epoch !== blocklistEpoch) {
     return false;
@@ -137,10 +145,26 @@ export function markGitHubCredentialBlocked(
   const fingerprint = fingerprintToken(token);
   const alreadyBlocked =
     readLiveFingerprints(owner, now)?.has(fingerprint) ?? false;
-  const fingerprints = blockedOwners.get(owner) ?? new Map<string, number>();
-  fingerprints.set(fingerprint, now + GITHUB_CREDENTIAL_BLOCK_TTL_MS);
+  const fingerprints =
+    blockedOwners.get(owner) ?? new Map<string, BlockedCredential>();
+  fingerprints.set(fingerprint, {
+    expiresAt: now + GITHUB_CREDENTIAL_BLOCK_TTL_MS,
+    cause,
+  });
   blockedOwners.set(owner, fingerprints);
   return !alreadyBlocked;
+}
+
+/** The refusal recorded for this credential on this URL's owner, while it is live. */
+export function getGitHubCredentialBlockCause(
+  url: string,
+  token: string | undefined,
+  now: number = Date.now(),
+): GitHubRootCause | undefined {
+  const owner = token ? getGitHubBlocklistOwner(url) : undefined;
+  return owner
+    ? readLiveFingerprints(owner, now)?.get(fingerprintToken(token!))?.cause
+    : undefined;
 }
 
 export function getGitHubCredentialBlocklistEpoch(): number {

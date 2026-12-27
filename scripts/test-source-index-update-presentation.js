@@ -268,7 +268,12 @@ test("keeps batch diagnostics and anonymous raw guards wired", () => {
   assert.match(extensionSource, /updateIndexFromSourcesWithResult\(/);
   assert.match(extensionSource, /return updateResult;/);
   assert.match(extensionSource, /\[Source Index\] \[OK\]/);
-  assert.match(extensionSource, /\[Source Index\] \[FAILED\]/);
+  // One structured [FAILED] line per source, from the shared formatter.
+  assert.match(
+    extensionSource,
+    /formatGitHubFailureLogLine\(failure\.entry\.id, failure\.error\)/,
+  );
+  assert.match(indexUpdaterSource, /formatGitHubFailureLogLine\(source\.id, error\)/);
   assert.match(extensionSource, /\[Source Index\] \[SKIPPED\]/);
   const wraps = (text, messageName) =>
     inspectUpdateCalls(text).wrappedMessages.has(messageName);

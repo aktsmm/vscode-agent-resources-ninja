@@ -922,7 +922,7 @@ test("both terminal outcomes of a promised retry reach the user", () => {
   );
   assert.match(
     extensionSource,
-    /showWarningMessage\(\s*\n?\s*formatRateLimitResumeOutcome\("rate-limited-again", 0\),/,
+    /await reportResumeFailure\(result\.failures, result\.skipped\);[\s\S]*?formatRateLimitResumeOutcome\("rate-limited-again", 0\)|formatRateLimitResumeOutcome\("rate-limited-again", 0\)[\s\S]*?await reportResumeFailure\(result\.failures, result\.skipped\);/,
     "a resume that fails again must say so instead of only logging",
   );
   assert.match(
