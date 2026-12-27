@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.82] - 2026-12-27
+
+### Fixed
+
+- **Source Updates No Longer Ask for License Files That Do Not Exist / 存在しないライセンスファイルを問い合わせない** - Updating a source used to ask GitHub for up to three license files per resource, even when the repository had none. Each miss cost GitHub API calls, so large sources could use up the hourly limit and report "rate limit", especially when your GitHub login is rejected (for example by organization SSO) and the update continues without it. Only license files that exist in the repository are read now; the index is unchanged / 配布元の更新は、ライセンスファイルがなくてもリソースごとに最大3通りを GitHub に問い合わせていました。空振りのたびに API 回数を使うため、大きな配布元では1時間の上限に達して「rate limit」になっていました。特に、ログインが拒否されて（組織の SSO など）認証なしで取得を続ける場合です。今はリポジトリにあるライセンスファイルだけを読みます。索引の内容は変わりません。
+- **Bundled Catalog Drops Three Removed Skills / 配布元で削除された 3 件をカタログから削除** - `ce-compound-refresh`, `ce-promote` and `ce-test-xcode` were removed upstream from Compound Engineering on 2026-12-25 and can no longer be installed / Compound Engineering の上流で 2026-12-25 に削除されたため、同梱カタログからも削除しました。
+
 ## [0.2.81] - 2026-12-24
 
 ### Fixed

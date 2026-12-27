@@ -411,18 +411,26 @@ async function fetchAndExtractLicense(
   repo: string,
   skillDir: string,
   branch: string,
-  token?: string,
+  token: string | undefined,
+  repositoryBlobPaths: ReadonlySet<string>,
 ): Promise<string | null> {
   // 試すファイル名のリスト
   const licenseFiles = LICENSE_EXTRACTION.FILE_NAMES;
 
   for (const filename of licenseFiles) {
+    const filePath = joinGitHubContentPath(skillDir, filename);
+    // A truncated tree is rejected earlier, so an unlisted file is a certain 404.
+    // Asking anyway costs GitHub API calls through the authenticated retry.
+    if (!repositoryBlobPaths.has(filePath)) {
+      continue;
+    }
+
     try {
       const content = await fetchGitHubTextContent(
         owner,
         repo,
         branch,
-        joinGitHubContentPath(skillDir, filename),
+        filePath,
         token,
       );
       if (content) {
@@ -1169,6 +1177,11 @@ async function processTreeResponse(
     return { skills: composioSkills, source };
   }
 
+  // The unfiltered tree: a license outside includePaths/excludePaths still counts.
+  const repositoryBlobPaths = new Set(
+    data.tree.filter((item) => item.type === "blob").map((item) => item.path),
+  );
+
   const skills = await mapWithConcurrency(
     resourceFiles,
     FETCH_CONCURRENCY,
@@ -1269,6 +1282,7 @@ async function processTreeResponse(
             resourceDir,
             branch,
             token,
+            repositoryBlobPaths,
           );
           if (extractedLicense) {
             license = extractedLicense;

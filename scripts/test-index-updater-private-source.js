@@ -931,7 +931,10 @@ async function testRootResourceLicensePathIsNormalized() {
       "https://api.github.com/repos/octo/root-plugin/git/trees/main?recursive=1"
     ) {
       return response(200, {
-        tree: [{ path: "plugin.json", type: "blob" }],
+        tree: [
+          { path: "plugin.json", type: "blob" },
+          { path: "LICENSE", type: "blob" },
+        ],
       });
     }
 
@@ -973,6 +976,129 @@ async function testRootResourceLicensePathIsNormalized() {
     !fetchCalls.some((url) => url.includes("/main//LICENSE")),
     "Root license fetch should not contain a double slash",
   );
+}
+
+/** Serves one repository the way GitHub does; `privateRepo` hides it from raw. */
+function fakeRepository(files, { privateRepo = false } = {}) {
+  const calls = { api: [], raw: [] };
+  const repoUrl = "https://api.github.com/repos/octo/licensed";
+  const rawPrefix = "https://raw.githubusercontent.com/octo/licensed/main/";
+  const contentsPrefix = `${repoUrl}/contents/`;
+  global.fetch = async (url) => {
+    const lookup = (filePath) =>
+      Object.prototype.hasOwnProperty.call(files, filePath)
+        ? response(200, files[filePath])
+        : response(404, "Not Found");
+    if (url.startsWith(rawPrefix)) {
+      const filePath = decodeURIComponent(url.slice(rawPrefix.length));
+      calls.raw.push(filePath);
+      return privateRepo ? response(404, "Not Found") : lookup(filePath);
+    }
+    calls.api.push(url);
+    if (url === repoUrl) {
+      return response(200, { default_branch: "main" });
+    }
+    if (url === `${repoUrl}/git/trees/main?recursive=1`) {
+      return response(200, {
+        tree: Object.keys(files).map((filePath) => ({
+          path: filePath,
+          type: "blob",
+        })),
+      });
+    }
+    if (url.startsWith(contentsPrefix)) {
+      return lookup(
+        decodeURIComponent(url.slice(contentsPrefix.length).split("?")[0]),
+      );
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+  return calls;
+}
+
+function skillFile(name, extra = "") {
+  return `---\nname: ${name}\ndescription: ${name} description\n${extra}---\n# ${name}\n`;
+}
+
+const isLicenseRequest = (value) => /LICENSE/.test(value);
+
+async function testAbsentLicenseFilesCostNoRequests() {
+  const { moduleExports } = createModule();
+  const files = {};
+  for (let index = 0; index < 201; index += 1) {
+    files[`skills/s${index}/SKILL.md`] = skillFile(`s${index}`);
+  }
+  const calls = fakeRepository(files);
+
+  const result = await moduleExports.scanRepositoryForSkills(
+    "https://github.com/octo/licensed",
+    "test-token",
+  );
+
+  assert.strictEqual(result.skills.length, 201);
+  assert.ok(result.skills.every((skill) => skill.license === undefined));
+  assert.strictEqual(calls.raw.filter(isLicenseRequest).length, 0);
+  assert.strictEqual(calls.api.filter(isLicenseRequest).length, 0);
+  assert.strictEqual(calls.api.length, 2, "repository metadata and tree only");
+  assert.strictEqual(calls.raw.length, 201, "one read per SKILL.md");
+}
+
+async function testListedLicenseIsReadFromPrivateRepository() {
+  const { moduleExports } = createModule();
+  const calls = fakeRepository(
+    {
+      "skills/a/SKILL.md": skillFile("a"),
+      "skills/a/LICENSE.txt": "MIT License\n",
+      "skills/b/SKILL.md": skillFile("b", "license: see LICENSE.txt\n"),
+    },
+    { privateRepo: true },
+  );
+
+  const result = await moduleExports.scanRepositoryForSkills(
+    "https://github.com/octo/licensed",
+    "test-token",
+  );
+
+  assert.deepStrictEqual(
+    result.skills.map((skill) => [skill.name, skill.license]),
+    [
+      ["a", "MIT"],
+      ["b", "see LICENSE.txt"],
+    ],
+  );
+  assert.deepStrictEqual(
+    calls.api.filter(isLicenseRequest),
+    [
+      "https://api.github.com/repos/octo/licensed/contents/skills/a/LICENSE.txt?ref=main",
+    ],
+    "only the listed license file is read",
+  );
+}
+
+async function testLicenseHiddenByPathFiltersIsStillFound() {
+  for (const filters of [
+    { excludePaths: ["skills/a/LICENSE"] },
+    { includePaths: ["skills/a/SKILL.md"] },
+  ]) {
+    const { moduleExports } = createModule();
+    fakeRepository({
+      "skills/a/SKILL.md": skillFile("a"),
+      "skills/a/LICENSE": "Apache License\nVersion 2.0\n",
+    });
+
+    const result = await moduleExports.scanRepositoryForSkills(
+      "https://github.com/octo/licensed",
+      "test-token",
+      undefined,
+      { id: "octo-licensed", ...filters },
+    );
+
+    assert.strictEqual(
+      result.skills[0].license,
+      "Apache-2.0",
+      JSON.stringify(filters),
+    );
+  }
 }
 
 async function testSuppliedResourceKindsCoversIndexUpdaterImports() {
@@ -1270,6 +1396,9 @@ async function main() {
   await testSaveSkillIndexSyncsSharedStores();
   await testTruncatedTreeFailsExplicitly();
   await testRootResourceLicensePathIsNormalized();
+  await testAbsentLicenseFilesCostNoRequests();
+  await testListedLicenseIsReadFromPrivateRepository();
+  await testLicenseHiddenByPathFiltersIsStillFound();
   await testScannedSkillsCarryInvocationMetadata();
   await testSuppliedResourceKindsCoversIndexUpdaterImports();
   await testExternalRegistryParsersBuildNormalizedSkills();
