@@ -264,6 +264,14 @@ test("bulk work stops only while the observed quota is nearly spent", () => {
     undefined,
     "an anonymous fallback must not override the signed-in reading",
   );
+  githubFetch.resetGitHubQuota();
+  githubFetch.recordGitHubQuota("https://api.github.com/repos/o/r", response(0), now, false);
+  assert.ok(githubFetch.getLowGitHubQuota(now));
+  assert.strictEqual(
+    githubFetch.getLowGitHubQuota(now, true),
+    undefined,
+    "after an SSO deferral the anonymous reading does not stop signed-in sources",
+  );
 });
 
 test("upstream names cannot put links into notifications", () => {

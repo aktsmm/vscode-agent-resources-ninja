@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { fetchGitHubWithOptionalAuthRetry } from "./githubFetch";
 import {
   createGitHubResponseError,
+  getPublicRepoFallback,
   GitHubResponseError,
   isGitHubResponseError,
 } from "./githubResponse";
@@ -438,6 +439,26 @@ export function createRevisionResolver(
   >();
   const trees = new Map<string, Promise<Tree>>();
 
+  /** The same snapshot read with git, when the API cannot be used for it. */
+  async function readWithGit(
+    error: unknown,
+    owner: string,
+    repo: string,
+    branch: string,
+  ) {
+    const snapshot = await getPublicRepoFallback(error)?.readTree(
+      { owner, repo, ref: branch },
+      signal,
+    );
+    return snapshot && !snapshot.truncated
+      ? {
+          commitSha: snapshot.commitSha.toLowerCase(),
+          rootSha: snapshot.rootSha.toLowerCase(),
+          tree: { entries: snapshot.entries, truncated: false },
+        }
+      : undefined;
+  }
+
   async function json(url: string): Promise<unknown> {
     return sharedJsonReader
       ? sharedJsonReader(url, token, signal)
@@ -477,7 +498,16 @@ export function createRevisionResolver(
       let snapshot = snapshots.get(key);
       if (!snapshot) {
         snapshot = (async () => {
-          const commit = await json(key);
+          let commit: unknown;
+          try {
+            commit = await json(key);
+          } catch (error) {
+            const fallback = await readWithGit(error, owner, repo, target.branch);
+            if (!fallback) {
+              throw error;
+            }
+            return fallback;
+          }
           if (
             !record(commit) ||
             !sha(commit.sha) ||
@@ -488,11 +518,19 @@ export function createRevisionResolver(
             throw failure();
           }
           const rootSha = commit.commit.tree.sha.toLowerCase();
-          return {
-            commitSha: commit.sha.toLowerCase(),
-            rootSha,
-            tree: await tree(base, rootSha, true),
-          };
+          try {
+            return {
+              commitSha: commit.sha.toLowerCase(),
+              rootSha,
+              tree: await tree(base, rootSha, true),
+            };
+          } catch (error) {
+            const fallback = await readWithGit(error, owner, repo, target.branch);
+            if (!fallback) {
+              throw error;
+            }
+            return fallback;
+          }
         })();
         snapshots.set(key, snapshot);
       }

@@ -481,6 +481,103 @@ async function main() {
     );
   });
 
+  await test("runs merge per source and keep their own retry time", async () => {
+    await store.clearRateLimitResumeRecord();
+    const at = (minutes) => new Date(nowMs + minutes * 60000).toISOString();
+    const defer = (entries, origin = "manual", done = [], now = nowMs) =>
+      store.updateRateLimitResumeRecord(
+        {
+          done,
+          deferred: {
+            retry: Object.fromEntries(
+              entries.map(([id, minutes]) => [id, { notBefore: at(minutes) }]),
+            ),
+          },
+          origin,
+        },
+        now,
+      );
+    await defer([["docs", 30]], "stale");
+    // Another window's run defers its own sources; the first stays.
+    await defer([["azure", 10]]);
+    let record = await store.readRateLimitResumeRecord(nowMs);
+    assert.deepStrictEqual(record.sourceIds, ["docs", "azure"]);
+    assert.strictEqual(record.retryNotBefore, at(10), "the earliest time arms");
+    assert.strictEqual(record.origin, "manual");
+    assert.deepStrictEqual(store.getRateLimitResumeEntry(record, "docs"), {
+      notBefore: at(30),
+      origin: "stale",
+    });
+
+    // A restarted window claims at the earliest time and retries only what is due.
+    const claimed = await store.claimRateLimitResumeRecord("session-a", nowMs + 11 * 60000);
+    assert.ok(claimed);
+    assert.strictEqual(
+      await store.claimRateLimitResumeRecord("session-b", nowMs + 11 * 60000),
+      undefined,
+      "one window resumes",
+    );
+    // Meanwhile another window defers "azure" again and adds "codex".
+    await defer([["azure", 40], ["codex", 20]], "manual", [], nowMs + 12 * 60000);
+    await store.finishRateLimitResume("session-a", claimed, ["azure"], {}, nowMs + 13 * 60000);
+    record = await store.readRateLimitResumeRecord(nowMs + 13 * 60000);
+    assert.deepStrictEqual(
+      record.sourceIds,
+      ["docs", "azure", "codex"],
+      "a newer deferral made during the resume is kept",
+    );
+    assert.strictEqual(record.claimedBy, undefined);
+    assert.strictEqual(record.retryNotBefore, at(20));
+
+    const next = await store.claimRateLimitResumeRecord("session-b", nowMs + 41 * 60000);
+    await store.finishRateLimitResume(
+      "session-b",
+      next,
+      ["docs", "azure", "codex"],
+      {},
+      nowMs + 41 * 60000,
+    );
+    assert.strictEqual(await store.readRateLimitResumeRecord(nowMs), undefined);
+  });
+
+  await test("a source the resume skipped waits for its new time", async () => {
+    await store.clearRateLimitResumeRecord();
+    await store.saveRateLimitResumeRecord(makeRecord({ sourceIds: ["a", "b"] }));
+    const due = nowMs + 31 * 60000;
+    const claimed = await store.claimRateLimitResumeRecord("session-a", due);
+    const later = new Date(nowMs + 45 * 60000).toISOString();
+    await store.finishRateLimitResume(
+      "session-a",
+      claimed,
+      ["a"],
+      { b: { notBefore: later } },
+      due,
+    );
+    const record = await store.readRateLimitResumeRecord(due);
+    assert.deepStrictEqual(record.sourceIds, ["b"]);
+    assert.strictEqual(record.retryNotBefore, later);
+    assert.strictEqual(record.attempts, 0, "it still has its automatic retry");
+  });
+
+  await test("finished sources leave the record and a stale claim changes nothing", async () => {
+    await store.clearRateLimitResumeRecord();
+    await store.saveRateLimitResumeRecord(
+      makeRecord({ sourceIds: ["a", "b"] }),
+    );
+    // An older build's record has no per-source times.
+    await store.updateRateLimitResumeRecord({ done: ["a"], origin: "manual" }, nowMs);
+    let record = await store.readRateLimitResumeRecord(nowMs);
+    assert.deepStrictEqual(record.sourceIds, ["b"]);
+    assert.strictEqual(
+      store.getRateLimitResumeEntry(record, "b").notBefore,
+      "2026-06-24T12:30:00.000Z",
+    );
+    await store.finishRateLimitResume("not-the-owner", record, ["b"], {}, nowMs);
+    assert.ok(await store.readRateLimitResumeRecord(nowMs));
+    await store.updateRateLimitResumeRecord({ done: ["b"], origin: "manual" }, nowMs);
+    assert.strictEqual(await store.readRateLimitResumeRecord(nowMs), undefined);
+  });
+
   await test("clearing removes the record", async () => {
     await store.saveRateLimitResumeRecord(makeRecord());
     await store.clearRateLimitResumeRecord();

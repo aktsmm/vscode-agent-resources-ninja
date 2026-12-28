@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.84] - 2026-12-29
+
+### Added
+
+- **Public Repositories Are Read with git When the API Cannot Be Used / API が使えないときは公開リポジトリを git で読む** - When GitHub rejects your login for organization SSO or the API is rate limited, index updates, installs, reinstalls and update checks now read public repositories with your installed `git`, without your credentials or git settings (only proxy and CA settings). Private repositories, missing git or a failed clone behave as before. The repository ID on the public page must match the recorded one / organization の SSO でログインが拒否されたり API の上限に達したりしたときは、インストール済みの `git` で公開リポジトリを読み、索引の更新・インストール・再インストール・更新確認を続けます。認証情報や git の設定は使いません（proxy と CA の設定だけ引き継ぎます）。private リポジトリ、git がない、clone に失敗した場合はこれまでどおりです。公開ページのリポジトリ ID が記録と一致する場合だけ使います。
+
+### Fixed
+
+- **Authorize SSO No Longer Opens a 404 Page / SSO を認可 で 404 にならないように** - For gh CLI, OAuth and app logins, GitHub's authorization link does not work. **Authorize SSO** now opens the organization's sign-in page and shows the next steps: sign in, run `gh auth refresh -h github.com` (**Copy command**), then **Retry now**. Classic personal access tokens keep the authorization link / gh CLI・OAuth・アプリのログインでは GitHub の認可リンクが使えないため、**SSO を認可** は組織のサインイン画面を開き、次の手順（サインインし、`gh auth refresh -h github.com` を実行（**コマンドをコピー**）、**今すぐ再試行**）を示します。classic の個人用アクセストークンは従来どおり認可リンクです。
+- **One Organization's SSO Limit No Longer Skips Other Sources / ある組織の SSO 上限で他の配布元を飛ばさない** - When the anonymous limit runs out because one organization rejects your login, only that organization's sources wait; the others are still updated. Each deferred source keeps its own retry time / ある organization がログインを拒否して認証なしの上限に達した場合、待つのはその organization の配布元だけで、他は更新を続けます。後回しにした配布元は、それぞれの再試行時刻を保持します。
+
 ## [0.2.83] - 2026-12-27
 
 ### Fixed

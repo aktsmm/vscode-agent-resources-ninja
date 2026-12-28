@@ -17,7 +17,9 @@ export interface GitHubRateLimitHeaders {
 export interface GitHubResponseErrorDetails {
   /** The failure that started the credential walk, when the surfaced one hides it. */
   rootCauseKind?: GitHubFailureKind;
+  /** Owner whose SSO or token policy refused the credential. */
   rootCauseOwner?: string;
+  ssoCredential?: GitHubSsoCredential;
   authenticated?: boolean;
   rateLimit?: GitHubRateLimitHeaders;
   ssoAuthorizationUrl?: string;
@@ -30,6 +32,7 @@ export class GitHubResponseError extends Error {
   public readonly retryNotBefore?: string;
   /** Owner whose SSO or token policy refused the credential. */
   public readonly rootCauseOwner?: string;
+  public readonly ssoCredential?: GitHubSsoCredential;
   /** Whether the failing request carried a credential; undefined when unknown. */
   public readonly authenticated?: boolean;
   public readonly rateLimit?: GitHubRateLimitHeaders;
@@ -46,6 +49,7 @@ export class GitHubResponseError extends Error {
     this.name = "GitHubResponseError";
     this.rootCauseKind = details?.rootCauseKind;
     this.rootCauseOwner = details?.rootCauseOwner;
+    this.ssoCredential = details?.ssoCredential;
     this.authenticated = details?.authenticated;
     this.rateLimit = details?.rateLimit;
     this.retryNotBefore = details?.retryNotBefore;
@@ -113,9 +117,29 @@ export function rankGitHubFailureKind(kind: GitHubFailureKind): number {
   return GITHUB_FAILURE_ROOT_CAUSE_RANK[kind];
 }
 
+/** `session`: authorized by signing in with SSO, not by the header's one-off link. */
+export type GitHubSsoCredential = "classic-pat" | "session";
+
+/** The command that re-grants a gh CLI login while the SSO session is active. */
+export const GH_SSO_REFRESH_COMMAND = "gh auth refresh -h github.com";
+
+/** Only a classic PAT can be authorized through the `authorization_request` link. */
+export function getGitHubSsoCredential(token: string): GitHubSsoCredential {
+  return /^(ghp_|[0-9a-f]{40}$)/.test(token) ? "classic-pat" : "session";
+}
+
+/**
+ * For app and OAuth tokens (`gh`, `gho_`, `ghu_`) the authorization link 404s, so
+ * keep only the SSO sign-in page and drop the request parameter.
+ */
+export function toSsoSessionUrl(url: string | undefined): string | undefined {
+  return url?.split("?")[0];
+}
+
 export interface GitHubRootCause {
   kind: GitHubFailureKind;
   owner?: string;
+  ssoCredential?: GitHubSsoCredential;
   ssoAuthorizationUrl?: string;
 }
 
@@ -382,6 +406,7 @@ export function createGitHubResponseError(
     {
       rootCauseKind: rootCause?.kind,
       rootCauseOwner: rootCause?.owner,
+      ssoCredential: rootCause?.ssoCredential,
       authenticated: gitHubRequestAuth.get(response),
       rateLimit: {
         remaining: header("x-ratelimit-remaining"),
@@ -390,9 +415,10 @@ export function createGitHubResponseError(
       },
       retryNotBefore:
         kind === "rate-limit" ? getGitHubRetryNotBefore(response) : undefined,
+      // Without a recorded credential, keep only the sign-in page.
       ssoAuthorizationUrl:
         rootCause?.ssoAuthorizationUrl ??
-        extractSsoAuthorizationUrl(response.headers),
+        toSsoSessionUrl(extractSsoAuthorizationUrl(response.headers)),
     },
   );
 }
@@ -407,6 +433,74 @@ export function isGitHubSsoRateLimit(
     error.rootCauseKind === "sso-required" &&
     error.authenticated === false
   );
+}
+
+export interface PublicTreeSnapshot {
+  commitSha: string;
+  rootSha: string;
+  /** The ref that was read; the default branch when none was asked for. */
+  branch: string;
+  entries: Array<{
+    path: string;
+    sha: string;
+    type: "tree" | "blob" | "commit";
+    mode: string;
+  }>;
+  /** More entries than GitHub would list, so nothing is reported as complete. */
+  truncated: boolean;
+  /** The id the public page showed while the tree was read. */
+  repoId: number;
+}
+
+/** Reads public repositories without the API. Undefined means it could not. */
+export interface PublicRepoReader {
+  readTree(
+    target: { owner: string; repo: string; ref?: string },
+    signal?: AbortSignal,
+  ): Promise<PublicTreeSnapshot | undefined>;
+  readDefaultBranch(
+    owner: string,
+    repo: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
+}
+
+let publicRepoReader: PublicRepoReader | undefined;
+
+export function registerPublicRepoReader(
+  reader: PublicRepoReader | undefined,
+): void {
+  publicRepoReader = reader;
+}
+
+/** The fallback for a rate limit or SSO rejection, if any. */
+export function getPublicRepoFallback(
+  error: unknown,
+): PublicRepoReader | undefined {
+  if (!isGitHubResponseError(error)) {
+    return undefined;
+  }
+  const unusable = (kind: GitHubFailureKind | undefined) =>
+    kind === "rate-limit" || kind === "sso-required";
+  return unusable(error.kind) || unusable(error.rootCauseKind)
+    ? publicRepoReader
+    : undefined;
+}
+
+/** The GitHub owner of a source, as SSO refusals are recorded. */
+export function getSourceOwner(source: unknown): string | undefined {
+  const url = (source as { url?: unknown } | undefined)?.url;
+  return typeof url === "string"
+    ? url.match(/github\.com\/([^/]+)/i)?.[1]?.toLowerCase()
+    : undefined;
+}
+
+/**
+ * The owner whose remaining sources to defer, when a rate limit came from SSO
+ * pushing that owner onto the anonymous quota. Other rate limits stop the run.
+ */
+export function getSsoDeferredOwner(error: unknown): string | undefined {
+  return isGitHubSsoRateLimit(error) ? error.rootCauseOwner : undefined;
 }
 
 /**

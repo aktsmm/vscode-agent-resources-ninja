@@ -140,6 +140,11 @@ const jaMessages = {
     "{0} を更新できませんでした。リポジトリが削除されたとは判定していません。{1} の SSO が未許可のため認証なしで取得し、上限（60回/時）に達しました。",
   ssoRateLimitRetryAt: "{0} 以降に再試行します。",
   ssoRateLimitUpdateManually: "手動で更新してください。",
+  ssoSessionSteps:
+    "ブラウザーで SSO にサインインし、ターミナルで {0} を実行してから「今すぐ再試行」を押してください。",
+  ssoDialogSteps:
+    "ブラウザーで SSO にサインインし、ターミナルで {0} を実行してから、操作をやり直してください。",
+  actionCopyCommand: "コマンドをコピー",
   actionAuthorizeSso: "SSO を認可",
   actionRetryNow: "今すぐ再試行",
   actionShowFailureDetails: "詳細を表示",
@@ -461,6 +466,11 @@ const enMessages: MessageDictionary = {
     "Couldn't update {0}. This does not mean the repository is gone. {1} rejected your credential (SSO not authorized), and the anonymous limit (60/hour) is used up.",
   ssoRateLimitRetryAt: "It retries after {0}.",
   ssoRateLimitUpdateManually: "Update manually.",
+  ssoSessionSteps:
+    "Sign in on the SSO page, run {0} in a terminal, then choose Retry now.",
+  ssoDialogSteps:
+    "Sign in on the SSO page, run {0} in a terminal, then try again.",
+  actionCopyCommand: "Copy command",
   actionAuthorizeSso: "Authorize SSO",
   actionRetryNow: "Retry now",
   actionShowFailureDetails: "Show details",
@@ -862,6 +872,9 @@ export const messages = {
     localize("ssoRateLimitFailed", name, owner),
   ssoRateLimitRetryAt: (time: string) => localize("ssoRateLimitRetryAt", time),
   ssoRateLimitUpdateManually: () => localize("ssoRateLimitUpdateManually"),
+  ssoSessionSteps: (command: string) => localize("ssoSessionSteps", command),
+  ssoDialogSteps: (command: string) => localize("ssoDialogSteps", command),
+  actionCopyCommand: () => localize("actionCopyCommand"),
   actionAuthorizeSso: () => localize("actionAuthorizeSso"),
   actionRetryNow: () => localize("actionRetryNow"),
   actionShowFailureDetails: () => localize("actionShowFailureDetails"),

@@ -25,6 +25,9 @@ function requireTypeScriptModule(filePath, stubs = {}) {
     if (Object.prototype.hasOwnProperty.call(stubs, request)) {
       return stubs[request];
     }
+    if (request === "./githubResponse") {
+      return requireTypeScriptModule(path.join(path.dirname(filePath), "githubResponse.ts"));
+    }
     return originalLoad(request, parent, isMain);
   };
 
@@ -210,7 +213,7 @@ function createModule() {
     ),
   });
 
-  return { moduleExports, writes, resourceKindsModule };
+  return { moduleExports, writes, resourceKindsModule, githubResponseModule };
 }
 
 function response(status, body, headers = {}) {
@@ -1101,6 +1104,164 @@ async function testLicenseHiddenByPathFiltersIsStillFound() {
   }
 }
 
+async function testGitStandsInForAnUnusableApi() {
+  const { moduleExports, githubResponseModule } = createModule();
+  const reads = [];
+  githubResponseModule.registerPublicRepoReader({
+    readTree: async (target) => {
+      reads.push(target);
+      return {
+        commitSha: "1".repeat(40),
+        rootSha: "2".repeat(40),
+        branch: target.ref || "trunk",
+        truncated: false,
+        entries: [
+          { path: "skills/a/SKILL.md", sha: "3".repeat(40), type: "blob", mode: "100644" },
+          { path: "LICENSE", sha: "4".repeat(40), type: "blob", mode: "100644" },
+        ],
+      };
+    },
+  });
+  const calls = [];
+  global.fetch = async (url) => {
+    calls.push(url);
+    if (url.startsWith("https://api.github.com/")) {
+      return response(403, "API rate limit exceeded", {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 600),
+      });
+    }
+    if (url.endsWith("/skills/a/SKILL.md")) {
+      return response(200, skillFile("a"));
+    }
+    if (url.endsWith("/trunk/LICENSE") || url.endsWith("/main/LICENSE")) {
+      return response(200, "MIT License\n");
+    }
+    return response(404, "Not Found");
+  };
+
+  const result = await moduleExports.scanRepositoryForSkills(
+    "https://github.com/octo/public",
+    "test-token",
+    "main",
+  );
+  assert.deepStrictEqual(result.skills.map((skill) => skill.name), ["a"]);
+  assert.strictEqual(reads.at(-1).ref, "main");
+  assert.ok(!calls.some((url) => url.includes("/contents/")));
+
+  // With the quota already spent, only git reads the repository.
+  calls.length = 0;
+  const quotaStop = new githubResponseModule.GitHubResponseError("rate-limit", 403, "spent");
+  const stopped = await moduleExports.scanRepositoryForSkills(
+    "https://github.com/octo/public",
+    "test-token",
+    "main",
+    undefined,
+    { quotaStop },
+  );
+  assert.strictEqual(stopped.skills.length, 1);
+  assert.ok(!calls.some((url) => url.startsWith("https://api.github.com/")));
+
+  // A source with a recorded ID keeps its index when the repository changed.
+  const indexed = { id: "octo-public", repoId: 7 };
+  const scan = () =>
+    moduleExports.scanRepositoryForSkills(
+      "https://github.com/octo/public",
+      "test-token",
+      "main",
+      indexed,
+      { quotaStop },
+    );
+  let repoId = 8;
+  githubResponseModule.registerPublicRepoReader({
+    readTree: async () => ({
+      commitSha: "1".repeat(40),
+      rootSha: "2".repeat(40),
+      branch: "main",
+      repoId,
+      truncated: false,
+      entries: [{ path: "skills/a/SKILL.md", sha: "3".repeat(40), type: "blob", mode: "100644" }],
+    }),
+  });
+  await assert.rejects(scan(), (error) => error === quotaStop);
+  repoId = 7;
+  assert.strictEqual((await scan()).source.repoId, 7);
+
+  // Without git the failure is the API's own.
+  githubResponseModule.registerPublicRepoReader(undefined);
+  await assert.rejects(
+    moduleExports.scanRepositoryForSkills(
+      "https://github.com/octo/public",
+      "test-token",
+      "main",
+      undefined,
+      { quotaStop },
+    ),
+    (error) => error === quotaStop,
+  );
+}
+
+async function testSsoLimitDefersOnlyThatOwner() {
+  const { moduleExports } = createModule();
+  const calls = [];
+  const ssoHeaders = {
+    "x-github-sso":
+      "required; url=https://github.com/enterprises/ms/sso?authorization_request=X",
+    "x-ratelimit-remaining": "4000",
+    "x-ratelimit-limit": "5000",
+  };
+  global.fetch = async (url, options = {}) => {
+    const auth = Boolean(options.headers?.Authorization);
+    calls.push(`${auth ? "auth" : "anon"} ${url}`);
+    if (url.startsWith("https://api.github.com/repos/Sso-Org/")) {
+      return auth
+        ? response(403, "Resource protected by organization SAML enforcement.", ssoHeaders)
+        : response(403, "API rate limit exceeded", {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-limit": "60",
+            "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 600),
+          });
+    }
+    if (url === "https://api.github.com/repos/octo/other") {
+      return response(200, { default_branch: "main" });
+    }
+    if (url === "https://api.github.com/repos/octo/other/git/trees/main?recursive=1") {
+      return response(200, { tree: [{ path: "skills/x/SKILL.md", type: "blob" }] });
+    }
+    if (url === "https://raw.githubusercontent.com/octo/other/main/skills/x/SKILL.md") {
+      return response(200, "---\nname: x\ndescription: X\n---\n# X\n");
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+  const source = (id, url) => ({ id, name: id, url, type: "official", branch: "main" });
+  const result = await moduleExports.updateIndexFromSourcesWithResult(
+    { globalStorageUri: { fsPath: path.join("D:", "tmp", "storage") } },
+    {
+      version: "1.0.0",
+      lastUpdated: "2026-06-20",
+      sources: [
+        source("first", "https://github.com/Sso-Org/first"),
+        source("other", "https://github.com/octo/other"),
+        source("second", "https://github.com/Sso-Org/second"),
+      ],
+      skills: [],
+      categories: [],
+      bundles: [],
+    },
+    undefined,
+    { forceScan: true },
+  );
+  assert.deepStrictEqual(result.succeeded.map((s) => s.id), ["other"]);
+  assert.deepStrictEqual(result.failures.map((f) => f.entry.id), ["first"]);
+  assert.deepStrictEqual(result.skipped.map((s) => s.id), ["second"]);
+  assert.strictEqual(result.failures[0].error.rootCauseOwner, "sso-org");
+  assert.ok(
+    calls.every((call) => !call.includes("Sso-Org/second")),
+    "the deferred owner's other source is not requested",
+  );
+}
+
 async function testSuppliedResourceKindsCoversIndexUpdaterImports() {
   const { resourceKindsModule } = createModule();
   const importedNames = collectResourceKindsImportNames();
@@ -1399,6 +1560,8 @@ async function main() {
   await testAbsentLicenseFilesCostNoRequests();
   await testListedLicenseIsReadFromPrivateRepository();
   await testLicenseHiddenByPathFiltersIsStillFound();
+  await testSsoLimitDefersOnlyThatOwner();
+  await testGitStandsInForAnUnusableApi();
   await testScannedSkillsCarryInvocationMetadata();
   await testSuppliedResourceKindsCoversIndexUpdaterImports();
   await testExternalRegistryParsersBuildNormalizedSkills();

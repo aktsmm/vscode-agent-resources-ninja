@@ -15,10 +15,12 @@ import {
   classifyGitHubTransportFailure,
   createGitHubResponseError,
   extractSsoAuthorizationUrl,
+  getGitHubSsoCredential,
   GitHubFailureKind,
   GitHubRootCause,
   rankGitHubFailureKind,
   retryGitHubRequestAnonymously,
+  toSsoSessionUrl,
 } from "./githubResponse";
 import { logger } from "./logger";
 
@@ -99,6 +101,8 @@ export function recordGitHubQuota(
  */
 export function getLowGitHubQuota(
   now: number = Date.now(),
+  /** Used once an SSO refusal made the anonymous reading specific to one owner. */
+  ignoreAnonymous: boolean = false,
 ): { resetAt?: string } | undefined {
   const isCurrent = (reading: QuotaReading | undefined): boolean =>
     !!reading &&
@@ -106,7 +110,7 @@ export function getLowGitHubQuota(
     (reading.resetAt === undefined || reading.resetAt > now);
   const quota = isCurrent(authenticatedQuota)
     ? authenticatedQuota
-    : isCurrent(anonymousQuota)
+    : !ignoreAnonymous && isCurrent(anonymousQuota)
       ? anonymousQuota
       : undefined;
   if (
@@ -517,10 +521,16 @@ export async function fetchGitHubWithOptionalAuthRetry(
       if (kind !== "sso-required" && kind !== "classic-pat-forbidden") {
         return;
       }
+      const credential = getGitHubSsoCredential(token);
+      const authorizationUrl = extractSsoAuthorizationUrl(candidate.headers);
       const cause: GitHubRootCause = {
         kind,
         owner: getGitHubBlocklistOwner(targetUrl),
-        ssoAuthorizationUrl: extractSsoAuthorizationUrl(candidate.headers),
+        ssoCredential: credential,
+        ssoAuthorizationUrl:
+          credential === "classic-pat"
+            ? authorizationUrl
+            : toSsoSessionUrl(authorizationUrl),
       };
       if (
         markGitHubCredentialBlocked(

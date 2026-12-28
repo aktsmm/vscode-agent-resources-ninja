@@ -36,6 +36,7 @@ import { resetGitHubCredentialBlocklist } from "./githubCredentialBlocklist";
 import {
   containsHttpStatus,
   createGitHubResponseError,
+  getPublicRepoFallback,
 } from "./githubResponse";
 import {
   GitHubDirectoryEntry,
@@ -1220,6 +1221,67 @@ export function getUninstallAllowedRootUris(
 }
 
 /**
+ * The same directory listing read with git, shaped like the contents API, when
+ * the API cannot be used for it. Files are pinned to the commit that was read.
+ */
+async function listDirectoryWithGit(
+  error: unknown,
+  owner: string,
+  repo: string,
+  apiPath: string,
+  branch: string,
+): Promise<GitHubDirectoryEntry[] | GitHubDirectoryEntry | undefined> {
+  const snapshot = await getPublicRepoFallback(error)?.readTree({
+    owner,
+    repo,
+    ref: branch,
+  });
+  if (!snapshot || snapshot.truncated) {
+    return undefined;
+  }
+  const rawUrl = (filePath: string) =>
+    `https://raw.githubusercontent.com/${owner}/${repo}/${snapshot.commitSha}/${encodeGitHubPathForUrl(filePath)}`;
+  const self = apiPath
+    ? snapshot.entries.find((entry) => entry.path === apiPath)
+    : undefined;
+  if (apiPath && self?.type !== "tree") {
+    if (self?.mode === "120000") {
+      // The raw content of a link is its target.
+      const response = await fetchGitHubWithOptionalAuthRetry(rawUrl(apiPath), {
+        accept: "text/plain",
+      });
+      if (!response.ok) {
+        throw new Error(`Failed to list directory: ${response.status}`);
+      }
+      const target = await response.text();
+      return { name: apiPath, type: "symlink", download_url: null, target };
+    }
+    throw new Error(
+      self
+        ? `Path is not a directory: ${apiPath}`
+        : "Failed to list directory: 404",
+    );
+  }
+  const prefix = apiPath ? `${apiPath}/` : "";
+  return snapshot.entries
+    .filter(
+      (entry) =>
+        entry.path.startsWith(prefix) &&
+        !entry.path.slice(prefix.length).includes("/"),
+    )
+    .map((entry) => ({
+      name: entry.path.slice(prefix.length),
+      type:
+        entry.type === "tree"
+          ? "dir"
+          : entry.mode === "120000"
+            ? "symlink"
+            : "file",
+      download_url: entry.type === "blob" ? rawUrl(entry.path) : null,
+    }));
+}
+
+/**
  * GitHub API でフォルダ内のファイル一覧を取得
  */
 async function listGitHubDirectoryInternal(
@@ -1242,31 +1304,46 @@ async function listGitHubDirectoryInternal(
     .map((segment) => encodeURIComponent(segment))
     .join("/");
   const url = `https://api.github.com/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
-  const response = await fetchGitHubWithOptionalAuthRetry(url, {
-    accept: "application/vnd.github.v3+json",
-    token,
-  });
-  if (!response.ok) {
-    if (
-      response.status === 401 ||
-      response.status === 403 ||
-      response.status === 429
-    ) {
-      const bodyText = await response
-        .clone()
-        .text()
-        .catch(() => "");
-      throw createGitHubResponseError(
-        response,
-        bodyText,
-        `Failed to list directory ${owner}/${repo}/${normalizedPath}`,
-      );
+  let data: GitHubDirectoryEntry[] | GitHubDirectoryEntry;
+  try {
+    const response = await fetchGitHubWithOptionalAuthRetry(url, {
+      accept: "application/vnd.github.v3+json",
+      token,
+    });
+    if (!response.ok) {
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        response.status === 429
+      ) {
+        const bodyText = await response
+          .clone()
+          .text()
+          .catch(() => "");
+        throw createGitHubResponseError(
+          response,
+          bodyText,
+          `Failed to list directory ${owner}/${repo}/${normalizedPath}`,
+        );
+      }
+      throw new Error(`Failed to list directory: ${response.status}`);
     }
-    throw new Error(`Failed to list directory: ${response.status}`);
+    data = (await response.json()) as
+      | GitHubDirectoryEntry[]
+      | GitHubDirectoryEntry;
+  } catch (error) {
+    const fallback = await listDirectoryWithGit(
+      error,
+      owner,
+      repo,
+      apiPath,
+      branch,
+    );
+    if (!fallback) {
+      throw error;
+    }
+    data = fallback;
   }
-  const data = (await response.json()) as
-    | GitHubDirectoryEntry[]
-    | GitHubDirectoryEntry;
 
   if (Array.isArray(data)) {
     return data;

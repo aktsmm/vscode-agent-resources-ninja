@@ -927,12 +927,12 @@ test("both terminal outcomes of a promised retry reach the user", () => {
   );
   assert.match(
     extensionSource,
-    /if \(result\.succeeded\.length > 0 && claimed\.origin === "manual"\) \{/,
+    /if \(result\.succeeded\.length > 0 && manual\) \{/,
     "a resume that recovered nothing must not claim a recovery",
   );
   assert.match(
     extensionSource,
-    /pending\.origin !== "manual" &&[\s\S]{0,200}=== "never"/,
+    /=== "never"[\s\S]{0,300}getRateLimitResumeEntry\(record, id\)\.origin !== "manual"/,
     "a deferred stale update never resumes once stale updates are off",
   );
 });

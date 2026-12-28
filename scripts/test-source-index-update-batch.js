@@ -319,6 +319,85 @@ const {
     assert.deepStrictEqual(result.skipped, ["third"]);
   });
 
+  await test("an SSO limit defers only that owner and the run goes on", async () => {
+    const source = (id, owner) => ({
+      id,
+      url: `https://github.com/${owner}/${id}`,
+    });
+    const entries = [
+      source("docs", "MicrosoftDocs"),
+      source("codex", "other"),
+      source("docs-2", "MicrosoftDocs"),
+      source("azure", "microsoft"),
+      source("plugins", "github"),
+    ];
+    const ssoLimit = (owner, retryNotBefore) =>
+      new githubResponseModule.GitHubResponseError(
+        "rate-limit",
+        403,
+        "rate limit",
+        undefined,
+        {
+          rootCauseKind: "sso-required",
+          rootCauseOwner: owner,
+          authenticated: false,
+          retryNotBefore,
+        },
+      );
+    const calls = [];
+    const ignored = [];
+    const result = await runSourceIndexUpdateBatch(
+      entries,
+      [],
+      async (value, entry) => {
+        calls.push(entry.id);
+        if (entry.id === "docs") {
+          throw ssoLimit("microsoftdocs", "2026-06-24T12:10:00.000Z");
+        }
+        if (entry.id === "azure") {
+          throw ssoLimit("microsoft", "2026-06-24T12:40:00.000Z");
+        }
+        return value;
+      },
+      (ignoreAnonymous) => {
+        ignored.push(ignoreAnonymous);
+        return undefined;
+      },
+    );
+    assert.deepStrictEqual(calls, ["docs", "codex", "azure", "plugins"]);
+    assert.deepStrictEqual(result.succeeded.map((s) => s.id), ["codex", "plugins"]);
+    assert.deepStrictEqual(result.skipped.map((s) => s.id), ["docs-2"]);
+    assert.deepStrictEqual(ignored, [false, true, true, true]);
+
+    const plan = planRateLimitResume(result.failures, result.skipped, {
+      nowMs: Date.parse("2026-06-24T12:00:00.000Z"),
+    });
+    assert.deepStrictEqual(plan.sourceIds, ["docs", "azure", "docs-2"]);
+    assert.deepStrictEqual(plan.retry, {
+      docs: { notBefore: "2026-06-24T12:10:00.000Z" },
+      azure: { notBefore: "2026-06-24T12:40:00.000Z" },
+      "docs-2": { notBefore: "2026-06-24T12:10:00.000Z" },
+    });
+    assert.strictEqual(plan.retryNotBefore, "2026-06-24T12:10:00.000Z");
+  });
+
+  await test("an authenticated rate limit still stops every source", async () => {
+    const result = await runSourceIndexUpdateBatch(
+      [{ id: "a", url: "https://github.com/x/a" }, { id: "b", url: "https://github.com/y/b" }],
+      [],
+      async () => {
+        throw new githubResponseModule.GitHubResponseError(
+          "rate-limit",
+          403,
+          "rate limit",
+          undefined,
+          { rootCauseKind: "sso-required", rootCauseOwner: "x", authenticated: true },
+        );
+      },
+    );
+    assert.deepStrictEqual(result.skipped.map((s) => s.id), ["b"]);
+  });
+
   console.log("Source index update batch tests passed");
 })().catch((error) => {
   console.error(error);

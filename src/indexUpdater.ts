@@ -87,8 +87,13 @@ import {
   createGitHubResponseError,
   formatGitHubFailureLogLine,
   getGitHubEffectiveFailureKind,
+  GH_SSO_REFRESH_COMMAND,
+  getPublicRepoFallback,
+  getSourceOwner,
+  getSsoDeferredOwner,
   GitHubResponseError,
   isGitHubResponseError,
+  type PublicTreeSnapshot,
 } from "./githubResponse";
 import {
   readSharedResourceIndex,
@@ -115,8 +120,10 @@ import {
 const FETCH_CONCURRENCY = 8;
 
 /** The error a bulk update raises instead of spending the last of the API quota. */
-export function getQuotaStopError(): GitHubResponseError | undefined {
-  const low = getLowGitHubQuota();
+export function getQuotaStopError(
+  ignoreAnonymous: boolean = false,
+): GitHubResponseError | undefined {
+  const low = getLowGitHubQuota(Date.now(), ignoreAnonymous);
   return low
     ? new GitHubResponseError(
         "rate-limit",
@@ -610,6 +617,31 @@ async function fetchGitHubRepositoryMetadata(
   }
 }
 
+/**
+ * The tree read with git when the API cannot be used, or undefined when the
+ * failure is of another kind or the repository cannot be cloned anonymously.
+ */
+async function readPublicTree(
+  failure: unknown,
+  owner: string,
+  repo: string,
+  ref: string | undefined,
+): Promise<PublicTreeSnapshot | undefined> {
+  const snapshot = await getPublicRepoFallback(failure)?.readTree({
+    owner,
+    repo,
+    ref,
+  });
+  if (!snapshot) {
+    return undefined;
+  }
+  throwIfTreeResponseTruncated(snapshot, owner, repo, snapshot.branch);
+  logger.info(
+    `[Source Index] The GitHub API could not be used for ${owner}/${repo}; read it with git instead (repository ID ${snapshot.repoId} from its public page).`,
+  );
+  return snapshot;
+}
+
 function throwIfTreeResponseTruncated(
   data: { truncated?: boolean },
   owner: string,
@@ -772,7 +804,10 @@ export async function scanRepositoryForSkills(
     Source,
     "id" | "name" | "repoId" | "scanner" | "includePaths" | "excludePaths"
   >,
-  scanOptions?: { allowRepositoryChange?: boolean },
+  scanOptions?: {
+    allowRepositoryChange?: boolean;
+    quotaStop?: GitHubResponseError;
+  },
 ): Promise<ScanResult | null> {
   const normalizedRepoUrl = normalizeGitHubRepoUrl(repoUrl);
   // URLからowner/repoを抽出
@@ -784,11 +819,50 @@ export async function scanRepositoryForSkills(
   const [, requestedOwner, requestedRepo] = match;
   const requestedRepoName = requestedRepo.replace(/\.git$/, "");
 
-  const metadata = await fetchGitHubRepositoryMetadata(
-    requestedOwner,
-    requestedRepoName,
-    token,
-  );
+  // The git reader only returns the repository whose public page shows the
+  // recorded id; checked here too, so another repository never replaces it.
+  const readIdentifiedTree = async (
+    failure: unknown,
+    owner: string,
+    repo: string,
+    ref: string | undefined,
+  ): Promise<PublicTreeSnapshot | undefined> => {
+    const snapshot = await readPublicTree(failure, owner, repo, ref);
+    if (
+      snapshot &&
+      sourceOptions?.repoId !== undefined &&
+      !scanOptions?.allowRepositoryChange &&
+      snapshot.repoId !== sourceOptions.repoId
+    ) {
+      logger.info(
+        `[Source Index] Kept the current index of ${owner}/${repo}: its repository ID changed.`,
+      );
+      return undefined;
+    }
+    return snapshot;
+  };
+
+  // With the quota nearly spent, only the git fallback may read the repository.
+  const quotaStop = scanOptions?.quotaStop;
+  const quotaSnapshot = quotaStop
+    ? await readIdentifiedTree(
+        quotaStop,
+        requestedOwner,
+        requestedRepoName,
+        preferredBranch,
+      )
+    : undefined;
+  if (quotaStop && !quotaSnapshot) {
+    throw quotaStop;
+  }
+
+  const metadata = quotaSnapshot
+    ? undefined
+    : await fetchGitHubRepositoryMetadata(
+        requestedOwner,
+        requestedRepoName,
+        token,
+      );
 
   assertSourceRepositoryIdentity({
     sourceId: sourceOptions?.id,
@@ -812,11 +886,16 @@ export async function scanRepositoryForSkills(
     : normalizedRepoUrl;
 
   // ブランチを決定: 指定されたブランチ → デフォルトブランチ → フォールバック
-  const branch = preferredBranch || metadata?.defaultBranch || "main";
+  const branch =
+    quotaSnapshot?.branch ||
+    preferredBranch ||
+    metadata?.defaultBranch ||
+    "main";
 
   // A registry that could not be read says nothing about the repository itself, so
   // the tree scan that follows must not report its zero as a confirmed empty source.
   let registryFallback = false;
+  let gitRepoId: number | undefined;
   const applyRepositoryIdentity = (result: ScanResult | null) => {
     if (!result) {
       return result;
@@ -824,7 +903,7 @@ export async function scanRepositoryForSkills(
     result.source = {
       ...result.source,
       url: canonicalRepoUrl,
-      repoId: metadata?.id ?? sourceOptions?.repoId,
+      repoId: metadata?.id ?? gitRepoId ?? sourceOptions?.repoId,
     };
     if (registryFallback) {
       result.resourceCandidateCount = result.resourceCandidateCount || 1;
@@ -848,11 +927,47 @@ export async function scanRepositoryForSkills(
     registryFallback = true;
   }
 
+  const scanSnapshot = async (snapshot: PublicTreeSnapshot) => {
+    gitRepoId = snapshot.repoId;
+    return applyRepositoryIdentity(
+      await processTreeResponse(
+        { tree: snapshot.entries },
+        owner,
+        repoName,
+        canonicalRepoUrl,
+        snapshot.branch,
+        token,
+        sourceOptions,
+      ),
+    );
+  };
+  if (quotaSnapshot) {
+    return scanSnapshot(quotaSnapshot);
+  }
+
   // リポジトリのツリーを取得
   const treeUrl = `https://api.github.com/repos/${owner}/${repoName}/git/trees/${branch}?recursive=1`;
   const response = await githubFetch(treeUrl, token);
 
   if (!response.ok) {
+    const bodyText = await response
+      .clone()
+      .text()
+      .catch(() => "");
+    const failure = createGitHubResponseError(
+      response,
+      bodyText,
+      `GitHub tree request failed for ${owner}/${repoName}`,
+    );
+    const snapshot = await readIdentifiedTree(
+      failure,
+      owner,
+      repoName,
+      preferredBranch ?? metadata?.defaultBranch,
+    );
+    if (snapshot) {
+      return scanSnapshot(snapshot);
+    }
     if (response.status === 404 && !preferredBranch) {
       // 指定ブランチがない場合のみ別のブランチを試す
       const fallbackBranch = branch === "main" ? "master" : "main";
@@ -887,15 +1002,7 @@ export async function scanRepositoryForSkills(
     if (response.status === 401 || response.status === 404) {
       throw createPrivateRepositoryAccessError(owner, repoName, response);
     }
-    const bodyText = await response
-      .clone()
-      .text()
-      .catch(() => "");
-    throw createGitHubResponseError(
-      response,
-      bodyText,
-      `GitHub tree request failed for ${owner}/${repoName}`,
-    );
+    throw failure;
   }
 
   const responseData = (await response.json()) as {
@@ -2177,7 +2284,7 @@ export async function updateIndexFromSourcesWithResult(
   const scannedSourceIds: string[] = [];
   const succeeded: Source[] = [];
   const failures: Array<{ entry: Source; error: unknown }> = [];
-  let skipped: Source[] = [];
+  const skipped: Source[] = [];
   const unchanged: Source[] = [];
 
   const sharedIndex = await readSharedResourceIndex();
@@ -2213,15 +2320,25 @@ export async function updateIndexFromSourcesWithResult(
   }
 
   let cancelled = false;
+  const deferredOwners = new Set<string>();
   for (let sourceIndex = 0; sourceIndex < scanOrder.length; sourceIndex += 1) {
     const source = scanOrder[sourceIndex];
     if (options?.isCancelled?.()) {
       cancelled = true;
-      skipped = scanOrder.slice(sourceIndex);
-      for (const skippedSource of skipped) {
+      for (const skippedSource of scanOrder.slice(sourceIndex)) {
+        skipped.push(skippedSource);
         preserveExistingSource(skippedSource);
       }
       break;
+    }
+    // SSO pushed this owner onto the anonymous quota; other owners can go on.
+    if (deferredOwners.has(getSourceOwner(source) ?? "")) {
+      skipped.push(source);
+      preserveExistingSource(source);
+      progress?.report({
+        increment: totalSources > 0 ? 100 / totalSources : 100,
+      });
+      continue;
     }
     try {
       progress?.report({
@@ -2249,15 +2366,12 @@ export async function updateIndexFromSourcesWithResult(
       }
 
       // ソースに設定されたブランチを使用
-      const quotaStop = getQuotaStopError();
-      if (quotaStop) {
-        throw quotaStop;
-      }
       const result = await scanRepositoryForSkills(
         source.url,
         token,
         source.branch,
         source,
+        { quotaStop: getQuotaStopError(deferredOwners.size > 0) },
       );
       if (!result) {
         throw new Error(`Failed to scan repository: ${source.url}`);
@@ -2326,8 +2440,13 @@ export async function updateIndexFromSourcesWithResult(
       failures.push({ entry: source, error });
       preserveExistingSource(source);
       if (isGitHubResponseError(error) && error.kind === "rate-limit") {
-        skipped = scanOrder.slice(sourceIndex + 1);
-        for (const skippedSource of skipped) {
+        const owner = getSsoDeferredOwner(error);
+        if (owner) {
+          deferredOwners.add(owner);
+          continue;
+        }
+        for (const skippedSource of scanOrder.slice(sourceIndex + 1)) {
+          skipped.push(skippedSource);
           preserveExistingSource(skippedSource);
         }
         break;
@@ -2402,6 +2521,8 @@ export async function updateIndexFromSingleSource(
     allowEmptyResult?: boolean;
     /** Checked before saving, so a cancelled update changes nothing. */
     isCancelled?: () => boolean;
+    /** The quota is nearly spent; only the git fallback may read the repository. */
+    quotaStop?: GitHubResponseError;
   },
 ): Promise<SkillIndex> {
   assertMutableIndexShape(currentIndex, `update source ${sourceId}`);
@@ -2447,6 +2568,7 @@ export async function updateIndexFromSingleSource(
     token,
     source.branch,
     source,
+    { quotaStop: options?.quotaStop },
   );
 
   if (!result) {
@@ -3271,6 +3393,12 @@ export async function showAuthHelp(
   const ssoAuthorizationUrl = isGitHubResponseError(error)
     ? error.ssoAuthorizationUrl
     : undefined;
+  // gh and app tokens are granted SSO by signing in and refreshing the login.
+  const needsGhRefresh =
+    Boolean(ssoAuthorizationUrl) &&
+    isGitHubResponseError(error) &&
+    error.ssoCredential !== "classic-pat";
+  const copyCommandLabel = messages.actionCopyCommand();
   const policy = getGitHubAuthRecoveryPolicy({
     source,
     hasClearableToken,
@@ -3290,21 +3418,42 @@ export async function showAuthHelp(
     ghCliStatus?.activeLogin
       ? messages.githubAuthActiveGhCliAccount(ghCliStatus.activeLogin)
       : undefined,
+    needsGhRefresh
+      ? messages.ssoDialogSteps(GH_SSO_REFRESH_COMMAND)
+      : undefined,
   ]
     .filter((line): line is string => Boolean(line))
     .join("\n");
 
-  const action = await vscode.window.showErrorMessage(
-    message,
-    ...(policy.showOpenSsoSession ? [openSsoSessionLabel] : []),
-    ...(policy.showSettings ? [openSettingsLabel] : []),
-    ...(policy.showGhLogin ? [authWithGhCliLabel] : []),
-    ...(policy.showGhInstall ? [installGhCliLabel] : []),
-    ...(policy.showClearToken ? [clearStoredTokenLabel] : []),
-    ...(policy.showGitHubTokenPage ? [openGitHubTokenPageLabel] : []),
-    ...(ghCliCandidates.length > 0 ? [switchGhCliAccountLabel] : []),
-    cancelLabel,
-  );
+  const showDialog = () =>
+    vscode.window.showErrorMessage(
+      message,
+      ...(policy.showOpenSsoSession ? [openSsoSessionLabel] : []),
+      ...(needsGhRefresh ? [copyCommandLabel] : []),
+      ...(policy.showSettings ? [openSettingsLabel] : []),
+      ...(policy.showGhLogin ? [authWithGhCliLabel] : []),
+      ...(policy.showGhInstall ? [installGhCliLabel] : []),
+      ...(policy.showClearToken ? [clearStoredTokenLabel] : []),
+      ...(policy.showGitHubTokenPage ? [openGitHubTokenPageLabel] : []),
+      ...(ghCliCandidates.length > 0 ? [switchGhCliAccountLabel] : []),
+      cancelLabel,
+    );
+  let action = await showDialog();
+  let ssoStepStarted = false;
+  // Signing in and copying the command are two steps, and a click closes the dialog.
+  while (
+    needsGhRefresh &&
+    (action === copyCommandLabel || action === openSsoSessionLabel)
+  ) {
+    ssoStepStarted = true;
+    if (action === copyCommandLabel) {
+      await vscode.env.clipboard.writeText(GH_SSO_REFRESH_COMMAND);
+    } else if (ssoAuthorizationUrl) {
+      resetGitHubCredentialBlocklist();
+      await vscode.env.openExternal(vscode.Uri.parse(ssoAuthorizationUrl));
+    }
+    action = await showDialog();
+  }
 
   if (action === switchGhCliAccountLabel) {
     const selected = await vscode.window.showQuickPick(
@@ -3367,7 +3516,8 @@ export async function showAuthHelp(
       action === installGhCliLabel ||
       action === clearStoredTokenLabel ||
       action === openGitHubTokenPageLabel ||
-      action === openSsoSessionLabel
+      action === openSsoSessionLabel ||
+      ssoStepStarted
         ? "manual-action-started"
         : "dismissed",
   };

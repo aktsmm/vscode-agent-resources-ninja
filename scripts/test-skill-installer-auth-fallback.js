@@ -34,6 +34,9 @@ function requireTypeScriptModule(filePath, stubs = {}) {
     if (Object.prototype.hasOwnProperty.call(stubs, request)) {
       return stubs[request];
     }
+    if (request === "./githubResponse") {
+      return requireTypeScriptModule(path.join(path.dirname(filePath), "githubResponse.ts"));
+    }
     return originalLoad(request, parent, isMain);
   };
 
@@ -213,6 +216,63 @@ async function main() {
         );
         assert.strictEqual(entries.length, 1);
         assert.strictEqual(entries[0].name, "SKILL.md");
+
+        // With the API rate limited, git lists the folder like the contents API.
+        const commit = "1".repeat(40);
+        githubResponseModule.registerPublicRepoReader({
+          readTree: async () => ({
+            commitSha: commit,
+            truncated: false,
+            entries: [
+              { path: "skills", type: "tree", mode: "040000" },
+              { path: "skills/a", type: "tree", mode: "040000" },
+              { path: "skills/a/SKILL.md", type: "blob", mode: "100644" },
+              { path: "skills/a/docs", type: "tree", mode: "040000" },
+              { path: "skills/a/docs/x.md", type: "blob", mode: "100644" },
+              { path: "skills/a/shared", type: "blob", mode: "120000" },
+              { path: "skills/a/vendor", type: "commit", mode: "160000" },
+              { path: "shared", type: "tree", mode: "040000" },
+              { path: "shared/y.md", type: "blob", mode: "100644" },
+            ],
+          }),
+        });
+        global.fetch = async (url) =>
+          url.startsWith("https://api.github.com/")
+            ? new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+                status: 403,
+                headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1" },
+              })
+            : new Response("../../shared");
+        const listed = await listGitHubDirectory("acme", "tools", "skills/a", "main");
+        assert.deepStrictEqual(
+          listed.map((entry) => [entry.name, entry.type, !!entry.download_url]),
+          [
+            ["SKILL.md", "file", true],
+            ["docs", "dir", false],
+            ["shared", "symlink", true],
+            ["vendor", "file", false],
+          ],
+        );
+        assert.strictEqual(
+          listed[0].download_url,
+          `https://raw.githubusercontent.com/acme/tools/${commit}/skills/a/SKILL.md`,
+        );
+        assert.deepStrictEqual(
+          (await listGitHubDirectory("acme", "tools", "skills/a/shared", "main")).map(
+            (entry) => entry.name,
+          ),
+          ["y.md"],
+          "a linked folder is followed",
+        );
+        await assert.rejects(
+          listGitHubDirectory("acme", "tools", "skills/none", "main"),
+          /404/,
+        );
+        githubResponseModule.registerPublicRepoReader(undefined);
+        await assert.rejects(
+          listGitHubDirectory("acme", "tools", "skills/a", "main"),
+          (error) => error.kind === "rate-limit",
+        );
       },
     },
     {
@@ -472,6 +532,7 @@ async function main() {
               path.join(__dirname, "..", "src", "gitHubRefSafety.ts"),
             ),
             "./githubFetch": githubFetchModule,
+            "./githubResponse": githubResponseModule,
             "./logger": { logger: { info() {}, warn() {}, error() {} } },
             "./retiredSources": requireTypeScriptModule(
               path.join(__dirname, "..", "src", "retiredSources.ts"),
@@ -517,6 +578,32 @@ async function main() {
           (error) => error.kind === "rate-limit",
         );
         assert.deepStrictEqual(calls.map((call) => call.method), ["HEAD", "HEAD", "GET"]);
+
+        // git answers for a public repository when the API cannot.
+        githubResponseModule.registerPublicRepoReader({
+          readDefaultBranch: async () => "trunk",
+        });
+        for (const name of ["git-probe", "git-api"]) {
+          global.fetch = async (url, options = {}) =>
+            options.method === "HEAD" && name === "git-api"
+              ? new Response(null, { status: 404 })
+              : new Response("rate limit exceeded", {
+                  status: 429,
+                  headers: { "x-ratelimit-remaining": "0" },
+                });
+          assert.strictEqual(
+            await skillIndexModule.getDefaultBranch(
+              `https://github.com/example/${name}`,
+              undefined,
+              "skills/example/SKILL.md",
+              Date.now,
+              true,
+            ),
+            "trunk",
+            name,
+          );
+        }
+        githubResponseModule.registerPublicRepoReader(undefined);
       },
     },
     {

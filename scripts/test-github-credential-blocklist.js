@@ -436,11 +436,25 @@ async function runSsoRateLimitTests() {
     assert.strictEqual(error.rootCauseKind, "sso-required");
     assert.strictEqual(error.rootCauseOwner, "contoso");
     assert.strictEqual(error.authenticated, false);
+    assert.strictEqual(error.ssoCredential, "session");
+    assert.strictEqual(
+      error.ssoAuthorizationUrl,
+      "https://github.com/enterprises/contoso-ent/sso",
+      "a gh token gets the sign-in page without the request parameter",
+    );
+    assert.ok(githubResponse.isGitHubSsoRateLimit(error));
+  });
+
+  await test("a classic PAT keeps the authorization request on a later limit", async () => {
+    await rejectOwnerForSso("ghp_classic");
+    const { error } = await fetchAsError(API_URL, "ghp_classic", [
+      () => rateLimitResponse(),
+    ]);
+    assert.strictEqual(error.ssoCredential, "classic-pat");
     assert.strictEqual(
       error.ssoAuthorizationUrl,
       `https://github.com/enterprises/contoso-ent/sso?authorization_request=${SSO_REQUEST_SECRET}`,
     );
-    assert.ok(githubResponse.isGitHubSsoRateLimit(error));
   });
 
   await test("a 429 anonymous rate limit names SSO too", async () => {
@@ -772,25 +786,38 @@ async function runSsoUrlTests() {
   });
 
   await test("an SSO failure carries the authorization URL onto the error", async () => {
-    const { request } = createRecordingRequest([
-      () => ssoResponse(),
-      () =>
-        new Response(JSON.stringify({ message: "Not Found" }), { status: 404 }),
-    ]);
-    const response = await githubFetch.fetchGitHubWithOptionalAuthRetry(
-      API_URL,
-      { accept: "application/json", token: "sso-token", request },
-    );
-    const error = githubResponse.createGitHubResponseError(
-      response,
-      await response.clone().text(),
-      "GitHub tree request failed",
-    );
-    assert.strictEqual(error.kind, "sso-required");
-    assert.strictEqual(
-      error.ssoAuthorizationUrl,
-      "https://github.com/orgs/contoso/sso?authorization_request=ABC123",
-    );
+    for (const [token, credential, expected] of [
+      [
+        "ghp_classic",
+        "classic-pat",
+        "https://github.com/orgs/contoso/sso?authorization_request=ABC123",
+      ],
+      // gh CLI, OAuth and app tokens: the authorization link 404s for them.
+      ["gho_cli", "session", "https://github.com/orgs/contoso/sso"],
+      ["ghu_app", "session", "https://github.com/orgs/contoso/sso"],
+      ["github_pat_fine", "session", "https://github.com/orgs/contoso/sso"],
+    ]) {
+      blocklist.resetGitHubCredentialBlocklist();
+      const { request } = createRecordingRequest([
+        () => ssoResponse(),
+        () =>
+          new Response(JSON.stringify({ message: "Not Found" }), {
+            status: 404,
+          }),
+      ]);
+      const response = await githubFetch.fetchGitHubWithOptionalAuthRetry(
+        API_URL,
+        { accept: "application/json", token, request },
+      );
+      const error = githubResponse.createGitHubResponseError(
+        response,
+        await response.clone().text(),
+        "GitHub tree request failed",
+      );
+      assert.strictEqual(error.kind, "sso-required");
+      assert.strictEqual(error.ssoCredential, credential, token);
+      assert.strictEqual(error.ssoAuthorizationUrl, expected, token);
+    }
   });
 }
 
@@ -905,7 +932,7 @@ async function runLeakGuards() {
     ]);
     const response = await githubFetch.fetchGitHubWithOptionalAuthRetry(
       API_URL,
-      { accept: "application/json", token: "sso-token", request },
+      { accept: "application/json", token: "ghp_classic", request },
     );
     const error = githubResponse.createGitHubResponseError(
       response,

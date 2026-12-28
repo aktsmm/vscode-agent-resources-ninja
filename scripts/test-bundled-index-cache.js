@@ -26,7 +26,9 @@ function requireTypeScriptModule(filePath, stubs = {}) {
   Module._load = (request, parent, isMain) =>
     Object.prototype.hasOwnProperty.call(stubs, request)
       ? stubs[request]
-      : originalLoad(request, parent, isMain);
+      : request === "./githubResponse"
+        ? requireTypeScriptModule(path.join(path.dirname(filePath), "githubResponse.ts"))
+        : originalLoad(request, parent, isMain);
   try {
     loaded._compile(transpiled.outputText, filePath);
   } finally {

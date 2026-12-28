@@ -15,6 +15,10 @@ import {
   loadSharedStoresIntoSkillIndex,
   syncSharedStoresFromSkillIndex,
 } from "./sharedResourceIndexStore";
+import {
+  createGitHubResponseError,
+  getPublicRepoFallback,
+} from "./githubResponse";
 import type {
   SkillExecutionContext,
   SkillInvocation,
@@ -1359,6 +1363,34 @@ export async function getDefaultBranch(
 
   const [, owner, repo] = match;
 
+  const readWithGit = async (failure: unknown): Promise<string | undefined> => {
+    const branch = await getPublicRepoFallback(failure)?.readDefaultBranch(
+      owner,
+      repo,
+      signal,
+    );
+    signal?.throwIfAborted();
+    if (branch) {
+      branchCache.set(repoUrl, { branch });
+    }
+    return branch;
+  };
+  let probed: string | undefined;
+  const probeBranch = async (
+    rawUrl: string,
+    authenticatedUrl: string,
+  ): Promise<boolean> => {
+    try {
+      return await checkUrlExists(rawUrl, token, authenticatedUrl, stopOnRateLimit, signal);
+    } catch (error) {
+      probed = signal?.aborted ? undefined : await readWithGit(error);
+      if (!probed) {
+        throw error;
+      }
+      return false;
+    }
+  };
+
   // HEAD リクエストで main/master を確認
   const branches = ["main", "master"];
   for (const branch of branches) {
@@ -1367,15 +1399,19 @@ export async function getDefaultBranch(
     const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${encodeGitHubPathForUrl(testFile)}`;
     const authenticatedUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${encodeGitHubPathForUrl(testFile)}?ref=${encodeURIComponent(branch)}`;
 
-    if (await checkUrlExists(rawUrl, token, authenticatedUrl, stopOnRateLimit, signal)) {
+    if (await probeBranch(rawUrl, authenticatedUrl)) {
       signal?.throwIfAborted();
       branchCache.set(repoUrl, { branch });
       return branch;
+    }
+    if (probed) {
+      return probed;
     }
   }
 
   // HEAD リクエストで判定できない場合は GitHub API で取得
   const apiUrl = `https://api.github.com/repos/${owner}/${repo}`;
+  let failure: unknown;
   try {
     const response = await fetchGitHubWithOptionalAuthRetry(apiUrl, {
       accept: "application/vnd.github.v3+json",
@@ -1390,14 +1426,25 @@ export async function getDefaultBranch(
         branchCache.set(repoUrl, { branch });
         return branch;
       }
+    } else if (response.status === 403 || response.status === 429) {
+      failure = createGitHubResponseError(
+        response,
+        await response.clone().text().catch(() => ""),
+        "Default branch",
+      );
     }
   } catch (error) {
     if (signal?.aborted) {
       throw error;
     }
-    throwOnBranchRateLimit(error, stopOnRateLimit);
-    // API エラー時はフォールバック
+    failure = error;
   }
+  const gitBranch = await readWithGit(failure);
+  if (gitBranch) {
+    return gitBranch;
+  }
+  // API エラー時はフォールバック
+  throwOnBranchRateLimit(failure, stopOnRateLimit);
 
   // フォールバック
   signal?.throwIfAborted();

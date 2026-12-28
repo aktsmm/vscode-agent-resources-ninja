@@ -28,6 +28,9 @@ function requireTypeScriptModule(filePath, stubs = {}) {
     if (Object.prototype.hasOwnProperty.call(stubs, request)) {
       return stubs[request];
     }
+    if (request === "./githubResponse") {
+      return requireTypeScriptModule(path.join(path.dirname(filePath), "githubResponse.ts"));
+    }
     return originalLoad(request, parent, isMain);
   };
 

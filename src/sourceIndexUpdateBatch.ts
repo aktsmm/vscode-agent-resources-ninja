@@ -1,4 +1,6 @@
 import {
+  getSourceOwner,
+  getSsoDeferredOwner,
   GITHUB_RATE_LIMIT_FALLBACK_WAIT_MS,
   isGitHubResponseError,
 } from "./githubResponse";
@@ -19,18 +21,26 @@ export async function runSourceIndexUpdateBatch<TEntry, TValue>(
   entries: TEntry[],
   initialValue: TValue,
   update: (value: TValue, entry: TEntry) => Promise<TValue>,
-  /** A rate-limit error here stops before the next request spends the quota. */
-  stopBefore?: () => unknown,
+  /**
+   * A rate-limit error here stops before the next request spends the quota.
+   * After an owner was deferred, the anonymous reading no longer applies.
+   */
+  stopBefore?: (ignoreAnonymousQuota: boolean) => unknown,
 ): Promise<SourceIndexUpdateBatchResult<TEntry, TValue>> {
   let value = initialValue;
   const succeeded: TEntry[] = [];
   const failures: SourceIndexUpdateFailure<TEntry>[] = [];
-  let skipped: TEntry[] = [];
+  const skipped: TEntry[] = [];
+  const deferredOwners = new Set<string>();
 
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index];
+    if (deferredOwners.has(getSourceOwner(entry) ?? "")) {
+      skipped.push(entry);
+      continue;
+    }
     try {
-      const stop = stopBefore?.();
+      const stop = stopBefore?.(deferredOwners.size > 0);
       if (stop) {
         throw stop;
       }
@@ -46,7 +56,12 @@ export async function runSourceIndexUpdateBatch<TEntry, TValue>(
         value = carried;
       }
       if (isGitHubResponseError(error) && error.kind === "rate-limit") {
-        skipped = entries.slice(index + 1);
+        const owner = getSsoDeferredOwner(error);
+        if (owner) {
+          deferredOwners.add(owner);
+          continue;
+        }
+        skipped.push(...entries.slice(index + 1));
         break;
       }
     }
@@ -64,49 +79,71 @@ export const RATE_LIMIT_RESUME_JITTER_MS = 30_000;
 export interface RateLimitResumePlan {
   version: 1;
   sourceIds: string[];
+  /** The earliest of the per-source times. */
   retryNotBefore: string;
+  retry: Record<string, { notBefore: string }>;
   createdAt: string;
   attempts: number;
 }
 
 /**
  * The source that raised the rate limit lands in `failures`, never in `skipped`,
- * so resuming from the skipped list alone would silently abandon it.
+ * so resuming from the skipped list alone would silently abandon it. A skipped
+ * source waits for the limit that skipped it: its owner's SSO deferral, or the
+ * limit that stopped the run.
  */
 export function planRateLimitResume<TEntry extends { id: string }>(
   failures: readonly SourceIndexUpdateFailure<TEntry>[],
   skipped: readonly TEntry[],
   options?: { previousAttempts?: number; nowMs?: number },
 ): RateLimitResumePlan | undefined {
-  const rateLimited = failures.find(
+  const rateLimited = failures.filter(
     (failure) =>
       isGitHubResponseError(failure.error) &&
       failure.error.kind === "rate-limit",
   );
-  if (!rateLimited || !isGitHubResponseError(rateLimited.error)) {
+  if (rateLimited.length === 0) {
     return undefined;
   }
 
   const nowMs = options?.nowMs ?? Date.now();
+  const deadlineOf = (error: unknown): string =>
+    (isGitHubResponseError(error)
+      ? (error.retryNotBefore ?? error.resetAt)
+      : undefined) ??
+    new Date(nowMs + GITHUB_RATE_LIMIT_FALLBACK_WAIT_MS).toISOString();
+  const stopping =
+    rateLimited.find((failure) => !getSsoDeferredOwner(failure.error)) ??
+    rateLimited[0];
+
   const sourceIds: string[] = [];
-  for (const id of [
-    rateLimited.entry.id,
-    ...skipped.map((entry) => entry.id),
-  ]) {
+  const retry: Record<string, { notBefore: string }> = {};
+  const add = (id: string, error: unknown) => {
     if (!sourceIds.includes(id)) {
       sourceIds.push(id);
+      retry[id] = { notBefore: deadlineOf(error) };
     }
+  };
+  for (const failure of rateLimited) {
+    add(failure.entry.id, failure.error);
   }
-
-  const deadline =
-    rateLimited.error.retryNotBefore ??
-    rateLimited.error.resetAt ??
-    new Date(nowMs + GITHUB_RATE_LIMIT_FALLBACK_WAIT_MS).toISOString();
+  for (const entry of skipped) {
+    const owner = getSourceOwner(entry);
+    const cause = owner
+      ? rateLimited.find(
+          (failure) => getSsoDeferredOwner(failure.error) === owner,
+        )
+      : undefined;
+    add(entry.id, (cause ?? stopping).error);
+  }
 
   return {
     version: 1,
     sourceIds,
-    retryNotBefore: deadline,
+    retryNotBefore: sourceIds
+      .map((id) => retry[id].notBefore)
+      .sort((left, right) => Date.parse(left) - Date.parse(right))[0],
+    retry,
     createdAt: new Date(nowMs).toISOString(),
     attempts: options?.previousAttempts ?? 0,
   };

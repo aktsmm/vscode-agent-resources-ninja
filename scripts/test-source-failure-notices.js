@@ -80,17 +80,22 @@ function extensionFunction(name, stubs) {
 function harness(language, choose) {
   const shown = [];
   const opened = [];
-  const calls = { reset: 0, retry: 0 };
+  const copied = [];
+  const calls = { reset: 0, retry: 0, tokenReset: 0 };
+  let clicks = 0;
   const vscodeStub = {
     env: {
       language,
       openExternal: async (uri) => opened.push(uri),
+      clipboard: { writeText: async (text) => copied.push(text) },
     },
     workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
     window: {
       showWarningMessage: async (message, ...buttons) => {
         shown.push({ message, buttons });
-        return choose ? choose(buttons) : undefined;
+        // choose(buttons, clickNumber); the notice reappears after a click.
+        clicks += 1;
+        return choose ? choose(buttons, clicks) : undefined;
       },
       showErrorMessage: async (message) => {
         shown.push({ error: message });
@@ -109,15 +114,20 @@ function harness(language, choose) {
     resetGitHubCredentialBlocklist: () => {
       calls.reset += 1;
     },
+    resetGhCliTokenState: () => {
+      calls.tokenReset += 1;
+    },
+    GH_SSO_REFRESH_COMMAND: githubResponse.GH_SSO_REFRESH_COMMAND,
     logger: { show: () => undefined, warn: () => undefined },
     formatSourceUpdateFailureReason: (error) => error.message,
   };
-  return { shown, opened, calls, stubs };
+  return { shown, opened, copied, calls, stubs };
 }
 
 const SSO_URL = "https://github.com/enterprises/ent/sso?authorization_request=X";
+const SESSION_URL = "https://github.com/enterprises/ent/sso";
 
-function ssoError(url = SSO_URL) {
+function ssoError(url = SESSION_URL, ssoCredential = "session", owner = "microsoftdocs") {
   return new githubResponse.GitHubResponseError(
     "rate-limit",
     403,
@@ -125,7 +135,8 @@ function ssoError(url = SSO_URL) {
     undefined,
     {
       rootCauseKind: "sso-required",
-      rootCauseOwner: "microsoftdocs",
+      rootCauseOwner: owner,
+      ssoCredential,
       authenticated: false,
       ssoAuthorizationUrl: url,
     },
@@ -143,19 +154,19 @@ function test(name, fn) {
   tests.push([name, fn]);
 }
 
-test("the SSO notice uses the shared wording and buttons", async () => {
+test("the SSO notice uses the shared wording, steps and buttons", async () => {
   for (const [language, retryAt, expected, buttons] of [
     [
       "ja",
       "2026-12-27T01:30:00.000Z",
-      "MicrosoftDocs Agent Skills を更新できませんでした。リポジトリが削除されたとは判定していません。MicrosoftDocs の SSO が未許可のため認証なしで取得し、上限（60回/時）に達しました。10:30 以降に再試行します。",
-      ["SSO を認可", "今すぐ再試行", "詳細を表示"],
+      "MicrosoftDocs Agent Skills を更新できませんでした。リポジトリが削除されたとは判定していません。MicrosoftDocs の SSO が未許可のため認証なしで取得し、上限（60回/時）に達しました。10:30 以降に再試行します。ブラウザーで SSO にサインインし、ターミナルで gh auth refresh -h github.com を実行してから「今すぐ再試行」を押してください。",
+      ["SSO を認可", "コマンドをコピー", "今すぐ再試行", "詳細を表示"],
     ],
     [
       "en",
       undefined,
-      "Couldn't update MicrosoftDocs Agent Skills. This does not mean the repository is gone. MicrosoftDocs rejected your credential (SSO not authorized), and the anonymous limit (60/hour) is used up. Update manually.",
-      ["Authorize SSO", "Retry now", "Show details"],
+      "Couldn't update MicrosoftDocs Agent Skills. This does not mean the repository is gone. MicrosoftDocs rejected your credential (SSO not authorized), and the anonymous limit (60/hour) is used up. Update manually. Sign in on the SSO page, run gh auth refresh -h github.com in a terminal, then choose Retry now.",
+      ["Authorize SSO", "Copy command", "Retry now", "Show details"],
     ],
   ]) {
     const context = harness(language);
@@ -166,25 +177,38 @@ test("the SSO notice uses the shared wording and buttons", async () => {
   }
 });
 
-test("Authorize opens the pending SSO page and Retry runs the retry", async () => {
-  const authorize = harness("en", (buttons) => buttons[0]);
-  await extensionFunction("showSsoRateLimitNotice", authorize.stubs)(
-    ssoError(),
+test("a classic PAT keeps its authorization link and gets no gh steps", async () => {
+  const context = harness("en");
+  await extensionFunction("showSsoRateLimitNotice", context.stubs)(
+    ssoError(SSO_URL, "classic-pat"),
     SOURCE,
     undefined,
     () => undefined,
   );
-  assert.deepStrictEqual(authorize.opened, [SSO_URL]);
-  assert.strictEqual(authorize.calls.reset, 1, "the rejected credential is retried");
+  assert.ok(!context.shown[0].message.includes("gh auth refresh"));
+  assert.deepStrictEqual(context.shown[0].buttons, [
+    "Authorize SSO",
+    "Retry now",
+    "Show details",
+  ]);
+});
 
-  const retry = harness("en", (buttons) => buttons.find((b) => b === "Retry now"));
+test("Authorize and Copy keep the notice until Retry", async () => {
+  const flow = harness("en", (buttons, click) =>
+    ["Authorize SSO", "Copy command", "Retry now"][click - 1],
+  );
   let retried = 0;
-  await extensionFunction("showSsoRateLimitNotice", retry.stubs)(
+  await extensionFunction("showSsoRateLimitNotice", flow.stubs)(
     ssoError(),
     SOURCE,
     undefined,
     () => (retried += 1),
   );
+  assert.strictEqual(flow.shown.length, 3, "shown again after each step");
+  assert.deepStrictEqual(flow.opened, [SESSION_URL], "no authorization_request");
+  assert.deepStrictEqual(flow.copied, ["gh auth refresh -h github.com"]);
+  assert.strictEqual(flow.calls.reset, 1, "the rejected credential is retried");
+  assert.strictEqual(flow.calls.tokenReset, 1, "a refreshed gh token is read again");
   assert.strictEqual(retried, 1);
 
   const failing = harness("en", (buttons) => buttons.find((b) => b === "Retry now"));
@@ -205,7 +229,11 @@ test("Authorize opens the pending SSO page and Retry runs the retry", async () =
     undefined,
     () => undefined,
   );
-  assert.deepStrictEqual(noUrl.shown[0].buttons, ["Retry now", "Show details"]);
+  assert.deepStrictEqual(noUrl.shown[0].buttons, [
+    "Copy command",
+    "Retry now",
+    "Show details",
+  ]);
 });
 
 test("an automatic cause is shown once a day", () => {
@@ -223,12 +251,58 @@ test("an automatic cause is shown once a day", () => {
   assert.deepStrictEqual(Object.keys(nextDay.state), ["rate-limit::"]);
 });
 
+/** The real per-owner notice function, with the single-owner notice recorded. */
+function ownerNotices(context, retried) {
+  return extensionFunction("showSsoRateLimitNotices", {
+    getSsoDeferredOwner: githubResponse.getSsoDeferredOwner,
+    getSourceOwner: githubResponse.getSourceOwner,
+    getRateLimitResumeEntry: (record, id) => record.retry[id],
+    showSsoRateLimitNotice: async (_error, source, retryAt, retryNow) => {
+      context.shown.push({ sso: source.id, retryAt });
+      if (retried) await retryNow();
+    },
+    retrySourcesNow: async (ids) => context.shown.push({ retry: ids }),
+  });
+}
+
+test("each SSO-deferred owner gets one notice with its own retry", async () => {
+  const context = harness("en");
+  const other = {
+    id: "az",
+    name: "Azure",
+    url: "https://github.com/microsoft/azure-skills",
+  };
+  const second = { id: "md2", url: "https://github.com/MicrosoftDocs/x" };
+  const plain = { entry: { id: "p" }, error: new Error("boom") };
+  const rest = await ownerNotices(context, true)(
+    {
+      failures: [
+        { entry: SOURCE, error: ssoError() },
+        { entry: other, error: ssoError(SESSION_URL, "session", "microsoft") },
+        plain,
+      ],
+      skipped: [second],
+    },
+    {
+      sourceIds: ["md", "az", "md2"],
+      retry: { md: { notBefore: "T1" }, az: { notBefore: "T2" } },
+    },
+  );
+  assert.deepStrictEqual(context.shown, [
+    { sso: "md", retryAt: "T1" },
+    { retry: ["md", "md2"] },
+    { sso: "az", retryAt: "T2" },
+    { retry: ["az"] },
+  ]);
+  assert.deepStrictEqual(rest.failures, [plain]);
+  assert.deepStrictEqual(rest.skipped, []);
+});
+
 test("a failed resume is reported, once a day per cause", async () => {
   const context = harness("en");
   let stored;
   const report = extensionFunction("reportResumeFailure", {
     ...context.stubs,
-    isGitHubSsoRateLimit: githubResponse.isGitHubSsoRateLimit,
     isGitHubResponseError: githubResponse.isGitHubResponseError,
     getGitHubFailureCauseKey: githubResponse.getGitHubFailureCauseKey,
     takeAutomaticNotice: async (cause) => {
@@ -236,10 +310,8 @@ test("a failed resume is reported, once a day per cause", async () => {
       stored = result.state;
       return result.show;
     },
-    showSsoRateLimitNotice: async (_error, source, retryAt) => {
-      context.shown.push({ sso: source.id, retryAt });
-    },
-    retrySourcesNow: async () => undefined,
+    showSsoRateLimitNotices: async (result, record, allow) =>
+      ownerNotices(context)(result, record, allow),
     getSourceUpdateDisplayName: (source) => source.name,
     formatSourceUpdateFailureReason: (error) => error.message,
     formatRateLimitResumeOutcome: () => "again",
@@ -296,40 +368,58 @@ test("only an armed resume keeps its sources out of the stale check", () => {
   );
 });
 
-test("a retry is promised only when one is armed", async () => {
-  let timer;
-  const schedule = async (attempts) => {
-    timer = undefined;
-    const code = extensionSource.getFullText();
-    const start = code.indexOf("const scheduleRateLimitResume = async (");
-    const end = code.indexOf("async function tryResumeRateLimitedUpdate");
-    const body = ts.transpileModule(code.slice(start, end), {
-      compilerOptions: { target: ts.ScriptTarget.ES2020 },
-    }).outputText;
-    const run = new Function(
-      "planRateLimitResume",
-      "saveRateLimitResumeRecord",
-      "armRateLimitResumeTimer",
-      "logger",
-      "getTimer",
-      `${body.replace("rateLimitResumeTimer ?", "getTimer() ?")}\nreturn scheduleRateLimitResume;`,
-    )(
-      batch.planRateLimitResume,
-      async () => undefined,
-      async () => {
-        timer = attempts === 0 ? 1 : undefined;
-      },
-      { warn: () => undefined },
-      () => timer,
-    );
-    return run(
-      [{ entry: { id: "md" }, error: ssoError() }],
-      [],
-      attempts,
-    );
+test("a run records what it finished and promises only an armed retry", async () => {
+  const code = extensionSource.getFullText();
+  const start = code.indexOf("const recordSourceUpdateOutcome = async (");
+  const end = code.indexOf("async function tryResumeRateLimitedUpdate");
+  const body = ts.transpileModule(code.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const updates = [];
+  let armed = true;
+  const record = new Function(
+    "planRateLimitResume",
+    "getSsoDeferredOwner",
+    "getSourceOwner",
+    "updateRateLimitResumeRecord",
+    "armRateLimitResumeTimer",
+    "logger",
+    "getTimer",
+    `${body.replace("rateLimitResumeTimer ?", "getTimer() ?")}\nreturn recordSourceUpdateOutcome;`,
+  )(
+    batch.planRateLimitResume,
+    githubResponse.getSsoDeferredOwner,
+    githubResponse.getSourceOwner,
+    async (run) => {
+      updates.push(run);
+      return { sourceIds: ["md"] };
+    },
+    async () => undefined,
+    { warn: () => undefined },
+    () => (armed ? 1 : undefined),
+  );
+  const result = {
+    succeeded: [{ id: "ok" }],
+    failures: [
+      { entry: { id: "md" }, error: ssoError() },
+      { entry: { id: "broken" }, error: new Error("boom") },
+    ],
+    skipped: [],
   };
-  assert.deepStrictEqual((await schedule(0)).sourceIds, ["md"]);
-  assert.strictEqual(await schedule(1), undefined);
+  assert.ok(await record(result));
+  assert.deepStrictEqual(updates[0].done, ["ok", "broken"]);
+  assert.deepStrictEqual(Object.keys(updates[0].deferred.retry), ["md"]);
+  armed = false;
+  assert.strictEqual(await record(result, "stale"), undefined);
+  assert.strictEqual(updates[1].origin, "stale");
+  armed = true;
+  await record({ ...result, cancelled: true, skipped: [{ id: "later" }] });
+  assert.deepStrictEqual(
+    Object.keys(updates[2].deferred.retry),
+    ["md"],
+    "a cancelled run keeps the deferral of a rate-limited source",
+  );
+  assert.deepStrictEqual(updates[2].done, ["ok", "broken"]);
 });
 
 async function main() {

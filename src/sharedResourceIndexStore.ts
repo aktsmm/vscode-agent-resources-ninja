@@ -1043,6 +1043,7 @@ export async function loadSharedStoresIntoSkillIndex(
 export interface RateLimitResumeRecord {
   version: 1;
   sourceIds: string[];
+  /** The earliest of the per-source times; a window on an older build reads only this. */
   retryNotBefore: string;
   createdAt: string;
   /** Automatic resumes already spent on this record. */
@@ -1051,6 +1052,24 @@ export interface RateLimitResumeRecord {
   claimedAt?: string;
   /** `manual` runs were started by the user; anything else is an automatic stale update. */
   origin?: "manual" | "stale";
+  /** When each source may be retried, and which kind of run deferred it. */
+  retry?: Record<string, RateLimitResumeEntry>;
+}
+
+export interface RateLimitResumeEntry {
+  notBefore: string;
+  origin?: "manual" | "stale";
+}
+
+export function getRateLimitResumeEntry(
+  record: RateLimitResumeRecord,
+  sourceId: string,
+): RateLimitResumeEntry {
+  const entry = record.retry?.[sourceId];
+  return {
+    notBefore: entry?.notBefore ?? record.retryNotBefore,
+    origin: entry?.origin ?? record.origin,
+  };
 }
 
 /** One primary window plus margin; anything further out is a corrupt record. */
@@ -1120,10 +1139,36 @@ export function normalizeRateLimitResumeRecord(
     return undefined;
   }
 
+  const retry: Record<string, RateLimitResumeEntry> = {};
+  const rawRetry = record.retry;
+  if (rawRetry && typeof rawRetry === "object") {
+    for (const id of sourceIds) {
+      const entry = Object.prototype.hasOwnProperty.call(rawRetry, id)
+        ? rawRetry[id]
+        : undefined;
+      const notBeforeMs =
+        typeof entry?.notBefore === "string"
+          ? Date.parse(entry.notBefore)
+          : NaN;
+      if (
+        Number.isFinite(notBeforeMs) &&
+        notBeforeMs - nowMs <= RATE_LIMIT_RESUME_MAX_WAIT_MS
+      ) {
+        retry[id] = {
+          notBefore: new Date(notBeforeMs).toISOString(),
+          ...(entry?.origin === "manual" || entry?.origin === "stale"
+            ? { origin: entry.origin }
+            : {}),
+        };
+      }
+    }
+  }
+
   return {
     version: 1,
     sourceIds,
     retryNotBefore: new Date(retryNotBeforeMs).toISOString(),
+    ...(Object.keys(retry).length > 0 ? { retry } : {}),
     createdAt:
       readBoundedField(record.createdAt) ?? new Date(nowMs).toISOString(),
     attempts:
@@ -1189,6 +1234,131 @@ async function writeRateLimitResumeFile(
   await fs.mkdir(getAgentNinjaSharedDirectoryPath(), { recursive: true });
   await fs.writeFile(getRateLimitResumePath(), payload, "utf8");
   return true;
+}
+
+/**
+ * Writes the pending entries of a record, or removes the file when none are left.
+ * The top-level time stays the earliest entry, so arming and claiming follow it.
+ */
+async function writeRateLimitResumeEntries(
+  base: Omit<RateLimitResumeRecord, "sourceIds" | "retry" | "retryNotBefore">,
+  entries: Map<string, RateLimitResumeEntry>,
+): Promise<RateLimitResumeRecord | undefined> {
+  if (entries.size === 0) {
+    await fs.rm(getRateLimitResumePath(), { force: true });
+    return undefined;
+  }
+  const values = [...entries.values()];
+  const record: RateLimitResumeRecord = {
+    ...base,
+    origin: values.some((entry) => entry.origin === "manual")
+      ? "manual"
+      : "stale",
+    sourceIds: [...entries.keys()],
+    retryNotBefore: values
+      .map((entry) => entry.notBefore)
+      .sort((left, right) => Date.parse(left) - Date.parse(right))[0],
+    retry: Object.fromEntries(entries),
+  };
+  return (await writeRateLimitResumeFile(record)) ? record : undefined;
+}
+
+function pendingRateLimitResumeEntries(
+  record: RateLimitResumeRecord | undefined,
+): Map<string, RateLimitResumeEntry> {
+  // An exhausted record from an older build holds nothing left to retry.
+  return new Map(
+    record && record.attempts === 0
+      ? record.sourceIds.map((id) => [id, getRateLimitResumeEntry(record, id)])
+      : [],
+  );
+}
+
+/**
+ * Merges one run into the record: sources it finished are removed, sources it
+ * deferred get their new time, and sources it never touched stay. One
+ * transaction, so a run in another window cannot drop these entries.
+ */
+export async function updateRateLimitResumeRecord(
+  run: {
+    done: readonly string[];
+    deferred?: { retry: Record<string, { notBefore: string }> };
+    origin: "manual" | "stale";
+  },
+  nowMs: number = Date.now(),
+): Promise<RateLimitResumeRecord | undefined> {
+  return withSharedStoreLock(SELF_EXTENSION_ID, async () => {
+    const current = await readRateLimitResumeFile(nowMs);
+    const entries = pendingRateLimitResumeEntries(current);
+    let changed = false;
+    for (const id of run.done) {
+      changed = entries.delete(id) || changed;
+    }
+    for (const [id, entry] of Object.entries(run.deferred?.retry ?? {})) {
+      entries.set(id, { notBefore: entry.notBefore, origin: run.origin });
+      changed = true;
+    }
+    if (!changed) {
+      return current;
+    }
+    const live = current && current.attempts === 0 ? current : undefined;
+    return writeRateLimitResumeEntries(
+      {
+        version: 1,
+        createdAt: live?.createdAt ?? new Date(nowMs).toISOString(),
+        attempts: 0,
+        claimedBy: live?.claimedBy,
+        claimedAt: live?.claimedAt,
+      },
+      entries,
+    );
+  });
+}
+
+/**
+ * Ends a claimed resume: each source it retried has used its one automatic try.
+ * A time another window set meanwhile is a new deferral and is kept.
+ */
+export async function finishRateLimitResume(
+  claimedBy: string,
+  claimed: RateLimitResumeRecord,
+  retried: readonly string[],
+  /** Sources the run skipped, so never tried: their new retry times. */
+  redeferred: Record<string, { notBefore: string }> = {},
+  nowMs: number = Date.now(),
+): Promise<RateLimitResumeRecord | undefined> {
+  return withSharedStoreLock(SELF_EXTENSION_ID, async () => {
+    const current = await readRateLimitResumeFile(nowMs);
+    if (
+      !current ||
+      current.createdAt !== claimed.createdAt ||
+      current.claimedBy !== claimedBy
+    ) {
+      return current;
+    }
+    const entries = pendingRateLimitResumeEntries(current);
+    for (const id of retried) {
+      if (
+        entries.get(id)?.notBefore ===
+        getRateLimitResumeEntry(claimed, id).notBefore
+      ) {
+        entries.delete(id);
+      }
+    }
+    for (const [id, entry] of Object.entries(redeferred)) {
+      // Only a source this claim held: another window may have finished it.
+      if (claimed.sourceIds.includes(id) && entries.has(id)) {
+        entries.set(id, {
+          notBefore: entry.notBefore,
+          origin: getRateLimitResumeEntry(claimed, id).origin,
+        });
+      }
+    }
+    return writeRateLimitResumeEntries(
+      { version: 1, createdAt: current.createdAt, attempts: 0 },
+      entries,
+    );
+  });
 }
 
 export async function saveRateLimitResumeRecord(
