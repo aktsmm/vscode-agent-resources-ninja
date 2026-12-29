@@ -9,3 +9,8 @@
 ## Compatibility
 
 - The shared `sources.json` / `index.json` and skill folder lock contracts are unchanged. The rate-limit resume record gains optional per-source retry times that older versions ignore. `resourceNinja.refCatalogFormat` remains supported and unchanged.
+
+## Artifact
+
+- `agent-resources-ninja-0.2.84.vsix`: 674,403 bytes, SHA256 `5FDAE394444CBAB7D50E533E5976C63637597A9C384E9FE45588B82D52D7023A`
+- Checked: 133/133 regression tests including upstream sync, smoke 10 passing (1 pending), isolated install, runtime audit 0. In an isolated window with the API blocked or rate limited, adding a source, updating a source, installing a skill and updating a source whose login was rejected for SSO worked through git. The SSO rejection and limits were simulated; completing SSO authorization, real proxies and macOS / Linux were not tested.
