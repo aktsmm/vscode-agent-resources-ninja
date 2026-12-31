@@ -10,6 +10,7 @@ import {
   Bundle,
   ResourceKind,
   createBundleKey,
+  findBundledPresetSource,
   getResourceKind,
   normalizeGitHubRepoUrl,
   saveSkillIndex,
@@ -2829,17 +2830,25 @@ export async function addSource(
   }
 
   // 既に登録済みの URL なら、その source の repo identity を引き継いで検証する
-  const normalizedRepoUrl = normalizeGitHubRepoUrl(repoUrl);
-  const knownSource = currentIndex.sources.find(
-    (s) => normalizeGitHubRepoUrl(s.url) === normalizedRepoUrl,
+  // GitHub の owner/repo は大文字小文字を区別しない
+  const normalizedRepoUrl = normalizeGitHubRepoUrl(repoUrl).toLowerCase();
+  let knownSource = currentIndex.sources.find(
+    (s) => normalizeGitHubRepoUrl(s.url).toLowerCase() === normalizedRepoUrl,
   );
+  // 削除した preset は、id が空いていれば同梱の id と走査設定を引き継ぐ
+  if (!knownSource) {
+    const preset = await findBundledPresetSource(context, repoUrl);
+    if (preset && !currentIndex.sources.some((s) => s.id === preset.id)) {
+      knownSource = preset;
+    }
+  }
   if (knownSource && hasForeignScanner(knownSource)) {
     return { index: currentIndex, addedSkills: 0, unsupported: true };
   }
 
   const token = await getGitHubToken();
 
-  const result = await scanRepositoryForSkills(
+  let result = await scanRepositoryForSkills(
     repoUrl,
     token,
     knownSource?.branch,
@@ -2862,6 +2871,17 @@ export async function addSource(
     throw new vscode.CancellationError();
   }
 
+  // preset の id は owner-repo と違うことがあるので、別 source を作らず登録済みの id を使う
+  if (knownSource && knownSource.id !== result.source.id) {
+    const id = knownSource.id;
+    result = {
+      ...result,
+      source: { ...result.source, id },
+      skills: result.skills.map((skill) => ({ ...skill, source: id })),
+      bundles: result.bundles?.map((bundle) => ({ ...bundle, source: id })),
+    };
+  }
+
   // 既存のソースをチェック
   const latestIndex = await readLatestIndex(context, currentIndex);
   const existingSourceIndex = latestIndex.sources.findIndex(
@@ -2874,37 +2894,29 @@ export async function addSource(
     return { index: latestIndex, addedSkills: 0, unsupported: true };
   }
 
-  let updatedSources: Source[];
   const indexedAt = new Date().toISOString();
+  // A restored preset is not listed yet, but keeps its curated fields.
+  const registered =
+    latestIndex.sources[existingSourceIndex] ??
+    (knownSource?.id === result.source.id ? knownSource : undefined);
   // New sources are not in the existing array yet, so stamp the scanned source
   // before inserting it instead of using stampIndexedSources().
   const indexedSource = {
-    ...result.source,
+    ...markCompleteScan(
+      registered
+        ? mergeScannedSource(registered, result.source)
+        : result.source,
+      result,
+      indexedAt,
+    ),
     lastIndexedAt: indexedAt,
     lastIndexedBy: SELF_EXTENSION_ID,
   };
-
+  const updatedSources = [...latestIndex.sources];
   if (existingSourceIndex >= 0) {
-    // 既存ソースを更新（curation 設定は保持する）
-    updatedSources = [...latestIndex.sources];
-    updatedSources[existingSourceIndex] = {
-      ...markCompleteScan(
-        mergeScannedSource(
-          latestIndex.sources[existingSourceIndex],
-          result.source,
-        ),
-        result,
-        indexedAt,
-      ),
-      lastIndexedAt: indexedAt,
-      lastIndexedBy: SELF_EXTENSION_ID,
-    };
+    updatedSources[existingSourceIndex] = indexedSource;
   } else {
-    // 新規ソースを追加
-    updatedSources = [
-      ...latestIndex.sources,
-      markCompleteScan(indexedSource, result, indexedAt),
-    ];
+    updatedSources.push(indexedSource);
   }
 
   // 既存のスキルを除外して新しいスキルを追加

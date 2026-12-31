@@ -252,6 +252,7 @@ function createIndexUpdater() {
         path.join(srcDir, "gitHubRefSafety.ts"),
       ),
       "./skillIndex": {
+        findBundledPresetSource: async () => undefined,
         getResourceKind: (resource) => resource.kind || "skill",
         createBundleKey: (bundle) => `${bundle.source}:${bundle.id}`,
         normalizeGitHubRepoUrl: (url) => url.trim().replace(/\/$/, ""),

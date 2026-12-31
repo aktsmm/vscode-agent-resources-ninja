@@ -123,6 +123,7 @@ function createModule() {
   };
 
   const skillIndexStub = {
+      findBundledPresetSource: async () => undefined,
       getResourceKind: (resource) => resource.kind || "skill",
       createBundleKey: (bundle) => `${bundle.source}:${bundle.id}`,
       normalizeGitHubRepoUrl: (url) => {

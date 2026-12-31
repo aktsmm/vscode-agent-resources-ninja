@@ -9,6 +9,7 @@ import { encodeGitHubPathForUrl, encodeGitRefForPath } from "./gitHubRefSafety";
 import { logger } from "./logger";
 import {
   applyRetiredSources,
+  getRetiredSourceIds,
   readStoredIdSet,
   REMOVED_SOURCE_IDS_KEY,
 } from "./retiredSources";
@@ -820,6 +821,29 @@ async function loadBundledSkillIndex(
     bundledIndexCache = undefined;
   }
   return result.index ? structuredClone(result.index) : null;
+}
+
+/**
+ * The bundled preset for a repository URL, so re-adding a removed preset restores its
+ * id and scan settings. GitHub owner and repository names ignore case.
+ */
+export async function findBundledPresetSource(
+  context: vscode.ExtensionContext,
+  repoUrl: string,
+): Promise<Source | undefined> {
+  const bundled = await loadBundledSkillIndex(
+    vscode.Uri.joinPath(context.extensionUri, "resources", "skill-index.json"),
+  );
+  if (!bundled) {
+    return undefined;
+  }
+  const retired = getRetiredSourceIds(bundled.retiredSources);
+  const wanted = normalizeGitHubRepoUrl(repoUrl).toLowerCase();
+  return bundled.sources.find(
+    (source) =>
+      !retired.has(source.id) &&
+      normalizeGitHubRepoUrl(source.url).toLowerCase() === wanted,
+  );
 }
 
 export async function loadSkillIndex(

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.87] - 2026-12-31
+
+### Fixed
+
+- **Re-adding a Preset Source Restores It / プリセットの配布元を追加し直すと元に戻る** - Adding the URL of a bundled preset whose ID differs from `owner-repo` created a second source beside it, or, after you removed the preset, a plain source without its settings. The preset is now restored with its ID and settings, unless that ID belongs to another source. If an earlier version already created such a copy, remove it and add the URL again / ID が `owner-repo` と異なる同梱プリセットの URL を追加すると、同じ配布元がもう 1 件できたり、プリセットを削除した後は設定のない配布元になったりしていました。今は ID が別の配布元に使われていなければ、ID と設定を引き継いでプリセットを戻します。以前の版で重複ができていた場合は、それを削除してから URL を追加し直してください。
+
 ## [0.2.86] - 2026-12-31
 
 This release includes the changes prepared as 0.2.85, which was not published separately / 個別には公開しなかった 0.2.85 の内容を含みます。
