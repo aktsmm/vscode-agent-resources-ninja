@@ -21,3 +21,8 @@ Includes the changes prepared as 0.2.85, which was not published separately.
 ## Compatibility
 
 - The shared `sources.json` / `index.json` and skill folder lock contracts are unchanged; index entries gain optional `scannedAt` and local sources `completeScanAt`, which older versions ignore. `resourceNinja.refCatalogFormat` is unchanged.
+
+## Artifact
+
+- `agent-resources-ninja-0.2.86.vsix`: 684,161 bytes, SHA256 `7B891FF91A6341F3BECA2517A2C02762870D8C68C99E48E9CD8A058A06286538`
+- Checked: 133/133 regression tests including upstream sync, smoke 10 passing (1 pending), isolated install, and in isolated windows automatic restore, the MCP single reinstall and a concurrent Reinstall All with Agent Skills Ninja 0.9.78. The local `npm audit` is blocked by the registry policy; dependencies are unchanged since 0.2.84, whose runtime audit found nothing. Single reinstall of a hook config file in a real window, real SSO re-authorization and macOS / Linux were not tested.
