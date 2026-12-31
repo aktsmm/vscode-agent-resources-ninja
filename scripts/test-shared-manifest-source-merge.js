@@ -236,6 +236,16 @@ test("the manifest still decides the shared fields of a source we both know", ()
   );
 });
 
+test("the local complete-scan time survives a shared merge", () => {
+  const merged = store.mergeSharedManifestSources(
+    [makeSource("shared", { completeScanAt: "2026-03-01T00:00:00.000Z" })],
+    [makeSource("shared", { branch: "develop" })],
+    new Set(["shared"]),
+  );
+
+  assert.strictEqual(merged[0].completeScanAt, "2026-03-01T00:00:00.000Z");
+});
+
 test("a source only the manifest knows about is adopted", () => {
   const merged = store.mergeSharedManifestSources(
     [],

@@ -9,7 +9,7 @@ const ts = require("typescript");
 
 const srcDir = path.join(__dirname, "..", "src");
 
-function requireTypeScriptModule(filePath) {
+function requireTypeScriptModule(filePath, stubs = {}) {
   const source = fs.readFileSync(filePath, "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
@@ -18,11 +18,21 @@ function requireTypeScriptModule(filePath) {
   const loaded = new Module(filePath, module);
   loaded.filename = filePath;
   loaded.paths = Module._nodeModulePaths(path.dirname(filePath));
-  loaded._compile(compiled.outputText, filePath);
+  const originalLoad = Module._load;
+  Module._load = function (request, ...rest) {
+    return stubs[request] ?? originalLoad.call(this, request, ...rest);
+  };
+  try {
+    loaded._compile(compiled.outputText, filePath);
+  } finally {
+    Module._load = originalLoad;
+  }
   return loaded.exports;
 }
 
-const policy = requireTypeScriptModule(path.join(srcDir, "singleReinstallPolicy.ts"));
+const policy = requireTypeScriptModule(path.join(srcDir, "singleReinstallPolicy.ts"), {
+  "./resourceKinds": requireTypeScriptModule(path.join(srcDir, "resourceKinds.ts")),
+});
 const pathSafety = requireTypeScriptModule(path.join(srcDir, "pathSafety.ts"));
 
 const kinds = [
@@ -43,7 +53,7 @@ function test(name, run) {
 }
 
 test("every skill uses the staged replacement and plain files replace in place", () => {
-  const inPlace = new Set(["agent", "prompt", "instruction", "cursor-rule"]);
+  const inPlace = new Set(["agent", "prompt", "instruction", "cursor-rule", "mcp"]);
   for (const kind of kinds) {
     const decision = policy.decideSingleReinstall(kind);
     if (kind === "skill") {
@@ -54,6 +64,17 @@ test("every skill uses the staged replacement and plain files replace in place",
       assert.deepEqual(decision, { mode: "blocked", reason: "kind" }, kind);
     }
   }
+});
+
+test("a hook is replaced in place only when it is one config file", () => {
+  for (const file of ["hooks/format.json", "plugins/x/hooks/hooks.json"]) {
+    assert.deepEqual(policy.decideSingleReinstall("hook", file), { mode: "in-place-file" }, file);
+  }
+  for (const file of ["hooks/format/README.md", undefined, ""]) {
+    assert.deepEqual(policy.decideSingleReinstall("hook", file), { mode: "blocked", reason: "kind" }, String(file));
+  }
+  // A plugin is a folder whatever its manifest is called.
+  assert.equal(policy.decideSingleReinstall("plugin", "hooks.json").mode, "blocked");
 });
 
 test("a User / Global skill reinstall runs the staged flow before anything is removed", () => {

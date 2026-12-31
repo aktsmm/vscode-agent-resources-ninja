@@ -147,6 +147,7 @@ function isProcessAlive(pid: number): boolean {
 export async function assertNoSharedRecovery(
   target: string,
   releasingBackup?: string,
+  restoringBackup?: string,
 ): Promise<void> {
   const { key, canonical } = await skillFolderKey(target);
   const directory = sharedPath(SKILL_RECOVERY_DIRECTORY);
@@ -174,6 +175,14 @@ export async function assertNoSharedRecovery(
       marker.backupPath === releasingBackup;
     if (!retained && (released || !isProcessAlive(marker.pid))) {
       await fs.rm(filePath, { force: true });
+      continue;
+    }
+    // Restoring our own interrupted swap; the caller removes the marker afterwards.
+    if (
+      marker.extensionId === SKILL_LOCK_EXTENSION_ID &&
+      marker.backupPath === restoringBackup &&
+      !isProcessAlive(marker.pid)
+    ) {
       continue;
     }
     throw new SkillRecoveryPendingError(marker.extensionId, marker.backupPath);
@@ -242,6 +251,7 @@ export async function withSkillFolderLock<T>(
   target: string,
   task: (lease: SharedStoreLease) => Promise<T>,
   releasingBackup?: string,
+  restoringBackup?: string,
 ): Promise<T> {
   const { key, canonical } = await skillFolderKey(target);
   const outer = heldLocks.getStore() ?? [];
@@ -277,7 +287,7 @@ export async function withSkillFolderLock<T>(
       },
       SKILL_LOCK_EXTENSION_ID,
       async (lease) => {
-        await assertNoSharedRecovery(target, releasingBackup);
+        await assertNoSharedRecovery(target, releasingBackup, restoringBackup);
         const held: HeldLock = { canonical, lease, active: true };
         try {
           return await heldLocks.run([...outer, held], () => task(lease));

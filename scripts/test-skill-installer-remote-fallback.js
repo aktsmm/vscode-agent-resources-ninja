@@ -26,6 +26,12 @@ const ts = require("typescript");
  */
 // Revision lookups are not part of this test and must never reach the network.
 const offlineRevisionStub = {
+  // Real content hashing; only the network lookup is replaced.
+  matchesGitBlob: (...args) =>
+    requireTypeScriptModule(
+      path.join(__dirname, "..", "src", "resourceRevision.ts"),
+      { "./githubFetch": {}, "./githubResponse": {} },
+    ).matchesGitBlob(...args),
   createRevisionResolver: () => async () => {
     throw new Error("revision lookup is not part of this test");
   },
@@ -284,6 +290,7 @@ function loadInstaller(writes, options = {}) {
         actionUpdateIndex: () => "Update Index",
         actionReportBug: () => "Report Bug",
         actionClearStoredGitHubToken: () => "Clear Stored Token",
+        legacyPluginFileKept: (file) => `kept ${file}`,
       },
     },
     "./githubAuth": {
@@ -2338,26 +2345,62 @@ async function run() {
           categories: [],
           description: "Build performance hooks",
         };
+        const warnings = [];
+        const vscodeStub = createDiskVscodeStub();
+        vscodeStub.window = {
+          ...vscodeStub.window,
+          showWarningMessage: async (message) => {
+            warnings.push(message);
+          },
+        };
         const { removeOwnedLegacyPluginResource } = loadInstaller(new Map(), {
-          vscodeStub: createDiskVscodeStub(),
+          vscodeStub,
           resourceKindsStub: resourceKinds,
         });
+        const blobIdOf = (text) =>
+          require("crypto")
+            .createHash("sha1")
+            .update(`blob ${Buffer.byteLength(text)}\0${text}`)
+            .digest("hex");
+        const install = (legacy, extra = {}, installed = '{"new":true}') => {
+          fs.writeFileSync(targetPath, installed);
+          fs.writeFileSync(legacyPath, legacy);
+          fs.writeFileSync(
+            metadataPath,
+            JSON.stringify({
+              kind: "hook",
+              source: skill.source,
+              remotePath: skill.path,
+              pluginRoot: skill.pluginRoot,
+              ...extra,
+            }),
+          );
+          return removeOwnedLegacyPluginResource(makeUri(targetPath), skill);
+        };
+        const baseline = (text) => ({
+          sourceRevision: { kind: "blob", contentSha: blobIdOf(text) },
+        });
 
-        fs.writeFileSync(targetPath, '{"new":true}');
-        fs.writeFileSync(legacyPath, '{"legacy":true}');
-        fs.writeFileSync(
-          metadataPath,
-          JSON.stringify({
-            kind: "hook",
-            source: skill.source,
-            remotePath: skill.path,
-            pluginRoot: skill.pluginRoot,
-          }),
-        );
-        await removeOwnedLegacyPluginResource(makeUri(targetPath), skill);
-        assert.strictEqual(fs.existsSync(targetPath), true);
-        assert.strictEqual(fs.existsSync(legacyPath), false);
-        assert.strictEqual(fs.existsSync(metadataPath), false);
+        // Unedited: matches the recorded baseline, or what was just installed.
+        for (const [legacy, extra, installed] of [
+          ['{"legacy":true}', baseline('{"legacy":true}')],
+          ['{"new":true}\r\n', {}, '{"new":true}\n'],
+        ]) {
+          await install(legacy, extra, installed);
+          assert.strictEqual(fs.existsSync(targetPath), true);
+          assert.strictEqual(fs.existsSync(legacyPath), false, legacy);
+          assert.strictEqual(fs.existsSync(metadataPath), false, legacy);
+        }
+        assert.strictEqual(warnings.length, 0);
+
+        // Edited, or nothing proves it is unedited: keep both and say so.
+        for (const extra of [baseline('{"legacy":true}'), {}]) {
+          await install('{"legacy":"edited"}', extra);
+          assert.strictEqual(fs.existsSync(legacyPath), true);
+          assert.strictEqual(fs.existsSync(metadataPath), true);
+        }
+        assert.strictEqual(warnings.length, 2);
+        assert.ok(warnings[0].includes(legacyPath), warnings[0]);
 
         fs.writeFileSync(legacyPath, '{"unowned":true}');
         fs.writeFileSync(

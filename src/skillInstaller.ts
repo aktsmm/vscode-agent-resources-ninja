@@ -33,6 +33,7 @@ import {
   type SourceRevision,
 } from "./resourceRevision";
 import { mergeScannedDescription } from "./sourceUpdateReconcile";
+import { normalizeTextBytes } from "./localContent";
 import { resetGitHubCredentialBlocklist } from "./githubCredentialBlocklist";
 import {
   containsHttpStatus,
@@ -788,6 +789,29 @@ async function assertReferenceTargetAvailable(
   );
 }
 
+/** Matches its recorded baseline or the file just installed, line endings aside. */
+async function isUneditedLegacyFile(
+  legacyUri: vscode.Uri,
+  targetUri: vscode.Uri,
+  metadata: Partial<ResourceInstallMeta>,
+): Promise<boolean> {
+  const legacy = await vscode.workspace.fs.readFile(legacyUri);
+  const normalized = normalizeTextBytes(legacy, legacyUri.fsPath);
+  const baseline = metadata.sourceRevision;
+  if (
+    baseline?.kind === "blob" &&
+    (matchesGitBlob(legacy, baseline.contentSha) ||
+      matchesGitBlob(normalized, baseline.contentSha))
+  ) {
+    return true;
+  }
+  const installed = normalizeTextBytes(
+    await vscode.workspace.fs.readFile(targetUri),
+    targetUri.fsPath,
+  );
+  return Buffer.from(normalized).equals(Buffer.from(installed));
+}
+
 export async function removeOwnedLegacyPluginResource(
   targetUri: vscode.Uri,
   skill: Skill,
@@ -827,6 +851,15 @@ export async function removeOwnedLegacyPluginResource(
       metadata.remotePath !== skill.path ||
       metadata.pluginRoot !== skill.pluginRoot
     ) {
+      return;
+    }
+    if (!(await isUneditedLegacyFile(legacyUri, targetUri, metadata))) {
+      logger.warn(
+        `[Resource Ninja] Kept ${legacyUri.fsPath}: it could not be confirmed unedited.`,
+      );
+      void vscode.window.showWarningMessage(
+        messages.legacyPluginFileKept(legacyUri.fsPath),
+      );
       return;
     }
     await vscode.workspace.fs.delete(legacyUri, { useTrash: true });

@@ -10,6 +10,7 @@
  */
 
 import { spawn, type ChildProcess } from "child_process";
+import { existsSync } from "fs";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -101,7 +102,8 @@ class GitUnavailableError extends Error {
 }
 
 export interface GitReaderOptions {
-  gitPath?: string;
+  /** Read at each use, so a changed `git.path` applies without a restart. */
+  gitPath?: string | (() => string | undefined);
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
@@ -250,10 +252,22 @@ export function parseLsTree(
   return entries;
 }
 
+/**
+ * The first usable `git.path` entry, like VS Code. A missing absolute path (for
+ * example one synced from another machine) is skipped so `git` on PATH is used.
+ */
+export function chooseGitPath(configured: unknown): string | undefined {
+  return [configured].flat().find(
+    (value): value is string =>
+      typeof value === "string" &&
+      !!value &&
+      (!path.isAbsolute(value) || existsSync(value)),
+  );
+}
+
 export function createGitSnapshotReader(
   options: GitReaderOptions = {},
 ): PublicRepoReader {
-  const gitPath = options.gitPath ?? "git";
   const timeoutMs = options.timeoutMs ?? GIT_COMMAND_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
@@ -282,6 +296,10 @@ export function createGitSnapshotReader(
     if (!url) {
       throw new GitUnavailableError("invalid-repository");
     }
+    const gitPath =
+      (typeof options.gitPath === "function"
+        ? options.gitPath()
+        : options.gitPath) || "git";
     const root = await fs.mkdtemp(
       path.join(options.tempDirectory ?? os.tmpdir(), "resource-ninja-git-"),
     );

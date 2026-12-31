@@ -804,7 +804,28 @@ type ScanResult = {
   failed?: Set<string>;
   /** No resource file was read, so the entries get no `scannedAt`. */
   unstamped?: boolean;
+  /** A file that decides which entries exist could not be read. */
+  incomplete?: boolean;
 };
+
+/**
+ * Records a scan that saw everything, so catalog-only entries are not re-added.
+ * A partial listing clears the record; a few unreadable files keep the last one.
+ */
+function markCompleteScan(
+  source: Source,
+  result: ScanResult,
+  scannedAt: string,
+): Source {
+  if (result.incomplete) {
+    const partial = { ...source };
+    delete partial.completeScanAt;
+    return partial;
+  }
+  return result.failed?.size
+    ? source
+    : { ...source, completeScanAt: scannedAt };
+}
 
 /** A scan's resources under `sourceId`, merged with what the index stored. */
 function resolveScannedResources(
@@ -1148,6 +1169,7 @@ async function readExplicitReferencePaths(
   repoName: string,
   branch: string,
   token?: string,
+  onUnreadable?: () => void,
 ): Promise<Set<string>> {
   const manifest = tree.find(
     (item) => item.type === "blob" && isReferenceManifestPath(item.path),
@@ -1166,6 +1188,7 @@ async function readExplicitReferencePaths(
     logger.warn(
       `[Resource Ninja] ${owner}/${repoName}: ${manifest.path} could not be read; no explicit references were applied.`,
     );
+    onUnreadable?.();
     return new Set();
   }
   const parsed = parseReferenceManifest(content);
@@ -1219,6 +1242,10 @@ async function processTreeResponse(
   const pluginRoots = Array.from(pluginManifestInfoByRoot.keys()).sort(
     (a, b) => b.length - a.length,
   );
+  let incomplete = false;
+  const markIncomplete = () => {
+    incomplete = true;
+  };
   const explicitReferencePaths = await readExplicitReferencePaths(
     data.tree,
     allowedBlobFiles,
@@ -1226,6 +1253,7 @@ async function processTreeResponse(
     repoName,
     branch,
     token,
+    markIncomplete,
   );
   const resourceFiles = allowedBlobFiles.filter((item) => {
     const kind = detectResourceKindWithPluginRoots(
@@ -1520,7 +1548,14 @@ async function processTreeResponse(
   );
 
   // bundle.json を検出してBundle定義を取得
-  const bundles = await scanBundleJson(data, owner, repoName, branch, token);
+  const bundles = await scanBundleJson(
+    data,
+    owner,
+    repoName,
+    branch,
+    token,
+    markIncomplete,
+  );
 
   // UI上も同一に見える同名・同説明リソースは、配布向けの短いパスを優先して重複除去する。
   // 説明が空のものは従来通り種別+パスで区別する。
@@ -1550,6 +1585,7 @@ async function processTreeResponse(
     resourceCandidateCount: resourceFiles.length,
     placeholders,
     failed,
+    incomplete,
   };
 }
 
@@ -1563,6 +1599,7 @@ async function scanBundleJson(
   repoName: string,
   branch: string,
   token?: string,
+  onUnreadable?: () => void,
 ): Promise<Bundle[]> {
   // bundle.json ファイルを探す（ルートまたはどこでも）
   const bundleFiles = data.tree.filter(
@@ -1583,6 +1620,9 @@ async function scanBundleJson(
         file.path,
         token,
       );
+      if (content === undefined) {
+        onUnreadable?.();
+      }
       if (content) {
         const bundleData = JSON.parse(content);
 
@@ -1621,6 +1661,10 @@ async function scanBundleJson(
     } catch (error) {
       if (isGitHubResponseError(error)) {
         throw error;
+      }
+      // Broken JSON is what the repository publishes; anything else is a failed read.
+      if (!(error instanceof SyntaxError)) {
+        onUnreadable?.();
       }
       logger.warn(`Failed to parse bundle.json: ${file.path}`, error);
     }
@@ -1846,7 +1890,7 @@ export function parseSearchIndex(
   owner: string,
   repoName: string,
   branch: string,
-): { skills: Skill[]; source: Source } {
+): { skills: Skill[]; source: Source; incomplete: boolean } {
   const sourceId = `${owner}-${repoName}`;
   const skills: Skill[] = [];
 
@@ -1899,7 +1943,9 @@ export function parseSearchIndex(
     description: `Claude Skills Registry - ${data.t || skills.length} skills indexed`,
   };
 
-  return { skills, source };
+  const rows = data.s?.length ?? 0;
+  const incomplete = !data.s || (data.t ?? 0) > rows || rows > 5000;
+  return { skills, source, incomplete };
 }
 
 /**
@@ -1921,7 +1967,7 @@ export function parseRegistryJson(
   owner: string,
   repoName: string,
   branch: string,
-): { skills: Skill[]; source: Source } {
+): { skills: Skill[]; source: Source; incomplete: boolean } {
   const sourceId = `${owner}-${repoName}`;
   const skills: Skill[] = [];
 
@@ -1960,7 +2006,9 @@ export function parseRegistryJson(
     description: `Claude Skills Registry - ${data.total || skills.length} skills indexed`,
   };
 
-  return { skills, source };
+  const rows = data.skills?.length ?? 0;
+  const incomplete = !data.skills || (data.total ?? 0) > rows || rows > 5000;
+  return { skills, source, incomplete };
 }
 
 /**
@@ -2203,7 +2251,13 @@ export async function updateSingleSource(
         indexedAt,
         SELF_EXTENSION_ID,
       ).map((s) =>
-        s.id === sourceId ? mergeScannedSource(s, result.source) : s,
+        s.id === sourceId
+          ? markCompleteScan(
+              mergeScannedSource(s, result.source),
+              result,
+              indexedAt,
+            )
+          : s,
       ),
       skills: [...otherSkills, ...updatedSkills],
       lastScannedAt: indexedAt,
@@ -2354,6 +2408,7 @@ export async function updateIndexFromSourcesWithResult(
   const updatedSkills: Skill[] = [];
   const updatedBundles: Bundle[] = [];
   const scannedSourcesById = new Map<string, Source>();
+  const appliedResults = new Map<string, ScanResult>();
   const scannedSourceIds: string[] = [];
   const succeeded: Source[] = [];
   const failures: Array<{ entry: Source; error: unknown }> = [];
@@ -2503,6 +2558,7 @@ export async function updateIndexFromSourcesWithResult(
       updatedSkills.push(...reconciled.skills, ...merged.retained);
       updatedBundles.push(...reconciled.bundles);
       scannedSourcesById.set(source.id, result.source);
+      appliedResults.set(source.id, result);
       scannedSourceIds.push(source.id);
       succeeded.push(source);
     } catch (error) {
@@ -2550,7 +2606,12 @@ export async function updateIndexFromSourcesWithResult(
       SELF_EXTENSION_ID,
     ).map((source) => {
       const scanned = scannedSourcesById.get(source.id);
-      return scanned ? mergeScannedSource(source, scanned) : source;
+      if (!scanned) {
+        return source;
+      }
+      const next = mergeScannedSource(source, scanned);
+      const applied = appliedResults.get(source.id);
+      return applied ? markCompleteScan(next, applied, indexedAt) : next;
     }),
     skills: updatedSkills.map((skill) =>
       freshSkills.has(skill) ? { ...skill, scannedAt: indexedAt } : skill,
@@ -2720,7 +2781,13 @@ export async function updateIndexFromSingleSource(
       indexedAt,
       SELF_EXTENSION_ID,
     ).map((s) =>
-      s.id === sourceId ? mergeScannedSource(s, result.source) : s,
+      s.id === sourceId
+        ? markCompleteScan(
+            mergeScannedSource(s, result.source),
+            result,
+            indexedAt,
+          )
+        : s,
     ),
     skills: [...otherSkills, ...newSkills],
     bundles: [...otherBundles, ...newBundles],
@@ -2821,16 +2888,23 @@ export async function addSource(
     // 既存ソースを更新（curation 設定は保持する）
     updatedSources = [...latestIndex.sources];
     updatedSources[existingSourceIndex] = {
-      ...mergeScannedSource(
-        latestIndex.sources[existingSourceIndex],
-        result.source,
+      ...markCompleteScan(
+        mergeScannedSource(
+          latestIndex.sources[existingSourceIndex],
+          result.source,
+        ),
+        result,
+        indexedAt,
       ),
       lastIndexedAt: indexedAt,
       lastIndexedBy: SELF_EXTENSION_ID,
     };
   } else {
     // 新規ソースを追加
-    updatedSources = [...latestIndex.sources, indexedSource];
+    updatedSources = [
+      ...latestIndex.sources,
+      markCompleteScan(indexedSource, result, indexedAt),
+    ];
   }
 
   // 既存のスキルを除外して新しいスキルを追加

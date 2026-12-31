@@ -1291,6 +1291,83 @@ async function testScansReplaceStaleDescriptions() {
   }
 }
 
+async function testOnlyCompleteScansAreStamped() {
+  const files = {
+    "skills/a/SKILL.md": skillFile("a"),
+    "bundle.json": JSON.stringify({ id: "b", name: "b", skills: ["a"] }),
+  };
+  const previous = "2026-01-01T00:00:00.000Z";
+  const index = () => ({
+    version: "1",
+    lastUpdated: "2026-01-01",
+    sources: [
+      {
+        id: "octo-licensed",
+        name: "licensed",
+        url: "https://github.com/octo/licensed",
+        type: "user-added",
+        branch: "main",
+        completeScanAt: previous,
+      },
+    ],
+    skills: [],
+    categories: [],
+    bundles: [],
+  });
+  const runs = {
+    single: async (api, context) =>
+      api.updateIndexFromSingleSource(context, index(), "octo-licensed", undefined, { forceScan: true }),
+    all: async (api, context) =>
+      (await api.updateIndexFromSourcesWithResult(context, index(), undefined, { forceScan: true })).index,
+    tree: async (api, context) =>
+      (await api.updateSingleSource(context, index(), "octo-licensed")).index,
+    add: async (api, context) =>
+      (await api.addSource(context, index(), "https://github.com/octo/licensed")).index,
+  };
+  for (const [label, run] of Object.entries(runs)) {
+    for (const unreadable of [undefined, "bundle.json", "skills/a/SKILL.md"]) {
+      // A source whose only resource cannot be read fails the scan outright.
+      const tree = { ...files, "skills/b/SKILL.md": skillFile("b") };
+      const { moduleExports } = createModule();
+      fakeRepository(tree);
+      const serve = global.fetch;
+      global.fetch = async (url, options) =>
+        unreadable && url.includes(unreadable)
+          ? response(404, "Not Found")
+          : serve(url, options);
+
+      const started = Date.now();
+      const updated = await run(moduleExports, { globalStorageUri: { fsPath: "D:/tmp/storage" } });
+      const stamp = updated.sources.find((source) => source.id === "octo-licensed").completeScanAt;
+      if (unreadable === "bundle.json") {
+        // A partial listing drops the stamp, so catalog entries can come back.
+        assert.strictEqual(stamp, undefined, `${label} ${unreadable}`);
+      } else if (unreadable) {
+        assert.strictEqual(stamp, previous, `${label} ${unreadable}`);
+      } else {
+        assert.ok(Date.parse(stamp) >= started, label);
+      }
+    }
+  }
+
+  // A registry listing that reports more rows than it returned is partial.
+  const { moduleExports } = createModule();
+  const row = { n: "a", i: "skills/a" };
+  assert.ok(!moduleExports.parseSearchIndex({ t: 1, s: [row] }, "o", "r", "main").incomplete);
+  assert.ok(moduleExports.parseSearchIndex({ t: 2, s: [row] }, "o", "r", "main").incomplete);
+  assert.ok(moduleExports.parseSearchIndex({}, "o", "r", "main").incomplete);
+  const listed = { name: "a", path: "skills/a" };
+  assert.ok(!moduleExports.parseRegistryJson({ total: 1, skills: [listed] }, "o", "r", "main").incomplete);
+  assert.ok(
+    moduleExports.parseRegistryJson(
+      { skills: Array.from({ length: 5001 }, () => listed) },
+      "o",
+      "r",
+      "main",
+    ).incomplete,
+  );
+}
+
 async function testUnreadableIndexIsNotOverwrittenByAnOlderCopy() {
   const { moduleExports, writes, skillIndexStub } = createModule();
   fakeRepository({ "skills/a/SKILL.md": skillFile("a") });
@@ -1687,6 +1764,7 @@ async function main() {
   await testSsoLimitDefersOnlyThatOwner();
   await testGitStandsInForAnUnusableApi();
   await testScansReplaceStaleDescriptions();
+  await testOnlyCompleteScansAreStamped();
   await testUnreadableIndexIsNotOverwrittenByAnOlderCopy();
   await testScannedSkillsCarryInvocationMetadata();
   await testSuppliedResourceKindsCoversIndexUpdaterImports();

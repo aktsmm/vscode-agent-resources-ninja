@@ -2,6 +2,7 @@
 // Kept free of `vscode` imports so plain-Node regression scripts can load the real code.
 
 import type { ResourceKind } from "./skillIndex";
+import { isHookConfigFilePath } from "./resourceKinds";
 
 export type SingleReinstallDecision =
   | { mode: "staged" }
@@ -14,6 +15,8 @@ const IN_PLACE_FILE_KINDS: ReadonlySet<ResourceKind> = new Set<ResourceKind>([
   "prompt",
   "instruction",
   "cursor-rule",
+  // Reinstalled into its own file; `.vscode/mcp.json` is only changed by an explicit merge.
+  "mcp",
 ]);
 
 /**
@@ -22,13 +25,14 @@ const IN_PLACE_FILE_KINDS: ReadonlySet<ResourceKind> = new Set<ResourceKind>([
  *
  * - A skill folder (workspace or User / Global) has the staged replacement
  *   (`workspaceSkillUpdate.ts`); locations it cannot guarantee are refused there.
- * - A single-file kind (agent, prompt, instruction, cursor rule) keeps the current file
- *   and its sidecar saved, installs over them after the download succeeds, and restores
- *   them on failure (`singleFileReplace.ts`), in any scope.
+ * - A single-file kind (agent, prompt, instruction, cursor rule, MCP config, hook
+ *   config file) keeps the current file and its sidecar saved, installs over them after
+ *   the download succeeds, and restores them on failure (`singleFileReplace.ts`), in any
+ *   scope.
  * - Everything else is refused before anything is removed, because the delete-first
  *   sequence would leave the user with no copy if the download or install failed
- *   afterwards: hook and MCP installs also rewrite a shared configuration file, and a
- *   plugin is a managed folder with registrations.
+ *   afterwards: a hook folder also rewrites a shared `hooks.json`, and a plugin is a
+ *   managed folder with registrations.
  *
  * Reinstall All, group and multiple-selection reinstall are separate, explicit
  * repair actions that move the copy to the Trash first and restore a held copy
@@ -36,8 +40,13 @@ const IN_PLACE_FILE_KINDS: ReadonlySet<ResourceKind> = new Set<ResourceKind>([
  */
 export function decideSingleReinstall(
   kind: ResourceKind,
+  /** The repository path the install reads; decides whether a hook is one file. */
+  remotePath?: string,
 ): SingleReinstallDecision {
-  if (IN_PLACE_FILE_KINDS.has(kind)) {
+  if (
+    IN_PLACE_FILE_KINDS.has(kind) ||
+    (kind === "hook" && !!remotePath && isHookConfigFilePath(remotePath))
+  ) {
     return { mode: "in-place-file" };
   }
   if (kind !== "skill") {

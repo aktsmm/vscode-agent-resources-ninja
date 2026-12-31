@@ -49,6 +49,8 @@ const jaMessages = {
     "リモート接続中のワークスペースでは、復旧記録を確認できません。",
   recoveryInspectionIncomplete:
     "復旧記録の確認が完了しませんでした。ファイルは変更していません。出力ログと保存先を確認してください。",
+  recoveryRestored:
+    "中断されていた更新を戻し、「{0}」を更新前の状態にしました。",
   recoveryFound:
     "中断されたスキル更新の復旧記録が {0} 件見つかりました。処理中の別ウィンドウがある可能性もあります。ファイルは変更していません。",
   recoveryReviewAction: "中断した更新を確認",
@@ -320,6 +322,8 @@ const jaMessages = {
     "参照メモ「{0}」はグローバル リソース（{1}）にだけインストールできます。ワークスペースやカスタム フォルダーには対応していないため、何もインストールしていません。",
   referenceInstallConflict:
     "参照メモ「{0}」の保存先 {1} にはファイルが既にあります。上書きしないため、何もインストールしていません。インストール済みの項目は再インストール操作から確認してください。",
+  legacyPluginFileKept:
+    "以前の名前でインストールされた {0} は、編集されていないと確認できないため残しました。必要な内容を移してから削除してください。",
   referenceInstallIncomplete:
     "参照メモ「{0}」の管理情報を保存できませんでした。ファイル {1} は残っています。内容と管理情報を確認してください。",
   reinstallDestinationMismatch:
@@ -414,6 +418,8 @@ const enMessages: MessageDictionary = {
     "Recovery records cannot be reviewed in a remote workspace.",
   recoveryInspectionIncomplete:
     "Recovery record inspection was incomplete. No files were changed; inspect the storage locations and output log.",
+  recoveryRestored:
+    'Restored "{0}" to how it was before an interrupted update.',
   recoveryFound:
     "{0} interrupted skill update recovery record(s) were found. Another window may still be updating. No files were changed.",
   recoveryReviewAction: "Review Interrupted Updates",
@@ -684,6 +690,8 @@ const enMessages: MessageDictionary = {
     'Reference note "{0}" can only be installed to the Global Resource Home ({1}). Workspace and custom folders are not supported, so nothing was installed.',
   referenceInstallConflict:
     'The destination {1} for reference note "{0}" already holds a file. It was not overwritten and nothing was installed. Use the reinstall action to review an installed item.',
+  legacyPluginFileKept:
+    "Kept {0}, installed under its earlier name, because it could not be confirmed unedited. Move anything you need, then delete it.",
   referenceInstallIncomplete:
     'Metadata for reference note "{0}" could not be saved. The file at {1} remains; review it and its metadata.',
   reinstallDestinationMismatch:
@@ -830,6 +838,7 @@ export const messages = {
   recoveryNone: () => localize("recoveryNone"),
   recoveryReviewRemote: () => localize("recoveryRemote"),
   recoveryInspectionIncomplete: () => localize("recoveryInspectionIncomplete"),
+  recoveryRestored: (names: string) => localize("recoveryRestored", names),
   recoveryFound: (count: number) => localize("recoveryFound", count),
   recoveryReviewAction: () => localize("recoveryReviewAction"),
   selectSkillToUninstall: () => localize("selectSkillToUninstall"),
@@ -1149,6 +1158,8 @@ export const messages = {
     localize("viewOptionsActiveMessage", parts),
   referenceScopeUnsupported: (name: string, home: string) =>
     localize("referenceScopeUnsupported", name, home),
+  legacyPluginFileKept: (file: string) =>
+    localize("legacyPluginFileKept", file),
   referenceInstallConflict: (name: string, target: string) =>
     localize("referenceInstallConflict", name, target),
   referenceInstallIncomplete: (name: string, target: string) =>

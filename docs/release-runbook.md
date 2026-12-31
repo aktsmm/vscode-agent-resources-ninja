@@ -16,13 +16,13 @@ If the version already exists in the Marketplace or remote tags, increment the v
 
 ## 2. Validate Marketplace Credentials
 
-Check the credential before changing any release metadata, so an expired PAT does not leave a bumped version behind:
+Check the credential before changing any release metadata, so an expired PAT does not leave a bumped version behind. Skip this when publishing with Trusted Publishing (section 7):
 
 ```powershell
 npm run release:vsce -- verify-pat
 ```
 
-The wrapper checks the Process-scoped PAT first and then the User-scoped PAT. Never print, commit, or paste `VSCE_PAT` into logs or documentation. A publishing PAT needs a future expiration and `Marketplace > Manage` scope.
+The wrapper checks the Process-scoped PAT first and then the User-scoped PAT. Never print, commit, or paste `VSCE_PAT` into logs or documentation, and never run `vsce publish --help` with it set: the help output shows the environment value as the `--pat` default. A publishing PAT needs a future expiration and `Marketplace > Manage` scope.
 
 ## 3. Run Quality Gates
 
@@ -87,6 +87,24 @@ Then push a new annotated `vX.Y.Z` tag on the commit that passed. Never force-pu
 
 ## 7. Publish the Built VSIX
 
+Publish with Trusted Publishing once the Marketplace policy exists; it needs no PAT, and global Azure DevOps PATs stop working on 2027-01-27. Until then use the PAT wrapper below.
+
+### Trusted Publishing (OIDC)
+
+One-time setup by the publisher owner in [publisher management](https://marketplace.visualstudio.com/manage/publishers/yamapan): **Trusted Publishing** → **Create**, with policy name `agent-resources-ninja release`, repository owner `aktsmm`, repository `vscode-agent-resources-ninja`, workflow `publish.yml`, and an empty environment. Renaming the workflow breaks the policy.
+
+Create the GitHub Release with the verified VSIX (section 8) first, then publish that exact asset:
+
+```powershell
+gh workflow run publish.yml --ref master -f tag=vX.Y.Z
+gh run list --workflow publish.yml --limit 1 --json databaseId,status,conclusion
+gh run watch <databaseId> --exit-status
+```
+
+The workflow checks that every bundled catalog path still exists upstream and that the VSIX version matches the tag, and fails without publishing otherwise. After the first successful OIDC publish, the PAT can be revoked.
+
+### PAT wrapper
+
 For a prebuilt VSIX, invoke the PowerShell wrapper directly and pass all vsce arguments through the array parameter:
 
 ```powershell
@@ -110,7 +128,7 @@ A release is complete only when version, commit, tag, push, Marketplace publish,
 
 ## 日本語要点
 
-- 生成済み VSIX の publish は `-VsceArgs` 配列形式だけを使用します。
+- 生成済み VSIX の publish は Trusted Publishing（`publish.yml`、PAT 不要）を使います。ポリシー作成前は `-VsceArgs` 配列形式の PAT ラッパーを使います。
 - `npm run release:vsce -- publish -i <path>` は使いません。
 - release 前は offline test に加えて `npm run test:upstream` が必須です。
 - tag・publish・GitHub Release は、push した commit の CI 成功を確認してから行います。

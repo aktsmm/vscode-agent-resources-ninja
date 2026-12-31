@@ -178,6 +178,8 @@ export interface Source {
   branch?: string; // 明示的なデフォルトブランチ（省略時は runtime で解決）
   lastIndexedAt?: string; // ソース単位の最終 index 更新日時
   lastIndexedBy?: string; // lastIndexedAt を書いた拡張の id（同居時の鮮度の帰属）
+  /** 失敗も打ち切りも無い scan の日時。ローカル専用で共有ストアへは書かない */
+  completeScanAt?: string;
   includePaths?: string[]; // Only index resources under these path prefixes
   excludePaths?: string[]; // Exclude resources under these path prefixes
   description: string;
@@ -1139,6 +1141,21 @@ export function mergeSkillIndexes(
     retainedLocalBundles.map((bundle) => createBundleKey(bundle)),
   );
 
+  // A complete scan newer than the bundled snapshot saw all of the source, so an
+  // entry only the catalog lists was removed upstream.
+  const scannedPastCatalog = new Set(
+    getIndexSources(localIndex)
+      .filter(
+        (source) =>
+          Date.parse(source.completeScanAt ?? "") >
+          getBundledSnapshotTime(
+            bundledSourcesById.get(source.id),
+            bundledIndex,
+          ),
+      )
+      .map((source) => source.id),
+  );
+
   // バンドル版の新しいソースを追加
   const newSources = getIndexSources(bundledIndex).filter(
     (s) => !localSourceIds.has(s.id),
@@ -1146,8 +1163,16 @@ export function mergeSkillIndexes(
   const newCategories = bundledCategories.filter(
     (category) => !localCategoryIds.has(category.id),
   );
+  // Bundles are curated in the catalog, so one stays while any member survives.
+  const hasMember = (bundle: Bundle) =>
+    retainedLocalSkills.some(
+      (skill) =>
+        skill.source === bundle.source && bundle.skills?.includes(skill.name),
+    );
   const newBundles = getIndexBundles(bundledIndex).filter(
-    (bundle) => !localBundleKeys.has(createBundleKey(bundle)),
+    (bundle) =>
+      !localBundleKeys.has(createBundleKey(bundle)) &&
+      (!scannedPastCatalog.has(bundle.source) || hasMember(bundle)),
   );
 
   // 既存ソースをバンドル版で補完・更新
@@ -1216,7 +1241,9 @@ export function mergeSkillIndexes(
     retainedLocalSkills.map((skill) => createSkillKey(skill)),
   );
   const newSkills = getIndexResources(bundledIndex).filter(
-    (skill) => !localSkillKeys.has(createSkillKey(skill)),
+    (skill) =>
+      !localSkillKeys.has(createSkillKey(skill)) &&
+      !scannedPastCatalog.has(skill.source),
   );
 
   // 既存スキルをバンドル版で補完・更新
@@ -1345,6 +1372,7 @@ function shouldPersistMergedIndex(
       localSource.branch !== mergedSource.branch ||
       localSource.lastIndexedAt !== mergedSource.lastIndexedAt ||
       localSource.lastIndexedBy !== mergedSource.lastIndexedBy ||
+      localSource.completeScanAt !== mergedSource.completeScanAt ||
       localSource.description !== mergedSource.description ||
       localSource.description_ja !== mergedSource.description_ja ||
       !areStringArraysEqual(

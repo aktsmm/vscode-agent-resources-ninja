@@ -516,6 +516,35 @@ export type RecoveryReleaseResult =
   /** The record is not the one that was listed. */
   | "record-changed";
 
+/** Present in the staging folder only while the skill folder is moved away. */
+const SLOT_EMPTY_FILE = "slot-empty";
+
+type StoredRecoveryRecord = Partial<WorkspaceRecoveryRecord> & {
+  /** Written by versions that can restore on their own; older records stay manual. */
+  autoRecover?: unknown;
+  pid?: unknown;
+};
+
+/** The listed record as stored now, or why it cannot be used. */
+async function readListedRecord(
+  entry: WorkspaceRecoveryRecord,
+): Promise<StoredRecoveryRecord | "missing" | "changed"> {
+  let value: StoredRecoveryRecord;
+  try {
+    const info = await fs.lstat(entry.record);
+    if (!info.isFile() || info.size > 64 * 1024) { return "changed"; }
+    value = JSON.parse(await fs.readFile(entry.record, "utf8")) as StoredRecoveryRecord;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "changed";
+  }
+  const same = (stored: unknown, listed: string) =>
+    typeof stored === "string" && path.resolve(stored) === path.resolve(listed);
+  return same(value?.target, entry.target) && same(value.transaction, entry.transaction) &&
+    same(value.backup, entry.backup)
+    ? value
+    : "changed";
+}
+
 /**
  * Removes a record the user chose to release. Only the record itself is deleted, and only
  * while no retained copy exists; the skill and staging folders are never touched.
@@ -531,22 +560,67 @@ export async function releaseWorkspaceRecoveryRecord(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") { return "backup-retained"; }
     }
-    let value: Partial<WorkspaceRecoveryRecord>;
-    try {
-      const info = await fs.lstat(entry.record);
-      if (!info.isFile() || info.size > 64 * 1024) { return "record-changed"; }
-      value = JSON.parse(await fs.readFile(entry.record, "utf8")) as Partial<WorkspaceRecoveryRecord>;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "released" : "record-changed";
-    }
-    const same = (stored: unknown, listed: string) =>
-      typeof stored === "string" && path.resolve(stored) === path.resolve(listed);
-    if (!same(value.target, entry.target) || !same(value.transaction, entry.transaction) ||
-        !same(value.backup, entry.backup)) {
-      return "record-changed";
-    }
+    const value = await readListedRecord(entry);
+    if (value === "missing") { return "released"; }
+    if (value === "changed") { return "record-changed"; }
     await fs.unlink(entry.record);
     return "released";
+  });
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/**
+ * Puts the old copy back after a process died while the skill folder was moved away.
+ * Anything short of that evidence is left for the user to review.
+ */
+export async function restoreInterruptedSwap(
+  entry: WorkspaceRecoveryRecord,
+  lock: <T>(target: string, task: () => Promise<T>) => Promise<T>,
+  clearSharedMarker: () => Promise<void> = async () => {},
+): Promise<"restored" | "skipped"> {
+  const stored = await readListedRecord(entry);
+  if (typeof stored === "string" || stored.autoRecover !== true ||
+      typeof stored.pid !== "number" || isProcessAlive(stored.pid)) {
+    return "skipped";
+  }
+  return lock(entry.target, async () => {
+    const current = await readListedRecord(entry);
+    if (typeof current === "string" || current.pid !== stored.pid) { return "skipped"; }
+    const slotEmpty = path.join(entry.transaction, SLOT_EMPTY_FILE);
+    try {
+      await fs.lstat(slotEmpty);
+      const parent = path.dirname(entry.target);
+      await assertNoLinks(parent);
+      await assertNoLinks(entry.backup);
+      // A missing parent means the user removed it; do not bring it back.
+      if (!(await fs.lstat(parent)).isDirectory() ||
+          !(await fs.lstat(entry.backup)).isDirectory() ||
+          !(await fs.lstat(path.join(entry.backup, "SKILL.md"))).isFile()) {
+        return "skipped";
+      }
+    } catch {
+      return "skipped";
+    }
+    try {
+      await fs.lstat(entry.target);
+      return "skipped";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { return "skipped"; }
+    }
+    await fs.rename(entry.backup, entry.target);
+    await fs.rm(slotEmpty, { force: true }).catch(() => undefined);
+    // The marker goes first; if it cannot, the record stays for the user to release.
+    await clearSharedMarker();
+    await fs.unlink(entry.record);
+    return "restored";
   });
 }
 
@@ -1328,6 +1402,7 @@ async function rollbackUpdate(
     throw new Error("owned-target-missing");
   }
   await verifyBackup();
+  await fs.rm(path.join(state.transaction, SLOT_EMPTY_FILE), { force: true });
   await fs.mkdir(state.target);
   const restoredIdentity = await fileIdentity(state.target, "directory");
   await copySnapshot(backupPath, state.target, state.baseline);
@@ -1454,6 +1529,7 @@ async function applyLockedSkillUpdate(
       version: 1, workspace: state.root, target: state.target,
       transaction: state.transaction, backup: backupPath,
       candidateId: candidate.id, revision: state.revision,
+      autoRecover: true, pid: process.pid,
     });
     try {
       await fs.writeFile(recordPath, content, { flag: "wx", mode: 0o600 });
@@ -1490,6 +1566,8 @@ async function applyLockedSkillUpdate(
       }
     }
     moved = true;
+    // Lets the next startup restore the old copy if this process dies before writing the new one.
+    await fs.writeFile(path.join(state.transaction, SLOT_EMPTY_FILE), "").catch(() => undefined);
     await assertIdentity(backupPath, "directory", identity.original);
     if (!sameSnapshot(state.baseline, await snapshot(backupPath))) {
       throw new Error("backup-changed-during-switch");
@@ -1497,6 +1575,7 @@ async function applyLockedSkillUpdate(
     await assertOutsideSkillsRoots(state.transaction, state.target, state.getSkillsRoots, state.userScope);
     await checkGuard();
     await swap.assertStillOwned();
+    await fs.rm(path.join(state.transaction, SLOT_EMPTY_FILE), { force: true });
     await fs.mkdir(state.target);
     owned = { root: await fileIdentity(state.target, "directory"), entries: new Map() };
     await copySnapshot(state.stage, state.target, state.staged, owned);

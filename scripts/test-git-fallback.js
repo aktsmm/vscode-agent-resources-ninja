@@ -223,7 +223,7 @@ function fakeSpawn(respond, calls) {
       calls.push({ killed: true });
       setImmediate(() => child.emit("close", null));
     };
-    calls.push({ args, env: options.env });
+    calls.push({ command, args, env: options.env });
     const reply = respond(args);
     if (reply !== "hang") {
       setImmediate(() => {
@@ -280,6 +280,29 @@ async function testConnectionSettingsAndFailures() {
   assert.ok(fetch.args.includes("credential.helper="));
   assert.ok(fetch.args.includes("http.followRedirects=false"));
   assert.ok(!logs.join("\n").includes("pw@") && logs.join("\n").includes("exit-128"));
+
+  // A path synced from another machine must not disable the fallback.
+  assert.strictEqual(
+    git.chooseGitPath(["C:\\missing\\git.exe", process.execPath]),
+    process.execPath,
+  );
+  assert.strictEqual(git.chooseGitPath(path.join(temp, "missing-git")), undefined);
+  assert.strictEqual(git.chooseGitPath("git-on-path"), "git-on-path");
+  assert.strictEqual(git.chooseGitPath(null), undefined);
+
+  // The configured git is used for every command, read when it is needed.
+  let configured = "first-git";
+  calls = [];
+  const configuredReader = make(() => ({ code: 128 }), calls, {
+    gitPath: () => configured,
+  });
+  await configuredReader.readTree(target);
+  configured = "";
+  await configuredReader.readTree({ ...target, ref: "other" });
+  assert.deepStrictEqual(
+    [...new Set(calls.map((call) => call.command))],
+    ["first-git", "git"],
+  );
 
   // Git missing, a private repository and a listing that is not understood.
   for (const respond of [

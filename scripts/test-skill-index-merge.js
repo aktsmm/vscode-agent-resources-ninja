@@ -830,4 +830,84 @@ test("a scan newer than the bundle keeps its own values", () => {
   );
 });
 
+test("a complete scan newer than the bundle keeps removed entries out", () => {
+  const source = {
+    id: "owner-repo",
+    name: "repo",
+    url: "https://github.com/owner/repo",
+    type: "official",
+    description: "",
+  };
+  const skill = (name, source_ = "owner-repo") => ({
+    name,
+    source: source_,
+    path: `skills/${name}`,
+    categories: [],
+    description: name,
+  });
+  const bundle = (id, skills) => ({
+    id,
+    name: id,
+    source: "owner-repo",
+    description: id,
+    skills,
+  });
+  const bundled = {
+    version: "1",
+    lastUpdated: "2026-03-10",
+    sources: [source],
+    skills: [skill("kept"), skill("removed-upstream")],
+    categories: [],
+    // A curated bundle stays while any member is still upstream.
+    bundles: [
+      bundle("removed-bundle", ["removed-upstream"]),
+      bundle("curated-bundle", ["kept", "removed-upstream"]),
+    ],
+  };
+  const local = (completeScanAt) => ({
+    ...bundled,
+    sources: [{ ...source, completeScanAt }],
+    skills: [skill("kept")],
+    bundles: [],
+  });
+  const names = (merged) => merged.skills.map((entry) => entry.name).sort();
+
+  const newer = mergeSkillIndexes(local("2026-03-11T00:00:00.000Z"), bundled);
+  assert.deepStrictEqual(names(newer), ["kept"]);
+  assert.deepStrictEqual(
+    newer.bundles.map((entry) => entry.id),
+    ["curated-bundle"],
+  );
+  assert.strictEqual(
+    newer.sources[0].completeScanAt,
+    "2026-03-11T00:00:00.000Z",
+  );
+  assert.deepStrictEqual(names(mergeSkillIndexes(newer, bundled)), ["kept"]);
+
+  // An older scan, no scan, or a later bundle snapshot adds them as before.
+  for (const merged of [
+    mergeSkillIndexes(local("2026-03-09T00:00:00.000Z"), bundled),
+    mergeSkillIndexes(local(undefined), bundled),
+    mergeSkillIndexes(local("2026-03-11T00:00:00.000Z"), {
+      ...bundled,
+      sources: [{ ...source, lastIndexedAt: "2026-03-12T00:00:00.000Z" }],
+    }),
+  ]) {
+    assert.deepStrictEqual(names(merged), ["kept", "removed-upstream"]);
+    assert.deepStrictEqual(
+      merged.bundles.map((entry) => entry.id),
+      ["removed-bundle", "curated-bundle"],
+    );
+  }
+
+  // Another source without a complete scan is unaffected.
+  const other = { ...source, id: "other-repo" };
+  const both = mergeSkillIndexes(local("2026-03-11T00:00:00.000Z"), {
+    ...bundled,
+    sources: [source, other],
+    skills: [...bundled.skills, skill("new", "other-repo")],
+  });
+  assert.deepStrictEqual(names(both), ["kept", "new"]);
+});
+
 console.log("RESULT=PASS");

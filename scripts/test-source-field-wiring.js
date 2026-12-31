@@ -165,18 +165,30 @@ test("Source interface exposes the expected baseline fields", () => {
   }
 });
 
-test("SourceEntry picks every Source field", () => {
+// This machine's own scan evidence; the sibling keeps its own.
+const LOCAL_ONLY_FIELDS = ["completeScanAt"];
+
+test("SourceEntry picks every shared Source field", () => {
   assertCoversSourceFields(
     "src/sharedManifest.ts SourceEntry",
     getSourceEntryPickFields(),
+    LOCAL_ONLY_FIELDS,
   );
 });
 
-test("normalizeSourceEntry copies every Source field", () => {
+test("normalizeSourceEntry copies every shared Source field", () => {
   assertCoversSourceFields(
     "src/sharedSourcesManifestStore.ts normalizeSourceEntry",
     getNormalizeSourceEntryKeys(),
+    LOCAL_ONLY_FIELDS,
   );
+});
+
+test("local-only Source fields are never published to the shared store", () => {
+  for (const field of LOCAL_ONLY_FIELDS) {
+    assert.ok(!getSourceEntryPickFields().includes(field), field);
+    assert.ok(!getNormalizeSourceEntryKeys().includes(field), field);
+  }
 });
 
 test("shouldPersistMergedIndex compares every Source field", () => {

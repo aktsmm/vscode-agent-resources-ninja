@@ -9,29 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.86] - 2026-12-31
 
+This release includes the changes prepared as 0.2.85, which was not published separately / 個別には公開しなかった 0.2.85 の内容を含みます。
+
 ### Added
 
+- **Interrupted Updates Are Restored / 中断した更新を元に戻す** - When VS Code stopped in the middle of an update and the skill folder was missing, the next start puts the previous copy back. Anything less certain, and interrupted updates from earlier versions, are left for you to review / 更新の途中で VS Code が終了してスキルのフォルダが無くなっていた場合、次の起動で更新前のコピーに戻します。それ以外の状態や、以前の版で中断した更新は、確認できるように残します。
 - **Review Interrupted Updates / 中断した更新を確認** - A new command lists the recovery records of interrupted skill updates. A row with a retained copy opens it; a row without one can be released, so a skill is no longer blocked forever. Only the record is removed, never your files / 中断したスキル更新の復旧記録を一覧するコマンドを追加しました。退避コピーがある行は退避先を開き、無い行は記録を解除できます（削除するのは記録だけで、ファイルには触れません）。解除できずに更新がずっと止まることがなくなります。
 - **Reinstall User / Global Skills / ユーザー・グローバルのスキルを 1 件ずつ再インストール** - One skill outside the workspace can now be reinstalled. As in a workspace, the new copy is verified before the current one is replaced / ワークスペース外のスキルも 1 件ずつ再インストールできます。ワークスペースと同じく、新しい内容を検証してから入れ替えます。
+- **Reinstall One MCP Config or Hook File / MCP 設定や hooks の単一ファイルを 1 件ずつ再インストール** - The file is replaced after the download succeeds and restored on failure. `.vscode/mcp.json` is not changed. Hook folders and plugins still use Reinstall All / ダウンロードに成功してから置き換え、失敗したら元に戻します。`.vscode/mcp.json` は変更しません。hook のフォルダと plugin は引き続き「まとめて再インストール」を使います。
 
 ### Fixed
 
-- **Retry After a Network or Server Error / 通信やサーバーの一時的な失敗は再試行できる** - A reinstall that failed only because GitHub could not be reached now offers Retry / GitHub に届かなかっただけの再インストール失敗に、再試行が出るようになりました。
-- **No Success Message When Nothing Was Written / 書き込んでいないのに成功通知を出さない** - Registering or removing a local resource, changing instruction settings and removing the managed block now say what really happened / ローカル リソースの登録・解除、インストラクション設定の変更、管理ブロックの削除で、実際の結果を表示します。
-- **Report Bug for Group Updates / グループ更新の失敗にも不具合報告** - A failed Update Changed Only offers Report Bug with counts and failure kinds only / 差分更新の失敗から、件数と失敗の種類だけを含む不具合報告を開けます。
-- **Line Endings Are Ignored Only in Known Text Files / 改行の違いを無視するのは既知のテキスト形式だけ** - In other files, or in invalid UTF-8, a changed line ending or BOM now counts as a local edit / それ以外の形式や不正な UTF-8 では、改行や BOM の違いも編集とみなします。
-- **Clearer Refusal in Remote Workspaces / リモート接続時の案内** - The single reinstall refusal in a remote workspace no longer says the skill is outside the workspace / リモート接続で 1 件の再インストールを断るときに、ワークスペース外と表示しないようにしました。
-
-## [0.2.85] - 2026-12-31
-
-### Fixed
-
+- **Removed Resources Stay Removed / 配布元で削除された項目が戻らない** - After a source was read completely, entries only the bundled catalog still lists (deleted or renamed upstream) no longer come back / 配布元をすべて読めた後は、同梱カタログにだけ残る項目（配布元で削除・改名されたもの）が一覧に戻らないようにしました。
 - **Descriptions Follow Upstream / 説明文を配布元に合わせる** - Updating a source kept the old description even after the author changed it. The upstream description is now used (matched by kind and path), and the stored one is kept only when upstream has none. Japanese descriptions are preserved. An English description edited with the chat tool is replaced by the upstream one at the next update / source を更新しても、作者が変えた説明文が古いままでした。今は配布元の説明を使い（種類と path で照合）、配布元に説明がないときだけ保存済みを残します。日本語の説明は引き継ぎます。チャットのツールで書き換えた英語の説明は、次の更新で配布元の内容に戻ります。
 - **Newer Scans Are Not Undone / 取り直した内容を戻さない** - The bundled catalog and the shared index no longer replace entries you scanned more recently / 同梱カタログや共有の一覧が、手元で後から取得した項目を古い内容に戻さないようにしました。
 - **A Failed Read Keeps the Entry / 読めなかった項目を残す** - A resource whose file could not be fetched during an update stays in the index instead of disappearing / 更新中にファイルを取得できなかったリソースは、一覧から消さずに残します。
 - **Installed Descriptions Come from SKILL.md / インストール時の説明は SKILL.md から** - Also in the Japanese UI / 日本語表示でも同じです。
 - **Unreadable Files Are Not Overwritten / 読めないファイルを上書きしない** - A `.skill-meta.json` that cannot be read or is not valid JSON was replaced with a new one, losing its source and revision; a damaged local index was replaced with the bundled one. Both are now left as they are / 読めない・壊れている `.skill-meta.json` を新しい内容で上書きして配布元や版の記録が消えたり、壊れたローカル index を同梱版で上書きしたりしていました。今はどちらもそのまま残します。
 - **Translations Survive Reinstall / 再インストールしても日本語の説明を保つ** - Reinstalling no longer drops the installed Japanese description / 再インストールしても、入っていた日本語の説明を失わないようにしました。
+- **Edited Plugin Files Are Not Removed / 編集した plugin のファイルを消さない** - Installing a plugin's agent, instruction, prompt or hook moved the file from its earlier name to the Recycle Bin even when you had edited it. It is now kept, with a notice, unless it is confirmed unedited / plugin の agent・instruction・prompt・hook を入れると、以前の名前のファイルを編集していてもごみ箱へ移していました。編集されていないと確認できない場合は残して知らせます。
+- **git.path Is Used / git.path を使う** - Reading public repositories with git now uses your VS Code `git.path` setting (user or machine value) / git で公開リポジトリを読むとき、VS Code の `git.path`（ユーザー・マシン設定）を使います。
+- **Retry After a Network or Server Error / 通信やサーバーの一時的な失敗は再試行できる** - A reinstall that failed only because GitHub could not be reached now offers Retry / GitHub に届かなかっただけの再インストール失敗に、再試行が出るようになりました。
+- **No Success Message When Nothing Was Written / 書き込んでいないのに成功通知を出さない** - Registering or removing a local resource, changing instruction settings and removing the managed block now say what really happened / ローカル リソースの登録・解除、インストラクション設定の変更、管理ブロックの削除で、実際の結果を表示します。
+- **Report Bug for Group Updates / グループ更新の失敗にも不具合報告** - A failed Update Changed Only offers Report Bug with counts and failure kinds only / 差分更新の失敗から、件数と失敗の種類だけを含む不具合報告を開けます。
+- **Line Endings Are Ignored Only in Known Text Files / 改行の違いを無視するのは既知のテキスト形式だけ** - In other files, or in invalid UTF-8, a changed line ending or BOM now counts as a local edit / それ以外の形式や不正な UTF-8 では、改行や BOM の違いも編集とみなします。
+- **Clearer Refusal in Remote Workspaces / リモート接続時の案内** - The single reinstall refusal in a remote workspace no longer says the skill is outside the workspace / リモート接続で 1 件の再インストールを断るときに、ワークスペース外と表示しないようにしました。
 
 ### Removed
 

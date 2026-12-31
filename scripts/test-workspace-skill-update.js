@@ -228,6 +228,10 @@ require.extensions[".ts"] = (loaded, filename) => {
   }).outputText, filename);
 };
 const update = require(path.join(repo, "src", "workspaceSkillUpdate.ts"));
+// Printed on failure: a "blocked" result names the step that refused before anything moved.
+let lastApply;
+const realApply = update.applyWorkspaceSkillUpdate;
+update.applyWorkspaceSkillUpdate = async (...args) => (lastApply = await realApply(...args));
 const pathSafety = require(path.join(repo, "src", "pathSafety.ts"));
 const { GitHubResponseError } = require(path.join(repo, "src", "githubResponse.ts"));
 childProcess.execFile = originalExecFile;
@@ -1411,6 +1415,75 @@ async function main() {
     result = await apply({ clear: () => { throw new Error("unreadable marker"); } });
     assert.notEqual(result.status, "updated");
   }
+  // An update interrupted while the folder was missing is restored automatically,
+  // and only with that evidence.
+  {
+    await reset();
+    const ready = await prepare();
+    assert.equal(ready.status, "ready", ready.reason);
+    let captured;
+    pathSafety.setSkillFolderLocker((fsPath, task) =>
+      task({
+        markSwap: async () => {},
+        clearSwap: async () => {},
+        assertStillOwned: async () => {
+          if (captured || fs.existsSync(target)) { return; }
+          const [name] = (await fsp.readdir(workspace)).concat(await fsp.readdir(fixture))
+            .filter((entry) => entry.startsWith(".resource-ninja-recovery-"));
+          const location = [workspace, fixture]
+            .map((folder) => path.join(folder, name)).find((file) => fs.existsSync(file));
+          const value = JSON.parse(await fsp.readFile(location, "utf8"));
+          captured = { location, value, slotEmpty: fs.existsSync(path.join(value.transaction, "slot-empty")) };
+        },
+      }));
+    try {
+      assert.equal((await update.applyWorkspaceSkillUpdate(ready.candidate, approve(ready.candidate))).status, "updated");
+    } finally {
+      pathSafety.setSkillFolderLocker(undefined);
+    }
+    assert.equal(captured.value.autoRecover, true);
+    assert.equal(captured.value.pid, process.pid);
+    assert.equal(captured.slotEmpty, true, "the empty slot is recorded before the new copy is written");
+
+    const deadPid = childProcess.spawnSync(process.execPath, ["-e", ""]).pid;
+    const lock = async (_target, task) => task();
+    const crash = async (changes = {}, { slotEmpty = true } = {}) => {
+      await reset();
+      const transaction = path.join(path.dirname(captured.value.transaction), ".resource-ninja-update-crashed");
+      const backup = path.join(transaction, "backup");
+      await fsp.mkdir(path.join(transaction, "stage"), { recursive: true });
+      await fsp.rename(target, backup);
+      if (slotEmpty) { await fsp.writeFile(path.join(transaction, "slot-empty"), ""); }
+      const value = { ...captured.value, transaction, backup, pid: deadPid, ...changes };
+      await fsp.writeFile(captured.location, JSON.stringify(value));
+      return { target, transaction, backup, record: captured.location };
+    };
+
+    for (const [label, changes, options, prepareState] of [
+      ["live owner", { pid: process.pid }],
+      ["legacy record", { autoRecover: undefined, pid: undefined }],
+      ["no empty-slot evidence", {}, { slotEmpty: false }],
+      ["skills folder removed", {}, {}, () => fsp.rm(skills, { recursive: true })],
+      ["target present", {}, {}, () => fsp.mkdir(target)],
+      ["backup incomplete", {}, {}, (entry) => fsp.rm(path.join(entry.backup, "SKILL.md"))],
+    ]) {
+      const entry = await crash(changes, options);
+      await prepareState?.(entry);
+      assert.equal(await update.restoreInterruptedSwap(entry, lock), "skipped", label);
+      assert.equal(fs.existsSync(entry.backup), true, label);
+      assert.equal(fs.existsSync(entry.record), true, label);
+    }
+
+    const entry = await crash();
+    assert.equal(await update.restoreInterruptedSwap(entry, lock), "restored");
+    assert.deepEqual(await bytesAt("SKILL.md"), oldFiles["SKILL.md"]);
+    assert.deepEqual(await bytesAt("data.bin"), oldFiles["data.bin"]);
+    assert.equal(fs.existsSync(entry.record), false);
+    assert.equal(fs.existsSync(entry.backup), false);
+    assert.equal(fs.existsSync(path.join(entry.transaction, "slot-empty")), false);
+    assert.equal(await update.restoreInterruptedSwap(entry, lock), "skipped", "already resolved");
+  }
+
   // A User / Global skill is staged beside its root, outside every skills root.
   await reset();
   {
@@ -1437,6 +1510,7 @@ async function main() {
 
 main().catch((error) => {
   console.error(error);
+  console.error("last apply result:", lastApply?.status, lastApply?.reason);
   process.exitCode = 1;
 }).finally(async () => {
   if (outsideFixtureTransaction && path.dirname(outsideFixtureTransaction) === repo &&

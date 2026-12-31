@@ -21,6 +21,7 @@ module.exports = function destinationTestStubs(requireTypeScriptModule, repoRoot
         throw new Error("The VS Code file system is not available in this test");
       },
     },
+    "./localContent": requireTypeScriptModule(source("localContent.ts"), {}),
     "./sourceUpdateReconcile": requireTypeScriptModule(
       source("sourceUpdateReconcile.ts"),
       {},

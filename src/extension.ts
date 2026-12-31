@@ -404,6 +404,8 @@ import {
   discardWorkspaceSkillUpdate,
   findWorkspaceRecoveryRecords,
   releaseWorkspaceRecoveryRecord,
+  restoreInterruptedSwap,
+  type WorkspaceRecoveryRecord,
   hasPendingSkillRecovery,
   isKnownSynchronizedLocation,
   listWorkspaceSkillUpdateFiles,
@@ -432,7 +434,7 @@ import {
   isGitHubSsoRateLimit,
   registerPublicRepoReader,
 } from "./githubResponse";
-import { createGitSnapshotReader } from "./gitSnapshot";
+import { chooseGitPath, createGitSnapshotReader } from "./gitSnapshot";
 import { resetGitHubCredentialBlocklist } from "./githubCredentialBlocklist";
 import {
   getSourceIdsAwaitingResume,
@@ -1575,6 +1577,13 @@ export async function activate(
   // Public repositories are read with git when the API cannot be used.
   registerPublicRepoReader(
     createGitSnapshotReader({
+      // Only the user (or machine) value: a workspace must not choose what runs.
+      gitPath: () =>
+        chooseGitPath(
+          vscode.workspace
+            .getConfiguration("git")
+            .inspect<unknown>("path")?.globalValue,
+        ),
       log: (message) => logger.info(`[Resource Ninja] ${message}`),
       expectedRepoId: async (owner, repo) => {
         const index = await loadSkillIndex(context, { readOnly: true });
@@ -4547,7 +4556,7 @@ export async function activate(
         beforeRemove,
       })
     ) {
-      const decision = decideSingleReinstall(resource.kind);
+      const decision = decideSingleReinstall(resource.kind, resource.remotePath);
       if (decision.mode === "blocked") {
         void vscode.window.showWarningMessage(
           messages.singleReinstallBlockedKind(resource.name, resource.kind),
@@ -4770,7 +4779,7 @@ export async function activate(
         suppressRecoveryPrompt,
         beforeRemove,
       }) &&
-      decideSingleReinstall(resource.kind).mode === "in-place-file"
+      decideSingleReinstall(resource.kind, resource.remotePath).mode === "in-place-file"
     ) {
       await reinstallSingleFileInPlace({
         name: resource.name,
@@ -11045,7 +11054,7 @@ export async function activate(
 
     const resourceKind = getResourceKind(skill);
     if (explicitSingleReinstall) {
-      const decision = decideSingleReinstall(resourceKind);
+      const decision = decideSingleReinstall(resourceKind, skill.remotePath || skill.path);
       if (decision.mode === "blocked") {
         void vscode.window.showWarningMessage(
           messages.singleReinstallBlockedKind(skill.name, resourceKind),
@@ -11306,7 +11315,7 @@ export async function activate(
     }
     if (
       explicitSingleReinstall &&
-      decideSingleReinstall(resourceKind).mode === "in-place-file"
+      decideSingleReinstall(resourceKind, remotePath).mode === "in-place-file"
     ) {
       const existingFsPath = path.isAbsolute(relativePath)
         ? relativePath
@@ -15279,7 +15288,45 @@ ${fileUri.fsPath}`,
       ),
     );
   if (vscode.env.remoteName === undefined) {
-    void collectRecoveryRecords().then(async ({ records, incomplete }) => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    context.subscriptions.push({ dispose: () => clearTimeout(retryTimer) });
+    /** Puts back copies left by a window that died mid-switch; returns the busy ones. */
+    const restoreInterrupted = async (records: WorkspaceRecoveryRecord[]) => {
+      const restored: string[] = [];
+      const busy: WorkspaceRecoveryRecord[] = [];
+      for (const record of records) {
+        try {
+          const result = await restoreInterruptedSwap(
+            record,
+            (target, task) => withSkillFolderLock(target, task, undefined, record.backup),
+            () => removeSharedRecoveryMarker(record.target, record.backup),
+          );
+          if (result === "restored") {
+            restored.push(path.basename(record.target));
+          }
+        } catch (error) {
+          if (error instanceof Error && error.name === "SkillFolderBusyError") {
+            busy.push(record);
+          }
+          logger.warn("[Workspace update] Interrupted update was not restored", error);
+        }
+      }
+      if (restored.length) {
+        workspaceProvider.refresh();
+        userResourcesProvider.refresh();
+        void vscode.window.showInformationMessage(
+          messages.recoveryRestored(sanitizeWorkspaceUpdateDisplayText(restored.join(", "), 500)),
+        );
+      }
+      return busy;
+    };
+    void collectRecoveryRecords().then(async (found) => {
+      const busy = await restoreInterrupted(found.records);
+      if (busy.length) {
+        // A dead window's folder lock can be reclaimed after a minute.
+        retryTimer = setTimeout(() => void restoreInterrupted(busy), 75_000);
+      }
+      const { records, incomplete } = await collectRecoveryRecords();
       if (incomplete) {
         logger.warn("[Workspace update] Recovery record inspection was incomplete");
         void vscode.window.showWarningMessage(messages.recoveryInspectionIncomplete());

@@ -161,6 +161,27 @@ async function main() {
     await assert.rejects(withSkillFolderLock(a, async () => {}, backup), /yamapan\.agent-skill-ninja/);
     fs.rmSync(path.join(markers, `${key}.json`));
 
+    // Restoring our own interrupted swap passes only our marker for that copy, once
+    // its writer is gone.
+    fs.mkdirSync(backup);
+    const own = { ...sibling, extensionId: "yamapan.agent-resources-ninja" };
+    const restore = () => withSkillFolderLock(a, async () => {}, undefined, backup);
+    fs.writeFileSync(path.join(markers, `${key}.json`), JSON.stringify(own));
+    await expectRejects(withSkillFolderLock(a, async () => {}), "SkillRecoveryPendingError");
+    await restore();
+    assert.ok(fs.existsSync(path.join(markers, `${key}.json`)), "the caller removes it after restoring");
+    for (const blocked of [
+      { ...own, pid: process.pid },
+      { ...own, backupPath: `${backup}-other` },
+      sibling,
+    ]) {
+      fs.mkdirSync(blocked.backupPath, { recursive: true });
+      fs.writeFileSync(path.join(markers, `${key}.json`), JSON.stringify(blocked));
+      await expectRejects(restore(), "SkillRecoveryPendingError");
+    }
+    fs.rmSync(path.join(markers, `${key}.json`));
+    fs.rmSync(backup, { recursive: true });
+
     // Another process holding the lock makes us busy.
     const holder = spawn(process.execPath, [__filename, "hold", shared, a], { stdio: ["ignore", "pipe", "inherit"] });
     await new Promise((resolve, reject) => {
