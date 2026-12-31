@@ -150,6 +150,8 @@ const jaMessages = {
   actionShowFailureDetails: "詳細を表示",
   rateLimitResumeFailed:
     "レート制限後の再開で {0} 件のソースを更新できませんでした: {1}。理由: {2}",
+  localSkillIndexProtected:
+    "ローカルの index（{0}）が読めないか壊れているため、上書きしませんでした。修正するか削除してから再実行してください。",
   skillDownloadNotFoundNoAuth:
     'スキル "{0}" が見つかりません。プライベート リポジトリの場合は GitHub 認証が必要です。認証を設定するか、インデックスを更新してください。',
   skillDownloadNotFoundWithAuth:
@@ -476,6 +478,8 @@ const enMessages: MessageDictionary = {
   actionShowFailureDetails: "Show details",
   rateLimitResumeFailed:
     "Resuming after the rate limit failed for {0} source(s): {1}. Reason: {2}",
+  localSkillIndexProtected:
+    "The local index ({0}) is unreadable or invalid, so it was not overwritten. Fix or delete it, then try again.",
   skillDownloadNotFoundNoAuth:
     'Skill "{0}" was not found. Private repositories require GitHub authentication. Configure authentication or update the resource index.',
   skillDownloadNotFoundWithAuth:
@@ -880,6 +884,8 @@ export const messages = {
   actionShowFailureDetails: () => localize("actionShowFailureDetails"),
   rateLimitResumeFailed: (count: number, names: string, reason: string) =>
     localize("rateLimitResumeFailed", count, names, reason),
+  localSkillIndexProtected: (indexPath: string) =>
+    localize("localSkillIndexProtected", indexPath),
   skillDownloadNotFoundNoAuth: (name: string) =>
     localize("skillDownloadNotFoundNoAuth", name),
   skillDownloadNotFoundWithAuth: (name: string) =>

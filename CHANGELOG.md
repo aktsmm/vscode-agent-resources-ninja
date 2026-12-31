@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.85] - 2026-12-31
+
+### Fixed
+
+- **Descriptions Follow Upstream / 説明文を配布元に合わせる** - Updating a source kept the old description even after the author changed it. The upstream description is now used (matched by kind and path), and the stored one is kept only when upstream has none. Japanese descriptions are preserved. An English description edited with the chat tool is replaced by the upstream one at the next update / source を更新しても、作者が変えた説明文が古いままでした。今は配布元の説明を使い（種類と path で照合）、配布元に説明がないときだけ保存済みを残します。日本語の説明は引き継ぎます。チャットのツールで書き換えた英語の説明は、次の更新で配布元の内容に戻ります。
+- **Newer Scans Are Not Undone / 取り直した内容を戻さない** - The bundled catalog and the shared index no longer replace entries you scanned more recently / 同梱カタログや共有の一覧が、手元で後から取得した項目を古い内容に戻さないようにしました。
+- **A Failed Read Keeps the Entry / 読めなかった項目を残す** - A resource whose file could not be fetched during an update stays in the index instead of disappearing / 更新中にファイルを取得できなかったリソースは、一覧から消さずに残します。
+- **Installed Descriptions Come from SKILL.md / インストール時の説明は SKILL.md から** - Also in the Japanese UI / 日本語表示でも同じです。
+- **Unreadable Files Are Not Overwritten / 読めないファイルを上書きしない** - A `.skill-meta.json` that cannot be read or is not valid JSON was replaced with a new one, losing its source and revision; a damaged local index was replaced with the bundled one. Both are now left as they are / 読めない・壊れている `.skill-meta.json` を新しい内容で上書きして配布元や版の記録が消えたり、壊れたローカル index を同梱版で上書きしたりしていました。今はどちらもそのまま残します。
+- **Translations Survive Reinstall / 再インストールしても日本語の説明を保つ** - Reinstalling no longer drops the installed Japanese description / 再インストールしても、入っていた日本語の説明を失わないようにしました。
+
+### Removed
+
+- **Retired Catalog Entries / 配布元で廃止された項目** - `ce-commit` and `ce-worktree` of compound-engineering were retired upstream and are removed from the bundled catalog / compound-engineering の `ce-commit` と `ce-worktree` は配布元で廃止されたため、同梱カタログから削除しました。
+
 ## [0.2.84] - 2026-12-29
 
 ### Added

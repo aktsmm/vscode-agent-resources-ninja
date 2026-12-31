@@ -122,12 +122,7 @@ function createModule() {
     },
   };
 
-  const moduleExports = requireTypeScriptModule(INDEX_UPDATER_PATH, {
-    vscode: vscodeStub,
-    "./gitHubRefSafety": requireTypeScriptModule(
-      path.join(__dirname, "..", "src", "gitHubRefSafety.ts"),
-    ),
-    "./skillIndex": {
+  const skillIndexStub = {
       getResourceKind: (resource) => resource.kind || "skill",
       createBundleKey: (bundle) => `${bundle.source}:${bundle.id}`,
       normalizeGitHubRepoUrl: (url) => {
@@ -146,7 +141,13 @@ function createModule() {
           content: JSON.stringify(index, null, 2),
         });
       },
-    },
+  };
+  const moduleExports = requireTypeScriptModule(INDEX_UPDATER_PATH, {
+    vscode: vscodeStub,
+    "./gitHubRefSafety": requireTypeScriptModule(
+      path.join(__dirname, "..", "src", "gitHubRefSafety.ts"),
+    ),
+    "./skillIndex": skillIndexStub,
     "./githubAuth": {
       getGitHubToken: async () => "test-token",
       checkGitHubAuth: async () => ({
@@ -213,7 +214,7 @@ function createModule() {
     ),
   });
 
-  return { moduleExports, writes, resourceKindsModule, githubResponseModule };
+  return { moduleExports, writes, resourceKindsModule, githubResponseModule, skillIndexStub };
 }
 
 function response(status, body, headers = {}) {
@@ -807,6 +808,9 @@ async function testSaveSkillIndexSyncsSharedStores() {
     workspace: {
       fs: {
         createDirectory: async () => undefined,
+        readFile: async () => {
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
         writeFile: async (uri, content) => {
           writes.push({
             path: uri.fsPath,
@@ -1202,6 +1206,126 @@ async function testGitStandsInForAnUnusableApi() {
   );
 }
 
+async function testScansReplaceStaleDescriptions() {
+  const files = {
+    "skills/a/SKILL.md": skillFile("a").replace("a description", "Beta"),
+    "skills/ja/SKILL.md": skillFile("ja"),
+    "skills/kept/SKILL.md": skillFile("kept"),
+    "skills/blank/SKILL.md": "---\nname: blank\n---\n# blank\n",
+    "skills/unread/SKILL.md": skillFile("unread"),
+    "mcp/tools.json": JSON.stringify({ mcpServers: { a: { command: "x" } } }),
+  };
+  const previous = () => [
+    { name: "a", source: "octo-licensed", path: "skills/a", categories: [], description: "Alpha" },
+    {
+      name: "ja",
+      source: "octo-licensed",
+      path: "skills/ja",
+      categories: [],
+      description: "古い説明です",
+    },
+    {
+      name: "kept",
+      source: "octo-licensed",
+      path: "skills/kept",
+      categories: [],
+      description: "old",
+      description_ja: "翻訳した説明",
+    },
+    { name: "blank", source: "octo-licensed", path: "skills/blank", categories: [], description: "Curated" },
+    {
+      name: "unread",
+      source: "octo-licensed",
+      path: "skills/unread",
+      categories: [],
+      description: "Untouched",
+      scannedAt: "2026-01-01T00:00:00.000Z",
+    },
+    // Same name as the MCP server, another kind: must not leak into it.
+    { name: "a", source: "octo-licensed", path: "mcp/tools.json", kind: "mcp", categories: [], description: "Hand written MCP notes" },
+  ];
+  const index = () => ({
+    version: "1",
+    lastUpdated: "2026-01-01",
+    sources: [
+      { id: "octo-licensed", name: "licensed", url: "https://github.com/octo/licensed", type: "user-added", branch: "main" },
+    ],
+    skills: previous(),
+    categories: [],
+    bundles: [],
+  });
+  const runs = {
+    single: async (api, context) =>
+      api.updateIndexFromSingleSource(context, index(), "octo-licensed", undefined, { forceScan: true }),
+    all: async (api, context) =>
+      (await api.updateIndexFromSourcesWithResult(context, index(), undefined, { forceScan: true })).index,
+    tree: async (api, context) =>
+      (await api.updateSingleSource(context, index(), "octo-licensed")).index,
+    add: async (api, context) =>
+      (await api.addSource(context, index(), "https://github.com/octo/licensed")).index,
+  };
+  for (const [label, run] of Object.entries(runs)) {
+    const { moduleExports } = createModule();
+    fakeRepository(files);
+    const serve = global.fetch;
+    global.fetch = async (url, options) =>
+      url.includes("skills/unread/SKILL.md")
+        ? response(404, "Not Found")
+        : serve(url, options);
+
+    const started = Date.now();
+    const updated = await run(moduleExports, { globalStorageUri: { fsPath: "D:/tmp/storage" } });
+    const byPath = new Map(updated.skills.map((skill) => [skill.path, skill]));
+
+    assert.strictEqual(byPath.get("skills/a").description, "Beta", label);
+    assert.strictEqual(byPath.get("skills/ja").description, "ja description", label);
+    assert.strictEqual(byPath.get("skills/ja").description_ja, "古い説明です", label);
+    assert.strictEqual(byPath.get("skills/kept").description_ja, "翻訳した説明", label);
+    assert.strictEqual(byPath.get("skills/blank").description, "Curated", label);
+    assert.strictEqual(byPath.get("mcp/tools.json")?.description, "Hand written MCP notes", label);
+    assert.ok(Date.parse(byPath.get("skills/a").scannedAt) >= started, label);
+    const unread = byPath.get("skills/unread");
+    assert.strictEqual(unread?.description, "Untouched", `${label}: a failed read keeps the entry`);
+    assert.strictEqual(unread.scannedAt, "2026-01-01T00:00:00.000Z", label);
+    assert.ok(updated.skills.every((skill) => !("placeholderDescription" in skill)), label);
+  }
+}
+
+async function testUnreadableIndexIsNotOverwrittenByAnOlderCopy() {
+  const { moduleExports, writes, skillIndexStub } = createModule();
+  fakeRepository({ "skills/a/SKILL.md": skillFile("a") });
+  skillIndexStub.loadSkillIndex = async () => {
+    throw Object.assign(new SyntaxError("Unexpected end"), {
+      localIndexPath: "D:/tmp/storage/skill-index.json",
+    });
+  };
+  skillIndexStub.LocalSkillIndexProtectedError = class extends Error {
+    constructor(indexPath) {
+      super(indexPath);
+      this.name = "LocalSkillIndexProtectedError";
+    }
+  };
+  await assert.rejects(
+    moduleExports.updateIndexFromSingleSource(
+      { globalStorageUri: { fsPath: "D:/tmp/storage" } },
+      {
+        version: "1",
+        lastUpdated: "2026-01-01",
+        sources: [
+          { id: "octo-licensed", name: "l", url: "https://github.com/octo/licensed", type: "user-added", branch: "main" },
+        ],
+        skills: [],
+        categories: [],
+      },
+      "octo-licensed",
+      undefined,
+      { forceScan: true },
+    ),
+    (error) => error.name === "LocalSkillIndexProtectedError",
+  );
+  assert.strictEqual(writes.length, 0);
+}
+
 async function testSsoLimitDefersOnlyThatOwner() {
   const { moduleExports } = createModule();
   const calls = [];
@@ -1562,6 +1686,8 @@ async function main() {
   await testLicenseHiddenByPathFiltersIsStillFound();
   await testSsoLimitDefersOnlyThatOwner();
   await testGitStandsInForAnUnusableApi();
+  await testScansReplaceStaleDescriptions();
+  await testUnreadableIndexIsNotOverwrittenByAnOlderCopy();
   await testScannedSkillsCarryInvocationMetadata();
   await testSuppliedResourceKindsCoversIndexUpdaterImports();
   await testExternalRegistryParsersBuildNormalizedSkills();

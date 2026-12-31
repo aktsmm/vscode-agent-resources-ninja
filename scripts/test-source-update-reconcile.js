@@ -137,6 +137,36 @@ test("the reconciled arrays are copies of the inputs", () => {
   assert.strictEqual(existingSkills.length, 2);
 });
 
+test("a scan matches stored entries by path, name only breaking ties", () => {
+  const key = reconcile.resourceScanKey;
+  const result = reconcile.mergeScannedResources({
+    previous: [
+      { name: "a", path: "skills/a/SKILL.md", description: "ｱｼｽﾄします" },
+      { name: "one", path: "reg", description: "first" },
+      { name: "two", path: "reg", description: "second" },
+      { name: "moved", path: "old/moved", description: "kept" },
+      { name: "twin", path: "x/twin", description: "x" },
+      { name: "twin", path: "y/twin", description: "y" },
+    ],
+    scanned: [
+      { name: "a", path: "skills/a", description: "English" },
+      { name: "two", path: "reg", description: "" },
+      { name: "moved", path: "new/moved", description: "other" },
+      { name: "twin", path: "y/twin", description: "y" },
+    ],
+    failed: new Set([key({ path: "old/moved" }), key({ path: "x/twin" })]),
+  });
+  const byName = new Map(result.skills.map((entry) => [entry.name, entry]));
+  assert.strictEqual(byName.get("a").description_ja, "ｱｼｽﾄします");
+  assert.strictEqual(byName.get("two").description, "second");
+  assert.ok(!byName.has("moved"), "the unread entry is not replaced by name");
+  assert.strictEqual(byName.get("twin").path, "y/twin", "a stored namesake stays");
+  assert.deepStrictEqual(
+    result.retained.map((entry) => entry.path),
+    ["old/moved", "x/twin"],
+  );
+});
+
 test("the empty-scan error is identifiable and names the source", () => {
   const error = reconcile.createEmptySourceScanError(
     "acme-demo",

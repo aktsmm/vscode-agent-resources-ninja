@@ -743,4 +743,91 @@ test("invocation metadata flows from the bundled catalog and is never dropped by
   );
 });
 
+test("a scan newer than the bundle keeps its own values", () => {
+  const source = { id: "s", name: "S", url: "https://github.com/o/r", type: "official", description: "" };
+  const skill = (name, extra) => ({
+    name,
+    source: "s",
+    path: `skills/${name}`,
+    categories: [],
+    description: "bundled",
+    ...extra,
+  });
+  const bundled = {
+    version: "1",
+    lastUpdated: "2026-03-10",
+    sources: [source],
+    categories: [],
+    skills: ["newer", "older", "unstamped"].map((name) =>
+      skill(name, {
+        categories: ["curated"],
+        description_ja: "翻訳",
+        version: "1.0.0",
+        license: "MIT",
+      }),
+    ),
+  };
+  const local = {
+    ...bundled,
+    skills: [
+      skill("newer", {
+        path: "moved/newer",
+        description: "scanned",
+        version: "2.0.0",
+        license: undefined,
+        scannedAt: "2026-03-11T00:00:00.000Z",
+      }),
+      skill("older", { description: "scanned", scannedAt: "2026-03-09T00:00:00.000Z" }),
+      skill("unstamped", { description: "local" }),
+    ],
+  };
+  const merged = mergeSkillIndexes(local, bundled);
+  const byName = new Map(merged.skills.map((entry) => [entry.name, entry]));
+  const newer = byName.get("newer");
+  assert.strictEqual(newer.description, "scanned");
+  assert.strictEqual(newer.path, "moved/newer");
+  assert.strictEqual(newer.version, "2.0.0");
+  assert.strictEqual(newer.license, "MIT", "a value the scan did not have is filled");
+  assert.deepStrictEqual(newer.categories, ["curated"]);
+  assert.strictEqual(newer.description_ja, "翻訳");
+  assert.strictEqual(byName.get("older").description, "bundled");
+  assert.strictEqual(
+    byName.get("older").scannedAt,
+    undefined,
+    "a stamp the catalog replaced is dropped",
+  );
+  assert.strictEqual(byName.get("unstamped").description, "bundled");
+  assert.deepStrictEqual(mergeSkillIndexes(merged, bundled).skills, merged.skills);
+
+  // A moved entry without its own description does not take the old path's,
+  // and frontmatter the newer scan no longer has is gone.
+  const moved = mergeSkillIndexes(
+    {
+      ...local,
+      skills: [
+        skill("newer", {
+          path: "moved/newer",
+          description: "",
+          version: undefined,
+          scannedAt: "2026-03-11T00:00:00.000Z",
+        }),
+      ],
+    },
+    bundled,
+  ).skills.find((entry) => entry.name === "newer");
+  assert.strictEqual(moved.description, "");
+  assert.strictEqual(moved.version, undefined);
+
+  // A bundled source scan time is the snapshot time when it has one.
+  const stamped = {
+    ...bundled,
+    sources: [{ ...source, lastIndexedAt: "2026-03-12T00:00:00.000Z" }],
+  };
+  assert.strictEqual(
+    mergeSkillIndexes(local, stamped).skills.find((entry) => entry.name === "newer")
+      .description,
+    "bundled",
+  );
+});
+
 console.log("RESULT=PASS");

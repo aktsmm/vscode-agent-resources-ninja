@@ -10,6 +10,18 @@ const root = "C:\\workspace\\skills";
 const join = (...parts) => path.win32.join(...parts);
 const uri = (fsPath) => ({ fsPath });
 const missing = () => Object.assign(new Error("not found"), { code: "ENOENT" });
+function reconcile() {
+  const file = path.join(__dirname, "..", "src", "sourceUpdateReconcile.ts");
+  const loaded = new Module(file, module);
+  loaded.filename = file;
+  loaded._compile(
+    ts.transpileModule(fs.readFileSync(file, "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    }).outputText,
+    file,
+  );
+  return loaded.exports;
+}
 const denied = () =>
   Object.assign(new Error("secret-token and private path"), { code: "EACCES" });
 
@@ -53,6 +65,10 @@ function fixture() {
           if (!files.has(fsPath)) throw missing();
           return Buffer.from(files.get(fsPath));
         },
+        writeFile: async ({ fsPath }, content) => {
+          fail("write", fsPath);
+          files.set(fsPath, Buffer.from(content).toString("utf8"));
+        },
       },
     },
   };
@@ -69,6 +85,8 @@ function fixture() {
   Module._load = function (request, parent, isMain) {
     if (request === "vscode") return vscode;
     if (request === "./skillIndex") return { RETIRED_SOURCE_ALIASES: {} };
+    if (request === "./logger") return { logger: { info() {}, warn() {}, error() {} } };
+    if (request === "./sourceUpdateReconcile") return reconcile();
     if (request === "./customizationPaths") {
       return { resolveSkillsDirectoryUri: () => uri(root) };
     }
@@ -81,6 +99,76 @@ function fixture() {
     Module._load = originalLoad;
   }
   return { api: loaded.exports, dirs, files, failures, calls };
+}
+
+/** Refreshing metadata must never turn a sidecar it cannot use into a new "local" one. */
+async function testRefreshKeepsUnusableSidecars() {
+  const f = fixture();
+  const skill = (name) => {
+    f.dirs.set(join(root, name), []);
+    f.files.set(
+      join(root, name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: Fresh\n---\n`,
+    );
+    return join(root, name, ".skill-meta.json");
+  };
+  const broken = skill("broken");
+  const array = skill("array");
+  const locked = skill("locked");
+  const bom = skill("bom");
+  const fresh = skill("fresh");
+  const readOnly = skill("readonly");
+  const upstream = JSON.stringify({
+    name: "x",
+    source: "upstream",
+    description: "古い説明",
+    sourceRevision: { commitSha: "c" },
+  });
+  f.files.set(broken, "{ not json");
+  f.files.set(array, "[1]");
+  f.files.set(locked, upstream);
+  f.files.set(bom, `\uFEFF${upstream}`);
+  f.files.set(readOnly, upstream);
+  f.failures.set(`read:${locked}`, denied);
+  f.failures.set(`write:${readOnly}`, denied);
+  f.dirs.set(
+    root,
+    ["broken", "array", "locked", "bom", "fresh", "readonly"].map((name) => [name, 2]),
+  );
+
+  await f.api.refreshSkillMetadata(uri("C:\\workspace"));
+  assert.equal(f.files.get(broken), "{ not json");
+  assert.equal(f.files.get(array), "[1]");
+  assert.equal(f.files.get(locked), upstream);
+  assert.equal(f.files.get(readOnly), upstream);
+  const updated = JSON.parse(f.files.get(bom));
+  assert.equal(updated.source, "upstream");
+  assert.equal(updated.description, "Fresh");
+  assert.equal(updated.description_ja, "古い説明");
+  assert.deepEqual(updated.sourceRevision, { commitSha: "c" });
+  assert.equal(JSON.parse(f.files.get(fresh)).source, "local");
+
+  f.files.set(bom, `\uFEFF${upstream}`);
+  const single = await f.api.refreshSingleSkillMetadata(
+    uri(join(root, "bom", "SKILL.md")),
+  );
+  assert.equal(single, true);
+  assert.equal(JSON.parse(f.files.get(bom)).description_ja, "古い説明");
+
+  for (const [block, expected] of [
+    [">-\n  Folded text\n  continues\n", "Folded text continues"],
+    ["| # note\n  First line\n\n  Second\n", "First line\n\nSecond"],
+    // An empty quoted value is no description, so the stored one stays.
+    ['""\n', "First line\n\nSecond"],
+    ['\n  "Starts on the next line"\n', "Starts on the next line"],
+  ]) {
+    f.files.set(
+      join(root, "bom", "SKILL.md"),
+      `---\nname: bom\ndescription: ${block}other: x\n---\n`,
+    );
+    await f.api.refreshSingleSkillMetadata(uri(join(root, "bom", "SKILL.md")));
+    assert.equal(JSON.parse(f.files.get(bom)).description, expected);
+  }
 }
 
 async function main() {
@@ -217,6 +305,7 @@ async function main() {
   assert.equal(typed.description, undefined);
   assert.equal(typed.description_ja, undefined);
   assert.deepEqual(typed.categories, ["a"]);
+  await testRefreshKeepsUnusableSidecars();
   console.log("installed skill scan diagnostics: PASS");
 }
 

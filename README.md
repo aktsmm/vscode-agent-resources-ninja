@@ -621,6 +621,8 @@ Six safeguards keep a refresh from quietly damaging the index:
 
 Sources left over from the 5-per-startup limit, and rate-limited automatic updates, continue without notifications (a failed automatic resume is reported) and stop when `staleSourceIndexUpdateMode` is `never`. Bulk installs, reinstalls, update checks and source updates also stop before GitHub's remaining quota reaches zero and show when it resets.
 
+An index update takes each description from the repository; the stored one is kept only when upstream has none. Japanese descriptions (`description_ja`) are kept, and an installed skill's metadata takes the description from its `SKILL.md`. Entries you scanned after the bundled catalog was published are not replaced by the older bundled copy. If the local index or a resource's `.skill-meta.json` cannot be read or is not valid JSON, it is left as it is; updates report it until the file is fixed or deleted.
+
 ### Upstream Renames and Removals
 
 A missing installed resource is reported once, not in every folder or startup. When updating the index cannot help, the message says whether it was renamed, removed, or its source is no longer registered, and offers the replacement or commit link instead of **Update**. Renames are found in this order:

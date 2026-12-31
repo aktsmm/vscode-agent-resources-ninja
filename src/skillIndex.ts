@@ -3,6 +3,7 @@
 
 import * as vscode from "vscode";
 import * as fs from "fs/promises";
+import * as path from "path";
 import { fetchGitHubWithOptionalAuthRetry } from "./githubFetch";
 import { encodeGitHubPathForUrl, encodeGitRefForPath } from "./gitHubRefSafety";
 import { logger } from "./logger";
@@ -122,6 +123,8 @@ export interface Skill {
   argumentHint?: string;
   /** frontmatter の `context: fork`（サブエージェントで実行する実験的機能） */
   context?: SkillExecutionContext;
+  /** Added to the index by a successful read; newer than the bundled snapshot. */
+  scannedAt?: string;
   pluginRoot?: string; // Plugin 全体のリモートルート（manifest 由来 resource 用）
   pluginManifestPath?: string; // Plugin manifest のリモートパス
   pluginManifestKind?: string; // claude-plugin / cursor-plugin / gemini-extension など
@@ -421,6 +424,12 @@ export function sanitizeIndexResource(value: unknown): Skill | undefined {
   if (raw.argumentHint !== undefined && typeof raw.argumentHint !== "string") {
     delete entry.argumentHint;
   }
+  if (
+    raw.scannedAt !== undefined &&
+    !(typeof raw.scannedAt === "string" && !Number.isNaN(Date.parse(raw.scannedAt)))
+  ) {
+    delete entry.scannedAt;
+  }
   return entry as unknown as Skill;
 }
 
@@ -473,19 +482,180 @@ function normalizeSkillIndex(
   };
 }
 
+/** A local index that could not be read or understood, so it is left on disk. */
+export class LocalSkillIndexProtectedError extends Error {
+  constructor(indexPath: string) {
+    super(describeProtectedIndex(indexPath));
+    this.name = "LocalSkillIndexProtectedError";
+  }
+}
+
+let describeProtectedIndex = (indexPath: string): string =>
+  `The local index ${indexPath} is unreadable or invalid, so it was not overwritten. Fix or delete it, then try again.`;
+
+/** Lets the extension show the refusal in the UI language. */
+export function setProtectedIndexMessage(
+  describe: (indexPath: string) => string,
+): void {
+  describeProtectedIndex = describe;
+}
+
+type LocalIndexState =
+  | { status: "missing" }
+  | { status: "loaded"; index: SkillIndex; content: Uint8Array }
+  /** `index` holds what could still be read; `error` why nothing could. */
+  | { status: "protected"; index?: SkillIndex; error?: unknown };
+
+/** True when rewriting `value` would keep everything it holds. */
+function isCompleteStoredIndex(value: Record<string, unknown>): boolean {
+  const lists = ["sources", "skills", "categories", "bundles"];
+  if (lists.some((key) => value[key] !== undefined && !Array.isArray(value[key]))) {
+    return false;
+  }
+  return (
+    ((value.sources as unknown[]) ?? []).every((source) => {
+      const entry = source as Partial<Source> | null;
+      return typeof entry?.id === "string" && typeof entry.url === "string";
+    }) &&
+    ((value.skills as unknown[]) ?? []).every(
+      (resource) => !!sanitizeIndexResource(resource),
+    )
+  );
+}
+
+async function readLocalIndexState(
+  indexPath: vscode.Uri,
+): Promise<LocalIndexState> {
+  let content: Uint8Array | undefined;
+  for (let attempt = 1; content === undefined; attempt += 1) {
+    try {
+      content = await vscode.workspace.fs.readFile(indexPath);
+    } catch (error) {
+      const code = (error as { code?: unknown } | undefined)?.code;
+      if (code === "FileNotFound" || code === "ENOENT") {
+        return { status: "missing" };
+      }
+      // Another window replacing the file can fail a read for a moment.
+      if (attempt >= 3) {
+        return { status: "protected", error };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50 * attempt));
+    }
+  }
+  try {
+    const value: unknown = JSON.parse(
+      Buffer.from(content).toString("utf-8").replace(/^\uFEFF/, ""),
+    );
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return { status: "protected", error: new TypeError("Expected a JSON object") };
+    }
+    const complete = isCompleteStoredIndex(value as Record<string, unknown>);
+    const stored = value as Partial<SkillIndex>;
+    const index = normalizeSkillIndex(
+      complete || !Array.isArray(stored.sources)
+        ? stored
+        : {
+            ...stored,
+            sources: stored.sources.filter((source) => typeof source?.url === "string"),
+          },
+    );
+    return complete
+      ? { status: "loaded", index, content }
+      : { status: "protected", index };
+  } catch (error) {
+    return { status: "protected", error };
+  }
+}
+
+/** Writes are queued so the checks below stay true until the rename. */
+let localIndexWrites: Promise<unknown> = Promise.resolve();
+
+const LOCAL_INDEX_LOCK_STALE_MS = 60_000;
+const LOCAL_INDEX_LOCK_WAIT_MS = 30_000;
+const LOCAL_INDEX_LOCK_TIMEOUT_MESSAGE =
+  "Another window is still saving the resource index.";
+
+/**
+ * Serializes writes with other windows sharing global storage, so a write-back
+ * can compare the file with what it loaded and then replace it.
+ */
+async function withLocalIndexLock<T>(
+  indexPath: vscode.Uri,
+  task: () => Promise<T>,
+): Promise<T> {
+  if (indexPath.scheme !== "file") {
+    return task();
+  }
+  const lockPath = `${indexPath.fsPath.replace(/\.json$/, "")}.lock`;
+  await fs.mkdir(path.dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + LOCAL_INDEX_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      await fs.writeFile(lockPath, String(process.pid), { flag: "wx" });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        throw error;
+      }
+      // A window that crashed while writing leaves its lock behind.
+      const stats = await fs.stat(lockPath).catch(() => undefined);
+      if (stats && Date.now() - stats.mtimeMs > LOCAL_INDEX_LOCK_STALE_MS) {
+        await fs.rm(lockPath, { force: true });
+        continue;
+      }
+      if (Date.now() > deadline) {
+        throw new Error(LOCAL_INDEX_LOCK_TIMEOUT_MESSAGE);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await task();
+  } finally {
+    await fs.rm(lockPath, { force: true });
+  }
+}
+
+/**
+ * Writes the local index. With `expected` (the bytes it was computed from, or
+ * null for no file), the write is skipped when another window changed the file.
+ * Returns false when skipped.
+ */
 async function persistLocalSkillIndex(
   context: vscode.ExtensionContext,
   index: SkillIndex,
-): Promise<void> {
+  expected?: Uint8Array | null,
+): Promise<boolean> {
   const localIndexPath = vscode.Uri.joinPath(
     context.globalStorageUri,
     "skill-index.json",
   );
-  await vscode.workspace.fs.createDirectory(context.globalStorageUri);
-  await writeIndexFileAtomically(
-    localIndexPath,
-    Buffer.from(JSON.stringify(normalizeSkillIndex(index), null, 2), "utf-8"),
+  const write = localIndexWrites.then(() =>
+    withLocalIndexLock(localIndexPath, async () => {
+      // Checked again right before writing: an unusable file is never replaced.
+      const current = await readLocalIndexState(localIndexPath);
+      if (current.status === "protected") {
+        throw new LocalSkillIndexProtectedError(localIndexPath.fsPath);
+      }
+      if (
+        expected !== undefined &&
+        (expected === null
+          ? current.status !== "missing"
+          : current.status !== "loaded" ||
+            !Buffer.from(current.content).equals(expected))
+      ) {
+        return false;
+      }
+      await vscode.workspace.fs.createDirectory(context.globalStorageUri);
+      await writeIndexFileAtomically(
+        localIndexPath,
+        Buffer.from(JSON.stringify(normalizeSkillIndex(index), null, 2), "utf-8"),
+      );
+      return true;
+    }),
   );
+  localIndexWrites = write.catch(() => undefined);
+  return write;
 }
 
 /**
@@ -675,13 +845,25 @@ export async function loadSkillIndex(
   let effectiveIndex: SkillIndex;
   let newlyBundledSources: Source[] = [];
 
-  try {
-    // ローカルインデックスを読み込む
-    const content = await vscode.workspace.fs.readFile(localIndexPath);
-    const localIndex = normalizeSkillIndex(
-      JSON.parse(Buffer.from(content).toString("utf-8")) as Partial<SkillIndex>,
+  const local = await readLocalIndexState(localIndexPath);
+  // A local index that cannot be read completely is left on disk, and nothing
+  // computed without it is written anywhere.
+  const protectLocal = local.status === "protected";
+  if (local.status === "protected") {
+    if (options?.readOnly && !local.index) {
+      throw Object.assign(
+        local.error instanceof Error ? local.error : new Error(String(local.error)),
+        { localIndexPath: localIndexPath.fsPath },
+      );
+    }
+    logger.warn(
+      `[Resource Ninja] ${describeProtectedIndex(localIndexPath.fsPath)}`,
+      ...(local.error ? [local.error] : []),
     );
+  }
+  const localIndex = local.status === "missing" ? undefined : local.index;
 
+  if (localIndex) {
     // バンドル版がある場合は常にマージ（description_ja の補完のため）
     if (bundledIndex) {
       const mergedIndex = mergeSkillIndexes(localIndex, bundledIndex);
@@ -695,30 +877,12 @@ export async function loadSkillIndex(
     } else {
       effectiveIndex = localIndex;
     }
-  } catch (error) {
-    const code = error && typeof error === "object" && "code" in error
-      ? error.code
-      : undefined;
-    if (
-      options?.readOnly &&
-      code !== "FileNotFound" &&
-      code !== "ENOENT"
-    ) {
-      throw error;
-    }
-    logger.warn(
-      `[Resource Ninja] Failed to load local skill index from ${localIndexPath.toString(true)}; using bundled fallback when available.`,
-      error,
-    );
+  } else {
     // ローカルにない場合はバンドルされたインデックスを使用
     if (bundledIndex) {
       // ローカルにコピー
-      if (!options?.readOnly) {
-        await vscode.workspace.fs.createDirectory(context.globalStorageUri);
-        await writeIndexFileAtomically(
-          localIndexPath,
-          Buffer.from(JSON.stringify(bundledIndex, null, 2), "utf-8"),
-        );
+      if (!options?.readOnly && !protectLocal) {
+        await persistLocalSkillIndex(context, bundledIndex);
       }
       effectiveIndex = bundledIndex;
       newlyBundledSources = [];
@@ -754,7 +918,7 @@ export async function loadSkillIndex(
   const loadedSharedIndex = await loadSharedStoresIntoSkillIndex(
     context,
     effectiveIndex,
-    options,
+    { ...options, protectLocal },
   );
   // Entries copied in from a sibling's shared index never passed the local read.
   const sanitizedSharedIndex =
@@ -808,15 +972,87 @@ export async function loadSkillIndex(
         }
       : sharedMergedIndex;
 
-  if (!options?.readOnly && sourcesToPublish.length > 0) {
-    // Shared state has now been read and merged, so publishing cannot overwrite
-    // a sibling's newer fields with stale local cache data.
-    await saveSkillIndex(context, finalIndex);
-  } else if (!options?.readOnly && shouldPersistMergedIndex(effectiveIndex, finalIndex)) {
-    await persistLocalSkillIndex(context, finalIndex);
+  if (options?.readOnly || protectLocal) {
+    return finalIndex;
+  }
+  // Written back only if no other window changed the file since it was read.
+  const expected = local.status === "loaded" ? local.content : null;
+  try {
+    if (sourcesToPublish.length > 0) {
+      // Shared state has now been read and merged, so publishing cannot overwrite
+      // a sibling's newer fields with stale local cache data.
+      await saveSkillIndex(context, finalIndex, { expected });
+    } else if (shouldPersistMergedIndex(effectiveIndex, finalIndex)) {
+      await persistLocalSkillIndex(context, finalIndex, expected);
+    }
+  } catch (error) {
+    // Another window holding the lock only delays the write-back.
+    if (
+      !(error instanceof LocalSkillIndexProtectedError) &&
+      (error as Error).message !== LOCAL_INDEX_LOCK_TIMEOUT_MESSAGE
+    ) {
+      throw error;
+    }
+    logger.warn(`[Resource Ninja] ${(error as Error).message}`);
   }
 
   return finalIndex;
+}
+
+/** Fields a scan reads from the repository; translations and curation stay with the other side. */
+const SCAN_FIELDS = [
+  "path",
+  "remotePath",
+  "url",
+  "rawUrl",
+  "license",
+  "author",
+  "version",
+  "invocation",
+  "argumentHint",
+  "context",
+  "pluginRoot",
+  "pluginManifestPath",
+  "pluginManifestKind",
+  "requires",
+  "standalone",
+  "bundle",
+  "scannedAt",
+] as const;
+
+/** Fields every scan decides, so one missing from a newer scan was removed upstream. */
+const SCAN_OWNED_FIELDS: ReadonlySet<string> = new Set([
+  "version",
+  "invocation",
+  "argumentHint",
+  "context",
+]);
+
+/** `base` with what this machine read from the repository after `base` was written. */
+export function preferScanFields(base: Skill, scanned: Skill): Skill {
+  const merged: Record<string, unknown> = {
+    ...base,
+    // A description published for another path does not describe this one.
+    description:
+      scanned.description ||
+      (base.path === scanned.path ? base.description : ""),
+  };
+  for (const field of SCAN_FIELDS) {
+    if (scanned[field] !== undefined) {
+      merged[field] = scanned[field];
+    } else if (SCAN_OWNED_FIELDS.has(field)) {
+      delete merged[field];
+    }
+  }
+  return merged as unknown as Skill;
+}
+
+/** When the bundled entry was read upstream: its source's scan, else the catalog date. */
+function getBundledSnapshotTime(
+  bundledSource: Source | undefined,
+  bundledIndex: SkillIndex,
+): number {
+  return Date.parse(bundledSource?.lastIndexedAt || bundledIndex.lastUpdated);
 }
 
 /**
@@ -945,8 +1181,11 @@ export function mergeSkillIndexes(
           repoId: localSource.repoId ?? bundledSource.repoId,
           lastIndexedAt:
             localSource.lastIndexedAt ?? bundledSource.lastIndexedAt,
+          // The writer stays with the time it stamped.
           lastIndexedBy:
-            localSource.lastIndexedBy ?? bundledSource.lastIndexedBy,
+            localSource.lastIndexedAt !== undefined
+              ? localSource.lastIndexedBy
+              : bundledSource.lastIndexedBy,
           url:
             localSource.repoId === undefined
               ? bundledSource.url
@@ -984,7 +1223,7 @@ export function mergeSkillIndexes(
   const updatedSkills = retainedLocalSkills.map((localSkill) => {
     const bundledSkill = bundledSkillsByKey.get(createSkillKey(localSkill));
     if (bundledSkill) {
-      return {
+      const merged = {
         ...localSkill,
         ...bundledSkill,
         description_ja:
@@ -1011,6 +1250,19 @@ export function mergeSkillIndexes(
         pluginManifestKind:
           bundledSkill.pluginManifestKind || localSkill.pluginManifestKind,
       };
+      // A scan newer than the bundled snapshot is closer to upstream than it.
+      if (
+        Date.parse(localSkill.scannedAt ?? "") >
+        getBundledSnapshotTime(
+          bundledSourcesById.get(localSkill.source),
+          bundledIndex,
+        )
+      ) {
+        return preferScanFields(merged, localSkill);
+      }
+      // The catalog won, so the stamp no longer describes these fields.
+      delete merged.scannedAt;
+      return merged;
     }
     return localSkill;
   });
@@ -1205,12 +1457,17 @@ export async function saveSkillIndex(
   changes?: {
     removedSourceIds?: readonly string[];
     addedSourceIds?: readonly string[];
+    /** Set by a load write-back; nothing is written if the file changed. */
+    expected?: Uint8Array | null;
   },
 ): Promise<void> {
   const runtimeIndex = normalizeSkillIndex(index, true);
-  await persistLocalSkillIndex(context, index);
+  const { expected, ...sourceChanges } = changes ?? {};
+  if (!(await persistLocalSkillIndex(context, index, expected))) {
+    return;
+  }
   await syncSharedStoresFromSkillIndex(context, runtimeIndex, {
-    ...changes,
+    ...sourceChanges,
     presetSourceIds: bundledSourceIds,
   });
 }

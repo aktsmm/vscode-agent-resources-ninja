@@ -932,7 +932,7 @@ test("a plugin reinstall unregisters where it was and registers where it lands",
       "reinstallResource",
       "const reinstallResource = async (",
       "const reinstallCmd = vscode.commands.registerCommand(",
-      /const installOptions = \{ suppressRecoveryPrompt \};/,
+      /const installOptions = \{\s*suppressRecoveryPrompt,\s*previousDescriptions:/,
     ],
   ];
 

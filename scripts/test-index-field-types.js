@@ -110,6 +110,7 @@ const malformed = [
   { ...good, name: "bool-text", standalone: "yes", isOrg: 1 },
   { ...good, name: "requires-text", requires: "other" },
   { ...good, name: "ja-number", description_ja: 7 },
+  { ...good, name: "scanned-text", scannedAt: "yesterday" },
 ];
 
 let failures = 0;
@@ -137,6 +138,7 @@ async function test(name, fn) {
       assert.ok(clean.isOrg === undefined || typeof clean.isOrg === "boolean");
       assert.ok(clean.requires === undefined || Array.isArray(clean.requires));
       assert.ok(clean.description_ja === undefined || typeof clean.description_ja === "string");
+      assert.ok(clean.scannedAt === undefined || !Number.isNaN(Date.parse(clean.scannedAt)));
       // Search and display read these without checking.
       clean.description.toLowerCase();
       clean.categories.some((c) => c.toLowerCase().includes("x"));

@@ -434,6 +434,205 @@ async function main() {
     }
   });
 
+  await test("a newer local scan survives reloads and a second window writes nothing", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "resource-index-newer-"));
+    const extensionRoot = path.join(root, "extension");
+    const globalRoot = path.join(root, "global");
+    fs.mkdirSync(path.join(extensionRoot, "resources"), { recursive: true });
+    fs.mkdirSync(globalRoot, { recursive: true });
+    const source = { id: "s", name: "S", url: "https://github.com/o/r", type: "official", description: "" };
+    const entry = { name: "a", source: "s", path: "skills/a", categories: ["c"], description: "old" };
+    fs.writeFileSync(
+      path.join(extensionRoot, "resources", "skill-index.json"),
+      JSON.stringify({ version: "1", lastUpdated: "2026-03-10", sources: [source], skills: [entry], categories: [] }),
+    );
+    const localPath = path.join(globalRoot, "skill-index.json");
+    fs.writeFileSync(
+      localPath,
+      JSON.stringify({
+        version: "1",
+        lastUpdated: "2026-03-10",
+        sources: [source],
+        skills: [{ ...entry, description: "new", scannedAt: "2026-03-20T00:00:00.000Z" }],
+        categories: [],
+      }),
+    );
+    const load = () =>
+      requireTypeScriptModule(path.join(repoRoot, "src", "skillIndex.ts"), {
+        vscode: makeVscodeStub(),
+        "./gitHubRefSafety": requireTypeScriptModule(path.join(repoRoot, "src", "gitHubRefSafety.ts")),
+        "./githubFetch": {},
+        "./logger": { logger: { info() {}, warn() {}, error() {} } },
+        "./retiredSources": requireTypeScriptModule(path.join(repoRoot, "src", "retiredSources.ts")),
+        "./sharedResourceIndexStore": {
+          loadSharedStoresIntoSkillIndex: async (_context, index) => index,
+          syncSharedStoresFromSkillIndex: async () => undefined,
+        },
+      }).loadSkillIndex({
+        extensionUri: makeUri(extensionRoot),
+        globalStorageUri: makeUri(globalRoot),
+      });
+    try {
+      const first = await load();
+      assert.strictEqual(first.skills[0].description, "new");
+      const written = fs.statSync(localPath).mtimeMs;
+      const bytes = fs.readFileSync(localPath, "utf8");
+      const second = await load();
+      assert.strictEqual(second.skills[0].description, "new");
+      assert.strictEqual(second.skills[0].scannedAt, "2026-03-20T00:00:00.000Z");
+      assert.strictEqual(fs.statSync(localPath).mtimeMs, written);
+      assert.strictEqual(fs.readFileSync(localPath, "utf8"), bytes);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test("a load write-back gives way to another window's write", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "resource-index-race-"));
+    const extensionRoot = path.join(root, "extension");
+    const globalRoot = path.join(root, "global");
+    fs.mkdirSync(path.join(extensionRoot, "resources"), { recursive: true });
+    fs.mkdirSync(globalRoot, { recursive: true });
+    const source = { id: "s", name: "S", url: "https://github.com/o/r", type: "official", description: "" };
+    const entry = { name: "a", source: "s", path: "skills/a", categories: [], description: "A" };
+    fs.writeFileSync(
+      path.join(extensionRoot, "resources", "skill-index.json"),
+      JSON.stringify({ version: "1", lastUpdated: "2026-03-10", sources: [source], skills: [entry], categories: [] }),
+    );
+    const localPath = path.join(globalRoot, "skill-index.json");
+    const stored = (description) =>
+      JSON.stringify({
+        version: "1",
+        lastUpdated: "2026-03-10",
+        sources: [source],
+        skills: [{ ...entry, description }],
+        categories: [],
+      });
+    fs.writeFileSync(localPath, stored("old"));
+    const asFileUri = (fsPath) => ({ ...makeUri(fsPath), scheme: "file" });
+    const vscode = makeVscodeStub();
+    vscode.Uri.joinPath = (base, ...segments) =>
+      asFileUri(path.join(base.fsPath, ...segments));
+    let concurrent;
+    try {
+      const api = requireTypeScriptModule(path.join(repoRoot, "src", "skillIndex.ts"), {
+        vscode,
+        "./gitHubRefSafety": requireTypeScriptModule(path.join(repoRoot, "src", "gitHubRefSafety.ts")),
+        "./githubFetch": {},
+        "./logger": { logger: { info() {}, warn() {}, error() {} } },
+        "./retiredSources": requireTypeScriptModule(path.join(repoRoot, "src", "retiredSources.ts")),
+        "./sharedResourceIndexStore": {
+          loadSharedStoresIntoSkillIndex: async (_context, index) => {
+            if (concurrent) {
+              fs.writeFileSync(localPath, concurrent);
+            }
+            // A shared-store change is what makes a load write back.
+            return {
+              ...index,
+              skills: index.skills.map((skill) => ({ ...skill, description: "shared" })),
+            };
+          },
+          syncSharedStoresFromSkillIndex: async () => undefined,
+        },
+      });
+      const context = {
+        extensionUri: asFileUri(extensionRoot),
+        globalStorageUri: asFileUri(globalRoot),
+      };
+      concurrent = stored("saved by another window");
+      await api.loadSkillIndex(context);
+      assert.strictEqual(fs.readFileSync(localPath, "utf8"), concurrent);
+
+      // A lock left by a crashed window is taken over.
+      concurrent = undefined;
+      fs.writeFileSync(localPath, stored("old"));
+      const lockPath = path.join(globalRoot, "skill-index.lock");
+      fs.writeFileSync(lockPath, "1");
+      const past = new Date(Date.now() - 120_000);
+      fs.utimesSync(lockPath, past, past);
+      await api.loadSkillIndex(context);
+      assert.strictEqual(JSON.parse(fs.readFileSync(localPath, "utf8")).skills[0].description, "shared");
+      assert.ok(!fs.existsSync(lockPath));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test("a corrupt or partly invalid local index is never overwritten", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "resource-index-protect-"));
+    const extensionRoot = path.join(root, "extension");
+    const globalRoot = path.join(root, "global");
+    fs.mkdirSync(path.join(extensionRoot, "resources"), { recursive: true });
+    fs.mkdirSync(globalRoot, { recursive: true });
+    const source = { id: "s", name: "S", url: "https://github.com/o/r", type: "official", description: "" };
+    const entry = { name: "a", source: "s", path: "skills/a", categories: [], description: "A" };
+    const bundled = { version: "1", lastUpdated: "2026-03-10", sources: [source], skills: [entry], categories: [] };
+    fs.writeFileSync(path.join(extensionRoot, "resources", "skill-index.json"), JSON.stringify(bundled));
+    const localPath = path.join(globalRoot, "skill-index.json");
+    const context = { extensionUri: makeUri(extensionRoot), globalStorageUri: makeUri(globalRoot) };
+    let sharedOptions;
+    let synced = 0;
+    let denyRead = false;
+    const vscode = makeVscodeStub();
+    const readFile = vscode.workspace.fs.readFile;
+    vscode.workspace.fs.readFile = async (uri) => {
+      if (denyRead && uri.fsPath === localPath) {
+        throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      }
+      return readFile(uri);
+    };
+    const moduleWithFs = requireTypeScriptModule(path.join(repoRoot, "src", "skillIndex.ts"), {
+      vscode,
+      "./gitHubRefSafety": requireTypeScriptModule(path.join(repoRoot, "src", "gitHubRefSafety.ts")),
+      "./githubFetch": {},
+      "./logger": { logger: { info() {}, warn() {}, error() {} } },
+      "./retiredSources": requireTypeScriptModule(path.join(repoRoot, "src", "retiredSources.ts")),
+      "./sharedResourceIndexStore": {
+        loadSharedStoresIntoSkillIndex: async (_context, index, options) => {
+          sharedOptions = options;
+          return index;
+        },
+        syncSharedStoresFromSkillIndex: async () => {
+          synced++;
+        },
+      },
+    });
+    const invalid = [
+      "{",
+      "[]",
+      JSON.stringify({ ...bundled, skills: "x" }),
+      JSON.stringify({ ...bundled, skills: [entry, { name: 1 }] }),
+      JSON.stringify({ ...bundled, sources: [{ id: "s", url: 5 }] }),
+    ];
+    try {
+      for (const content of [...invalid, "unreadable"]) {
+        fs.writeFileSync(localPath, content);
+        denyRead = content === "unreadable";
+        const loaded = await moduleWithFs.loadSkillIndex(context);
+        assert.deepStrictEqual(loaded.skills.map((skill) => skill.name), ["a"], content);
+        assert.strictEqual(sharedOptions?.protectLocal, true, content);
+        await assert.rejects(
+          moduleWithFs.saveSkillIndex(context, loaded),
+          (error) => error.name === "LocalSkillIndexProtectedError",
+          content,
+        );
+        denyRead = false;
+        assert.strictEqual(fs.readFileSync(localPath, "utf8"), content);
+      }
+      assert.strictEqual(synced, 0, "nothing is published from a protected index");
+
+      // A byte order mark is not damage.
+      fs.writeFileSync(localPath, `\uFEFF${JSON.stringify(bundled)}`);
+      const loaded = await moduleWithFs.loadSkillIndex(context);
+      assert.strictEqual(sharedOptions?.protectLocal, false);
+      await moduleWithFs.saveSkillIndex(context, loaded);
+      assert.strictEqual(JSON.parse(fs.readFileSync(localPath, "utf8")).skills.length, 1);
+      assert.strictEqual(synced, 1);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   await test("saveSkillIndex keeps foreign scanner markers runtime-only", async () => {
     const tempRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), "resource-index-runtime-marker-"),

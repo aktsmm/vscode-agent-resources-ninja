@@ -2231,19 +2231,34 @@ test("a filtered index regeneration does not claim the untouched sources are fre
     "A full scan must advance the index-wide date",
   );
 
-  // No source carries its own timestamp yet, so the index-wide date is the only
-  // freshness signal and must never run ahead of the last full scan.
+  // Per-source times come from the generator, so the index-wide date is the only
+  // other freshness signal and must never run ahead of the last full scan.
   const index = JSON.parse(
     fs.readFileSync(
       path.join(repoRoot, "resources", "skill-index.json"),
       "utf8",
     ),
   );
-  assert.strictEqual(
-    index.sources.filter((source) => source.lastIndexedAt).length,
-    0,
-    "Add per-source freshness handling here once sources carry lastIndexedAt",
+  // A preset source time describes the catalog snapshot. Stamped by another
+  // writer, it never makes a source the user has not scanned look fresh.
+  assert.deepStrictEqual(
+    index.sources
+      .filter((source) => source.lastIndexedAt)
+      .filter((source) => source.lastIndexedBy !== "bundled-catalog")
+      .map((source) => source.id),
+    [],
   );
+  const [stamped, untouched] = generator.stampRegeneratedSources(
+    [{ id: "a" }, { id: "b" }],
+    ["a"],
+    "2026-08-13T00:00:00.000Z",
+  );
+  assert.deepStrictEqual(stamped, {
+    id: "a",
+    lastIndexedAt: "2026-08-13T00:00:00.000Z",
+    lastIndexedBy: "bundled-catalog",
+  });
+  assert.deepStrictEqual(untouched, { id: "b" });
 });
 
 test("README settings tables stay in sync with package.json order", () => {

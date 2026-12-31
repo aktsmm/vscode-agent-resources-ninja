@@ -32,6 +32,7 @@ import {
   type RevisionTarget,
   type SourceRevision,
 } from "./resourceRevision";
+import { mergeScannedDescription } from "./sourceUpdateReconcile";
 import { resetGitHubCredentialBlocklist } from "./githubCredentialBlocklist";
 import {
   containsHttpStatus,
@@ -129,6 +130,8 @@ export interface InstallSkillOptions {
   customTargetUri?: vscode.Uri;
   expectedReferenceTarget?: vscode.Uri;
   suppressRecoveryPrompt?: boolean;
+  /** Descriptions of the copy a reinstall removed, so its translation is kept. */
+  previousDescriptions?: Pick<Skill, "description" | "description_ja">;
   /** Claude rules only: install an instruction whose `applyTo` cannot be converted as an always-loaded rule. */
   claudeAlwaysOnWhenDeferred?: boolean;
   mcpInstallMode?: "copyOnly" | "mergeIntoWorkspace";
@@ -224,6 +227,11 @@ export function isFileNotFoundError(error: unknown): boolean {
   return /(?:ENOENT|FileNotFound)/i.test(message);
 }
 
+/** Windows editors may add one, and `JSON.parse` rejects it. */
+function stripBom(text: string): string {
+  return text.replace(/^\uFEFF/, "");
+}
+
 export async function readJsonObject<T extends Record<string, unknown>>(
   uri: vscode.Uri,
 ): Promise<JsonObjectReadResult<T>> {
@@ -237,7 +245,9 @@ export async function readJsonObject<T extends Record<string, unknown>>(
   }
 
   try {
-    const value: unknown = JSON.parse(Buffer.from(content).toString("utf-8"));
+    const value: unknown = JSON.parse(
+      stripBom(Buffer.from(content).toString("utf-8")),
+    );
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       return {
         status: "invalid",
@@ -691,6 +701,7 @@ async function writeResourceInstallMetadata(
   resourceUri: vscode.Uri,
   skill: Skill,
   sourceRevision?: SourceRevision,
+  previousDescriptions?: InstallSkillOptions["previousDescriptions"],
 ): Promise<void> {
   const kind = getResourceKind(skill);
   if (kind === "skill") {
@@ -712,6 +723,16 @@ async function writeResourceInstallMetadata(
   const existingMeta =
     existingResult.status === "loaded" ? existingResult.value : {};
   stripSkillMetaLocalPaths(existingMeta);
+  const { description_ja } = mergeScannedDescription(
+    existingResult.status === "loaded"
+      ? {
+          description: existingMeta.description ?? "",
+          description_ja: existingMeta.description_ja,
+        }
+      : previousDescriptions,
+    { description: skill.description, description_ja: skill.description_ja },
+    false,
+  );
   const meta: ResourceInstallMeta = {
     ...existingMeta,
     kind,
@@ -721,7 +742,7 @@ async function writeResourceInstallMetadata(
       remotePath: skill.path,
     }),
     description: skill.description,
-    description_ja: skill.description_ja,
+    description_ja,
     categories: skill.categories,
     remotePath: skill.path,
     installedAt: new Date().toISOString(),
@@ -2174,7 +2195,12 @@ async function installSkillUnguarded(
           false,
           options.suppressRecoveryPrompt === true,
         );
-        await writeResourceInstallMetadata(skillPath, skill);
+        await writeResourceInstallMetadata(
+          skillPath,
+          skill,
+          undefined,
+          options.previousDescriptions,
+        );
       } catch (error) {
         if (!pluginPathExisted) {
           await deleteResourceInstallMetadata(skillPath, resourceKind);
@@ -2270,7 +2296,12 @@ async function installSkillUnguarded(
               )
             : undefined;
         try {
-          await writeResourceInstallMetadata(skillPath, skill, verifiedRevision);
+          await writeResourceInstallMetadata(
+            skillPath,
+            skill,
+            verifiedRevision,
+            options.previousDescriptions,
+          );
         } catch (error) {
           if (resourceKind === "reference") {
             logger.warn("[Resource Ninja] Reference metadata could not be saved", error instanceof Error ? error.name : "");
@@ -2538,18 +2569,13 @@ async function installSkillUnguarded(
   }
 
   // メタデータを保存（description などを後で取得できるように）
-  // 英語環境の場合はSKILL.mdからdescriptionを抽出（インデックスは日本語のため）
-  let description = skill.description;
-  if (!isJapanese()) {
-    const skillMdPath = vscode.Uri.joinPath(skillPath, "SKILL.md");
-    const extractedDesc = await extractDescriptionFromSkillMd(skillMdPath);
-    if (extractedDesc) {
-      description = extractedDesc;
-    }
-  }
+  // The installed SKILL.md names the description in either UI language; the
+  // index is the fallback, and a translation is kept.
+  const skillMdPath = vscode.Uri.joinPath(skillPath, "SKILL.md");
+  const description =
+    (await extractDescriptionFromSkillMd(skillMdPath)) || skill.description;
 
   // "When to Use" セクションを抽出
-  const skillMdPath = vscode.Uri.joinPath(skillPath, "SKILL.md");
   const whenToUse = await extractWhenToUseFromSkillMd(skillMdPath);
 
   // ここへ到達するのは resourceKind === "skill" だけ。
@@ -2572,14 +2598,28 @@ async function installSkillUnguarded(
 
   const metaPath = vscode.Uri.joinPath(skillPath, ".skill-meta.json");
   const existingMeta = await readSkillMetaIfExists(metaPath);
+  // A translation from the index or the earlier sidecar outlives a new description.
+  const translated = mergeScannedDescription(
+    { description: skill.description, description_ja: undefined },
+    mergeScannedDescription(
+      existingMeta
+        ? {
+            description: existingMeta.description ?? "",
+            description_ja: existingMeta.description_ja,
+          }
+        : options.previousDescriptions,
+      { description, description_ja: skill.description_ja },
+      false,
+    ),
+    false,
+  );
   const meta: SkillMeta = mergeSkillMeta(existingMeta, {
     name: skill.name,
     source: normalizeSkillMetaSource({
       source: skill.source,
       remotePath: skill.path,
     }),
-    description: description,
-    description_ja: skill.description_ja,
+    ...translated,
     whenToUse: whenToUse || undefined,
     customWhenToUse: existingMeta?.customWhenToUse,
     categories: skill.categories,
@@ -3353,6 +3393,29 @@ async function scanSkillsRecursively(
   }
 }
 
+/** Puts SKILL.md's description into a sidecar, keeping a translation. */
+function applyNewDescription(
+  meta: { description?: string; description_ja?: string },
+  description: string,
+): boolean {
+  const merged = mergeScannedDescription(
+    {
+      description: meta.description ?? "",
+      description_ja: meta.description_ja,
+    },
+    { description },
+    false,
+  );
+  if (
+    meta.description === merged.description &&
+    meta.description_ja === merged.description_ja
+  ) {
+    return false;
+  }
+  Object.assign(meta, merged);
+  return true;
+}
+
 /**
  * インストール済みスキルのメタデータを再抽出（アップデート時用）
  * SKILL.md から description と whenToUse を再抽出してメタデータファイルを更新
@@ -3390,50 +3453,59 @@ export async function refreshSkillMetadata(
         "SKILL.md",
       );
 
+      const read = await readJsonObject<Record<string, unknown>>(metaPath);
+      if (read.status === "unreadable" || read.status === "invalid") {
+        // Replacing it would lose where the copy came from and its revision.
+        logger.warn(
+          `[Resource Ninja] Kept ${folderName}/.skill-meta.json as it is: it is ${read.status}.`,
+        );
+        continue;
+      }
+
       try {
-        // 既存のメタデータを読み込む
-        const content = await vscode.workspace.fs.readFile(metaPath);
-        const meta = JSON.parse(Buffer.from(content).toString("utf-8"));
-        const normalizedSource = normalizeSkillMetaSource(meta);
+        if (read.status === "loaded") {
+          const meta = read.value as Partial<SkillMeta> & Record<string, unknown>;
+          const normalizedSource = normalizeSkillMetaSource(meta);
 
-        // The sidecar can arrive from a third-party repository, so a path found
-        // inside it is dropped instead of being written back.
-        let updated = stripSkillMetaLocalPaths(meta);
+          // The sidecar can arrive from a third-party repository, so a path found
+          // inside it is dropped instead of being written back.
+          let updated = stripSkillMetaLocalPaths(meta);
 
-        // SKILL.md から description と whenToUse を再抽出
-        const newDescription = await extractDescriptionFromSkillMd(skillMdPath);
-        const newWhenToUse = await extractWhenToUseFromSkillMd(skillMdPath);
+          // SKILL.md から description と whenToUse を再抽出
+          const newDescription =
+            await extractDescriptionFromSkillMd(skillMdPath);
+          const newWhenToUse = await extractWhenToUseFromSkillMd(skillMdPath);
 
-        // description が変更された場合
-        if (newDescription && meta.description !== newDescription) {
-          meta.description = newDescription;
-          updated = true;
-        }
+          // description が変更された場合
+          if (newDescription && applyNewDescription(meta, newDescription)) {
+            updated = true;
+          }
 
-        // whenToUse が変更された場合
-        // （customWhenToUse がある場合は whenToUse のみ更新、ユーザーのカスタム値は保持）
-        if (meta.whenToUse !== newWhenToUse) {
-          meta.whenToUse = newWhenToUse || undefined;
-          updated = true;
-        }
+          // whenToUse が変更された場合
+          // （customWhenToUse がある場合は whenToUse のみ更新、ユーザーのカスタム値は保持）
+          if (meta.whenToUse !== newWhenToUse) {
+            meta.whenToUse = newWhenToUse || undefined;
+            updated = true;
+          }
 
-        if (meta.source !== normalizedSource) {
-          meta.source = normalizedSource;
-          updated = true;
-        }
+          if (meta.source !== normalizedSource) {
+            meta.source = normalizedSource;
+            updated = true;
+          }
 
-        if (updated) {
-          // メタデータを保存
-          await vscode.workspace.fs.writeFile(
-            metaPath,
-            Buffer.from(JSON.stringify(meta, null, 2), "utf-8"),
-          );
-          updatedCount++;
-          logger.info(`[Resource Ninja] Refreshed metadata for ${folderName}`);
-        }
-      } catch {
-        // メタデータがない場合は新規作成
-        try {
+          if (updated) {
+            // メタデータを保存
+            await vscode.workspace.fs.writeFile(
+              metaPath,
+              Buffer.from(JSON.stringify(meta, null, 2), "utf-8"),
+            );
+            updatedCount++;
+            logger.info(
+              `[Resource Ninja] Refreshed metadata for ${folderName}`,
+            );
+          }
+        } else {
+          // メタデータがない場合は新規作成
           const { name, description } =
             await extractNameAndDescriptionFromSkillMd(skillMdPath, folderName);
           const whenToUse = await extractWhenToUseFromSkillMd(skillMdPath);
@@ -3455,9 +3527,11 @@ export async function refreshSkillMetadata(
           logger.info(
             `[Resource Ninja] Created metadata for ${folderName}: ${whenToUse}`,
           );
-        } catch {
-          // SKILL.md もない場合はスキップ
         }
+      } catch (error) {
+        logger.warn(
+          `[Resource Ninja] Could not refresh metadata for ${folderName}: ${error instanceof Error ? error.message : "unknown"}`,
+        );
       }
     }
   } catch {
@@ -3483,7 +3557,10 @@ export async function refreshSingleSkillMetadata(
   try {
     // 既存のメタデータを読み込む
     const content = await vscode.workspace.fs.readFile(metaPath);
-    const meta = JSON.parse(Buffer.from(content).toString("utf-8"));
+    const meta = JSON.parse(stripBom(Buffer.from(content).toString("utf-8")));
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+      throw new TypeError("Expected a JSON object");
+    }
 
     // The sidecar can arrive from a third-party repository, so a path found
     // inside it is dropped instead of being written back.
@@ -3495,8 +3572,7 @@ export async function refreshSingleSkillMetadata(
     const normalizedSource = normalizeSkillMetaSource(meta);
 
     // description が変更された場合
-    if (newDescription && meta.description !== newDescription) {
-      meta.description = newDescription;
+    if (newDescription && applyNewDescription(meta, newDescription)) {
       updated = true;
     }
 
@@ -3797,30 +3873,64 @@ async function extractMetadataFromSkillMd(
 /**
  * frontmatter から description を抽出
  */
+/**
+ * A block scalar (`>-`, `|`) or a value starting on the next line holds the text
+ * in the more indented lines below.
+ */
+function readBlockDescription(frontmatter: string): string | undefined {
+  const lines = frontmatter.split("\n");
+  const start = lines.findIndex((line) =>
+    /^description:(?:[ \t]*[>|][0-9+-]*)?(?:[ \t]+#.*)?[ \t]*$/.test(line),
+  );
+  if (start < 0) {
+    return undefined;
+  }
+  const body: string[] = [];
+  let indent: number | undefined;
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) {
+      body.push("");
+      continue;
+    }
+    const current = line.length - line.trimStart().length;
+    indent ??= current;
+    if (current === 0 || current < indent) {
+      break;
+    }
+    body.push(line.slice(indent));
+  }
+  const text = body
+    .join(/^description:[ \t]*\|/.test(lines[start]) ? "\n" : " ")
+    .trim();
+  // A quoted value on the next line keeps no quotes.
+  return /^description:(?:[ \t]+#.*)?[ \t]*$/.test(lines[start])
+    ? text.replace(/^(["'])([\s\S]*)\1$/, "$2")
+    : text;
+}
+
 function extractDescriptionFromFrontmatter(frontmatter: string): string {
-  let description = "";
+  const block = readBlockDescription(frontmatter);
+  let description = block ?? "";
 
   // ダブルクォート対応
   const doubleQuoteMatch = frontmatter.match(
     /^description:\s*"([^"]*(?:""[^"]*)*)"/m,
   );
-  if (doubleQuoteMatch) {
+  if (!description && doubleQuoteMatch) {
     description = doubleQuoteMatch[1].replace(/""/g, '"');
   }
 
   // シングルクォート対応
-  if (!description) {
-    const singleQuoteMatch = frontmatter.match(
-      /^description:\s*'([^']*(?:''[^']*)*)'/m,
-    );
-    if (singleQuoteMatch) {
-      description = singleQuoteMatch[1].replace(/''/g, "'");
-    }
+  const singleQuoteMatch = frontmatter.match(
+    /^description:\s*'([^']*(?:''[^']*)*)'/m,
+  );
+  if (!description && singleQuoteMatch) {
+    description = singleQuoteMatch[1].replace(/''/g, "'");
   }
 
-  // クォートなし（1行）
-  if (!description) {
-    const plainMatch = frontmatter.match(/^description:\s*(.+)$/m);
+  // クォートなし（1行）。空の引用符は、そのまま空にする
+  if (block === undefined && !doubleQuoteMatch && !singleQuoteMatch) {
+    const plainMatch = frontmatter.match(/^description:[ \t]*(.+)$/m);
     if (plainMatch) {
       description = plainMatch[1].trim();
     }
@@ -3851,7 +3961,7 @@ function extractDescriptionFromFrontmatter(frontmatter: string): string {
  * SKILL.md ファイルから description を抽出する
  * frontmatter の description フィールドを読み取り、長い場合は切り詰める
  */
-async function extractDescriptionFromSkillMd(
+export async function extractDescriptionFromSkillMd(
   skillMdUri: vscode.Uri,
   strict = false,
 ): Promise<string> {

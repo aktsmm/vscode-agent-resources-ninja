@@ -109,6 +109,16 @@ function makeContext() {
   };
 }
 
+const realSkillIndex = requireTypeScriptModule(path.join(srcDir, "skillIndex.ts"), {
+  vscode: vscodeStub,
+  "./gitHubRefSafety": requireTypeScriptModule(path.join(srcDir, "gitHubRefSafety.ts")),
+  "./githubFetch": {},
+  "./logger": { logger: { info() {}, warn() {}, error() {} } },
+  "./retiredSources": requireTypeScriptModule(path.join(srcDir, "retiredSources.ts")),
+  "./sharedResourceIndexStore": {},
+  "./githubResponse": requireTypeScriptModule(path.join(srcDir, "githubResponse.ts")),
+});
+
 function storeStubs(manifestOverrides = {}) {
   return {
     vscode: vscodeStub,
@@ -159,8 +169,9 @@ function storeStubs(manifestOverrides = {}) {
       path.join(srcDir, "retiredSources.ts"),
     ),
     "./skillIndex": {
-      getIndexResources: () => [],
+      getIndexResources: (index) => index?.skills ?? [],
       getResourceKind: (resource) => resource?.kind || "skill",
+      preferScanFields: realSkillIndex.preferScanFields,
     },
     "./sharedSourcesManifestStore": {
       readSharedSourcesManifest: async () => ({ status: "missing" }),
@@ -695,6 +706,16 @@ test("read-only loading does not bootstrap missing shared stores and rejects unr
       /shared-sources-unreadable/,
     );
     assert.strictEqual(bootstrapCalls, 0);
+
+    // A protected local index publishes nothing but still loads.
+    const loaded = await readOnlyStore.loadSharedStoresIntoSkillIndex(context, index, {
+      protectLocal: true,
+    });
+    assert.deepStrictEqual(loaded.sources.map((source) => source.id), ["local"]);
+    stubs["./sharedSourcesManifestStore"].readSharedSourcesManifest = async () => ({ status: "missing" });
+    await readOnlyStore.loadSharedStoresIntoSkillIndex(context, index, { protectLocal: true });
+    assert.strictEqual(bootstrapCalls, 0);
+    assert.strictEqual(context.globalState.get(readOnlyStore.SHARED_SOURCES_BASE_KEY), undefined);
   } finally {
     useSharedResourceIndex = true;
   }
@@ -1201,6 +1222,64 @@ test("shared sources round trip: additions survive, removals propagate", async (
     useSharedResourceIndex = true;
     fs.rmSync(manifestPath, { force: true });
   }
+});
+
+test("a newer local scan is not replaced by an older shared entry", () => {
+  const entry = (name, description, extra) => ({
+    name,
+    source: "s",
+    path: `skills/${name}`,
+    kind: "skill",
+    categories: [],
+    description,
+    ...extra,
+  });
+  const at = (day) => `2026-03-0${day}T00:00:00.000Z`;
+  const local = {
+    version: "1",
+    lastUpdated: "2026-03-01",
+    sources: [{ id: "s" }, { id: "quiet" }],
+    categories: [],
+    skills: [
+      entry("scanned-here", "local", { scannedAt: at(5) }),
+      entry("tie", "local", { scannedAt: at(4) }),
+      entry("scanned-later", "local", { scannedAt: at(3) }),
+      entry("stamped-shared", "local", { scannedAt: at(5) }),
+      entry("no-stamp", "local", {}),
+      entry("new-here", "local", { scannedAt: at(5) }),
+      entry("gone", "local", { scannedAt: at(3) }),
+      { ...entry("unknown-scan", "local", { scannedAt: at(5) }), source: "quiet" },
+    ],
+  };
+  const shared = {
+    lastFullScan: at(4),
+    translations: { ja: {} },
+    scanMeta: { s: { lastScannedAt: at(4), lastScannedBy: "other" } },
+    byKind: Object.fromEntries(
+      ["skill", "agent", "instruction", "prompt", "hook", "mcp", "plugin", "cursor-rule", "reference"].map(
+        (kind) => [kind, []],
+      ),
+    ),
+  };
+  shared.byKind.skill = [
+    entry("scanned-here", "shared", { categories: ["curated"] }),
+    entry("tie", "shared"),
+    entry("scanned-later", "shared"),
+    entry("stamped-shared", "shared", { scannedAt: at(6) }),
+    entry("no-stamp", "shared"),
+  ];
+  const result = store.applySharedResourceIndexToSkillIndex(local, shared);
+  const byName = new Map(result.skills.map((skill) => [skill.name, skill]));
+  assert.strictEqual(byName.get("scanned-here").description, "local");
+  assert.strictEqual(byName.get("scanned-here").scannedAt, at(5));
+  assert.deepStrictEqual(byName.get("scanned-here").categories, ["curated"]);
+  assert.strictEqual(byName.get("tie").description, "local");
+  assert.strictEqual(byName.get("scanned-later").description, "shared");
+  assert.strictEqual(byName.get("stamped-shared").description, "shared");
+  assert.strictEqual(byName.get("no-stamp").description, "shared");
+  assert.strictEqual(byName.get("new-here").description, "local");
+  assert.ok(!byName.has("gone"), "a later scan elsewhere removed it");
+  assert.ok(!byName.has("unknown-scan"), "without a scan record the shared list stands");
 });
 
 async function main() {

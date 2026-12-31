@@ -40,6 +40,7 @@ import {
   ResourceKind,
   getIndexResources,
   getResourceKind,
+  preferScanFields,
 } from "./skillIndex";
 import {
   bootstrapSharedSourcesManifest,
@@ -442,23 +443,65 @@ function flattenSharedResources(index: SharedResourceIndex): Skill[] {
   return resources;
 }
 
+/** Time a resource's source was last scanned by any extension, from the shared record. */
+function getSharedScanTime(
+  sharedIndex: SharedResourceIndex,
+  source: string,
+): number {
+  return Date.parse(sharedIndex.scanMeta?.[source]?.lastScannedAt ?? "") || 0;
+}
+
 export function applySharedResourceIndexToSkillIndex(
   currentIndex: SkillIndex,
   sharedIndex: SharedResourceIndex,
 ): SkillIndex {
+  // The shared list replaces ours, except for what we read more recently than it
+  // was written (for example after an older writer saved its stale copy).
+  const stamped = new Map<string, Skill>();
+  for (const resource of getIndexResources(currentIndex)) {
+    if (resource.scannedAt) {
+      stamped.set(
+        `${resource.source}:${getResourceKind(resource)}:${resource.path}`,
+        resource,
+      );
+    }
+  }
   const translatedSkills = flattenSharedResources(sharedIndex).map(
     (resource) => {
+      const key = `${resource.source}:${getResourceKind(resource)}:${resource.path}`;
+      const local = stamped.get(key);
+      stamped.delete(key);
+      const newer =
+        local &&
+        Date.parse(local.scannedAt ?? "") >=
+          Math.max(
+            Date.parse(resource.scannedAt ?? "") || 0,
+            getSharedScanTime(sharedIndex, resource.source),
+          )
+          ? preferScanFields(resource, local)
+          : resource;
       const translationKey = createTranslationKey(resource);
       const translatedDescription = sharedIndex.translations.ja[translationKey];
       if (!translatedDescription) {
-        return resource;
+        return newer;
       }
       return {
-        ...resource,
+        ...newer,
         description_ja: translatedDescription,
       };
     },
   );
+  const sourceIds = new Set(currentIndex.sources.map((source) => source.id));
+  for (const local of stamped.values()) {
+    const scanTime = getSharedScanTime(sharedIndex, local.source);
+    if (
+      scanTime > 0 &&
+      sourceIds.has(local.source) &&
+      Date.parse(local.scannedAt ?? "") >= scanTime
+    ) {
+      translatedSkills.push(local);
+    }
+  }
 
   return {
     ...currentIndex,
@@ -921,8 +964,10 @@ function withoutRemovedSources(
 export async function loadSharedStoresIntoSkillIndex(
   context: vscode.ExtensionContext,
   currentIndex: SkillIndex,
-  options?: { readOnly?: boolean },
+  /** `protectLocal`: the local index could not be read, so nothing is published. */
+  options?: { readOnly?: boolean; protectLocal?: boolean },
 ): Promise<SkillIndex> {
+  const noWrites = options?.readOnly || options?.protectLocal;
   const config = vscode.workspace.getConfiguration("resourceNinja");
   const useSharedSourcesManifest =
     getConfiguredUseSharedSourcesManifest(config);
@@ -954,14 +999,14 @@ export async function loadSharedStoresIntoSkillIndex(
       );
       nextIndex = withoutSources({ ...nextIndex, sources }, droppedSourceIds);
 
-      if (!options?.readOnly) {
+      if (!noWrites) {
         await recordSharedSourceState(
           context,
           new Set([...fileIds].filter((id) => !pending.has(id))),
           pending,
         );
       }
-    } else if (result.status === "missing" && !options?.readOnly) {
+    } else if (result.status === "missing" && !noWrites) {
       nextIndex = withoutRemovedSources(context, nextIndex);
       try {
         const writeResult = await bootstrapSharedSourcesManifest(
@@ -1006,7 +1051,7 @@ export async function loadSharedStoresIntoSkillIndex(
         applySharedResourceIndexToSkillIndex(nextIndex, result.index),
         droppedSourceIds,
       );
-    } else if (result.status === "missing" && !options?.readOnly) {
+    } else if (result.status === "missing" && !noWrites) {
       try {
         const writeResult = await bootstrapSharedResourceIndex(nextIndex);
         await applySharedStoreRejectionNotice(

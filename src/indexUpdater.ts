@@ -14,6 +14,7 @@ import {
   normalizeGitHubRepoUrl,
   saveSkillIndex,
   loadSkillIndex,
+  LocalSkillIndexProtectedError,
 } from "./skillIndex";
 import {
   AGENT_PLUGINS_MANIFEST_KIND,
@@ -105,7 +106,9 @@ import {
   createEmptySourceScanError,
   assertSourceRepositoryIdentity,
   mergeScannedSource,
+  mergeScannedResources,
   reconcileSourceScanResult,
+  resourceScanKey,
 } from "./sourceUpdateReconcile";
 import {
   DISABLE_MODEL_INVOCATION_KEY,
@@ -224,6 +227,7 @@ function parsePluginManifestMetadata(
   pluginRoot?: string;
   pluginManifestPath?: string;
   pluginManifestKind?: string;
+  placeholderDescription?: boolean;
 } | null {
   const manifestKind = getPluginManifestKindFromPath(filePath);
   const pluginRoot = getPluginRootFromManifestPath(filePath) || ".";
@@ -253,10 +257,12 @@ function parsePluginManifestMetadata(
     stringifyManifestValue(manifest.name) ||
     stringifyManifestValue(interfaceMetadata.displayName) ||
     getFallbackResourceName(filePath, "plugin");
-  const description = markAgentPluginsIssueDescription(
+  const manifestDescription =
     stringifyManifestValue(manifest.description) ||
-      stringifyManifestValue(interfaceMetadata.shortDescription) ||
-      stringifyManifestValue(interfaceMetadata.longDescription) ||
+    stringifyManifestValue(interfaceMetadata.shortDescription) ||
+    stringifyManifestValue(interfaceMetadata.longDescription);
+  const description = markAgentPluginsIssueDescription(
+    manifestDescription ||
       (resolvedManifestKind === AGENT_PLUGINS_MANIFEST_KIND
         ? `Agent Plugins 1.0.0 manifest for ${name}`
         : `Plugin manifest for ${name}`),
@@ -266,6 +272,7 @@ function parsePluginManifestMetadata(
   return {
     name,
     description,
+    placeholderDescription: !manifestDescription,
     categories: ["plugins"],
     license: stringifyManifestValue(manifest.license),
     author: stringifyManifestValue(manifest.author),
@@ -791,7 +798,38 @@ type ScanResult = {
   bundles?: Bundle[];
   /** Resource files the scan tried to read; separates an empty source from failed reads. */
   resourceCandidateCount?: number;
+  /** `resourceScanKey`s whose description was generated, not read from the repository. */
+  placeholders?: Set<string>;
+  /** `resourceScanKey`s of files that could not be read. */
+  failed?: Set<string>;
+  /** No resource file was read, so the entries get no `scannedAt`. */
+  unstamped?: boolean;
 };
+
+/** A scan's resources under `sourceId`, merged with what the index stored. */
+function resolveScannedResources(
+  previous: readonly Skill[],
+  result: ScanResult,
+  sourceId: string,
+) {
+  return mergeScannedResources({
+    previous: previous.filter((skill) => skill.source === sourceId),
+    scanned: result.skills.map((skill) => ({ ...skill, source: sourceId })),
+    placeholders: result.placeholders,
+    failed: result.failed,
+  });
+}
+
+/** Marks resources as read now, so the older bundled snapshot does not replace them. */
+function stampScanned(
+  skills: readonly Skill[],
+  result: ScanResult,
+  scannedAt: string,
+): Skill[] {
+  return result.unstamped
+    ? [...skills]
+    : skills.map((skill) => ({ ...skill, scannedAt }));
+}
 
 /**
  * リポジトリ内のSKILL.mdファイルを検索
@@ -1244,12 +1282,17 @@ async function processTreeResponse(
       repoName.toLowerCase().includes("prps-agentic") &&
       canUseLegacyFallbackScanner);
   if (useClaudeCommandsScanner) {
+    const marks = {
+      placeholders: new Set<string>(),
+      failed: new Set<string>(),
+    };
     const claudeCommandSkills = await scanClaudeCommands(
       data,
       owner,
       repoName,
       branch,
       token,
+      marks,
     );
     const source: Source = {
       id: `${owner}-${repoName}`,
@@ -1262,6 +1305,7 @@ async function processTreeResponse(
     return {
       skills: claudeCommandSkills,
       source,
+      ...marks,
       resourceCandidateCount: data.tree.filter(
         (item) =>
           item.type === "blob" &&
@@ -1287,13 +1331,24 @@ async function processTreeResponse(
       branch, // ブランチを保存
       description: `User added repository: ${owner}/${repoName}`,
     };
-    return { skills: composioSkills, source };
+    return {
+      skills: composioSkills,
+      source,
+      placeholders: new Set(composioSkills.map(resourceScanKey)),
+      unstamped: true,
+    };
   }
 
   // The unfiltered tree: a license outside includePaths/excludePaths still counts.
   const repositoryBlobPaths = new Set(
     data.tree.filter((item) => item.type === "blob").map((item) => item.path),
   );
+  const placeholders = new Set<string>();
+  const failed = new Set<string>();
+  const markFailed = (filePath: string, kind: ResourceKind) =>
+    failed.add(
+      resourceScanKey({ kind, path: getResourceInstallPath(filePath, kind) }),
+    );
 
   const skills = await mapWithConcurrency(
     resourceFiles,
@@ -1317,6 +1372,7 @@ async function processTreeResponse(
           token,
         );
         if (!content) {
+          markFailed(file.path, kind);
           return undefined;
         }
         const skillInfo = parseSkillFrontmatter(content, file.path, kind);
@@ -1369,6 +1425,16 @@ async function processTreeResponse(
               ? path.posix.basename(pluginInfo.pluginRoot)
               : `${owner}/${repoName}`;
           skill.description = `Hook configuration for ${ownerLabel}`;
+          placeholders.add(resourceScanKey(skill));
+        }
+        const authored = (skillInfo.description || "").trim();
+        if (
+          skillInfo.placeholderDescription ||
+          !authored ||
+          authored === "{" ||
+          authored === "}"
+        ) {
+          placeholders.add(resourceScanKey(skill));
         }
         if (kind === "skill" && skillInfo.standalone !== undefined) {
           skill.standalone = skillInfo.standalone;
@@ -1440,6 +1506,14 @@ async function processTreeResponse(
           throw error;
         }
         logger.warn(`Failed to fetch resource: ${file.path}`);
+        const kind = detectResourceKindWithPluginRoots(
+          file.path,
+          pluginRoots,
+          explicitReferencePaths,
+        );
+        if (kind) {
+          markFailed(file.path, kind);
+        }
         return undefined;
       }
     },
@@ -1474,6 +1548,8 @@ async function processTreeResponse(
     source,
     bundles,
     resourceCandidateCount: resourceFiles.length,
+    placeholders,
+    failed,
   };
 }
 
@@ -1562,7 +1638,8 @@ async function scanClaudeCommands(
   owner: string,
   repoName: string,
   branch: string,
-  token?: string,
+  token: string | undefined,
+  marks: { placeholders: Set<string>; failed: Set<string> },
 ): Promise<Skill[]> {
   logger.info(
     `[Resource Ninja] scanClaudeCommands: ${owner}/${repoName} branch=${branch}`,
@@ -1593,6 +1670,7 @@ async function scanClaudeCommands(
           token,
         );
         if (!content) {
+          marks.failed.add(resourceScanKey({ path: file.path }));
           return undefined;
         }
 
@@ -1625,6 +1703,9 @@ async function scanClaudeCommands(
         const pathParts = skillName.split("/");
         const category = pathParts.length > 1 ? pathParts[0] : "command";
 
+        if (!description) {
+          marks.placeholders.add(resourceScanKey({ path: file.path }));
+        }
         return {
           name: skillName,
           source: `${owner}-${repoName}`,
@@ -1637,6 +1718,7 @@ async function scanClaudeCommands(
           throw error;
         }
         logger.warn(`Failed to fetch command: ${file.path}`);
+        marks.failed.add(resourceScanKey({ path: file.path }));
         return undefined;
       }
     },
@@ -1905,6 +1987,7 @@ function parseSkillFrontmatter(
   pluginRoot?: string;
   pluginManifestPath?: string;
   pluginManifestKind?: string;
+  placeholderDescription?: boolean;
 } | null {
   const normalizedContent = content.replace(/\r\n/g, "\n");
   if (kind === "plugin") {
@@ -1918,6 +2001,8 @@ function parseSkillFrontmatter(
     return {
       ...metadata,
       categories: getDefaultResourceCategories(kind),
+      // Built from the server names, never written by the author.
+      placeholderDescription: true,
     };
   }
   // frontmatter を抽出
@@ -2057,14 +2142,6 @@ export async function updateSingleSource(
     (s) => s.source === sourceId,
   ).length;
 
-  // 既存スキルの説明をマップとして保持
-  const existingDescriptions = new Map<string, string>();
-  for (const skill of currentIndex.skills) {
-    if (skill.source === sourceId && skill.description) {
-      existingDescriptions.set(skill.name, skill.description);
-    }
-  }
-
   progress?.report({ message: `Updating ${source.name}...` });
 
   if (hasForeignScanner(source)) {
@@ -2087,20 +2164,14 @@ export async function updateSingleSource(
       throw new Error(`Failed to scan repository: ${source.url}`);
     }
 
-    // 新しいスキルを追加（既存の説明があれば保持）
-    const scannedSkills: Skill[] = [];
-    for (const skill of result.skills) {
-      const existingDesc = existingDescriptions.get(skill.name);
-      scannedSkills.push({
-        ...skill,
-        source: sourceId,
-        description: existingDesc || skill.description,
-      });
-    }
-
+    const merged = resolveScannedResources(
+      currentIndex.skills,
+      result,
+      sourceId,
+    );
     const reconciled = reconcileSourceScanResult({
       existingSkills: currentIndex.skills.filter((s) => s.source === sourceId),
-      scannedSkills,
+      scannedSkills: merged.skills,
       existingBundles: (currentIndex.bundles || []).filter(
         (b) => b.source === sourceId,
       ),
@@ -2119,8 +2190,11 @@ export async function updateSingleSource(
       );
     }
 
-    const updatedSkills = reconciled.skills;
     const indexedAt = new Date().toISOString();
+    const updatedSkills = [
+      ...stampScanned(reconciled.skills, result, indexedAt),
+      ...merged.retained,
+    ];
     const newIndex: SkillIndex = {
       ...currentIndex,
       sources: stampIndexedSources(
@@ -2201,6 +2275,11 @@ async function readLatestIndex(
   try {
     return (await loadSkillIndex(context, { readOnly: true })) ?? fallback;
   } catch (error) {
+    // Writing the older copy over an index we could not read would lose it.
+    const indexPath = (error as { localIndexPath?: string }).localIndexPath;
+    if (indexPath) {
+      throw new LocalSkillIndexProtectedError(indexPath);
+    }
     logger.warn(
       "[Resource Ninja] Could not re-read the latest index before saving; using the in-memory copy.",
       error,
@@ -2269,15 +2348,9 @@ export async function updateIndexFromSourcesWithResult(
   resetGitHubCredentialBlocklist();
   const token = await getGitHubToken();
 
-  // 既存スキルの説明をマップとして保持（ローカライズされた説明を保持するため）
-  const existingDescriptions = new Map<string, string>();
-  for (const skill of currentIndex.skills) {
-    const key = `${skill.source}:${skill.name}`;
-    if (skill.description) {
-      existingDescriptions.set(key, skill.description);
-    }
-  }
-
+  // A run stamps everything it read with its start time.
+  const indexedAt = new Date().toISOString();
+  const freshSkills = new Set<Skill>();
   const updatedSkills: Skill[] = [];
   const updatedBundles: Bundle[] = [];
   const scannedSourcesById = new Map<string, Source>();
@@ -2377,23 +2450,18 @@ export async function updateIndexFromSourcesWithResult(
         throw new Error(`Failed to scan repository: ${source.url}`);
       }
 
-      // 既存の説明があれば保持、なければGitHubから取得した説明を使用
       // source ID は既存の source.id を使用（GitHub から生成された ID ではなく）
-      const scannedSkills = result.skills.map((skill) => {
-        const key = `${source.id}:${skill.name}`;
-        const existingDesc = existingDescriptions.get(key);
-        return {
-          ...skill,
-          source: source.id, // 既存の source ID を使用
-          description: existingDesc || skill.description,
-        };
-      });
+      const merged = resolveScannedResources(
+        currentIndex.skills,
+        result,
+        source.id,
+      );
 
       const reconciled = reconcileSourceScanResult({
         existingSkills: currentIndex.skills.filter(
           (skill) => skill.source === source.id,
         ),
-        scannedSkills,
+        scannedSkills: merged.skills,
         existingBundles: (currentIndex.bundles || []).filter(
           (bundle) => bundle.source === source.id,
         ),
@@ -2427,7 +2495,12 @@ export async function updateIndexFromSourcesWithResult(
         continue;
       }
 
-      updatedSkills.push(...reconciled.skills);
+      if (!result.unstamped) {
+        for (const skill of reconciled.skills) {
+          freshSkills.add(skill);
+        }
+      }
+      updatedSkills.push(...reconciled.skills, ...merged.retained);
       updatedBundles.push(...reconciled.bundles);
       scannedSourcesById.set(source.id, result.source);
       scannedSourceIds.push(source.id);
@@ -2464,7 +2537,6 @@ export async function updateIndexFromSourcesWithResult(
     (b) => !updatedBundleKeys.has(createBundleKey(b)),
   );
 
-  const indexedAt = new Date().toISOString();
   const updatedIndex: SkillIndex = {
     ...currentIndex,
     // A run where every source failed or was skipped scanned nothing, so it must
@@ -2480,7 +2552,9 @@ export async function updateIndexFromSourcesWithResult(
       const scanned = scannedSourcesById.get(source.id);
       return scanned ? mergeScannedSource(source, scanned) : source;
     }),
-    skills: updatedSkills,
+    skills: updatedSkills.map((skill) =>
+      freshSkills.has(skill) ? { ...skill, scannedAt: indexedAt } : skill,
+    ),
     bundles: [...preservedBundles, ...updatedBundles],
   };
 
@@ -2534,15 +2608,6 @@ export async function updateIndexFromSingleSource(
     throw new Error(`Source not found: ${sourceId}`);
   }
 
-  // 既存スキルの説明をマップとして保持
-  const existingDescriptions = new Map<string, string>();
-  for (const skill of currentIndex.skills) {
-    const key = `${skill.source}:${skill.name}`;
-    if (skill.description) {
-      existingDescriptions.set(key, skill.description);
-    }
-  }
-
   progress?.report({
     message: messages.updatingSource(source.name),
   });
@@ -2581,24 +2646,10 @@ export async function updateIndexFromSingleSource(
     (b) => b.source !== sourceId,
   );
 
-  // 新しいスキルをマージ
-  const scannedSkills: Skill[] = [];
-  for (const skill of result.skills) {
-    const skillWithCorrectSource = {
-      ...skill,
-      source: sourceId,
-    };
-    const key = `${sourceId}:${skill.name}`;
-    const existingDesc = existingDescriptions.get(key);
-    scannedSkills.push({
-      ...skillWithCorrectSource,
-      description: existingDesc || skill.description,
-    });
-  }
-
+  const merged = resolveScannedResources(currentIndex.skills, result, sourceId);
   const reconciled = reconcileSourceScanResult({
     existingSkills: currentIndex.skills.filter((s) => s.source === sourceId),
-    scannedSkills,
+    scannedSkills: merged.skills,
     existingBundles: (currentIndex.bundles || []).filter(
       (b) => b.source === sourceId,
     ),
@@ -2648,7 +2699,11 @@ export async function updateIndexFromSingleSource(
     throw emptyError;
   }
 
-  const newSkills = reconciled.skills;
+  const indexedAt = new Date().toISOString();
+  const newSkills = [
+    ...stampScanned(reconciled.skills, result, indexedAt),
+    ...merged.retained,
+  ];
   const newBundles = reconciled.bundles;
 
   progress?.report({
@@ -2656,7 +2711,6 @@ export async function updateIndexFromSingleSource(
     increment: 100,
   });
 
-  const indexedAt = new Date().toISOString();
   const updatedIndex: SkillIndex = {
     ...currentIndex,
     lastScannedAt: indexedAt,
@@ -2783,7 +2837,16 @@ export async function addSource(
   const existingSkills = latestIndex.skills.filter(
     (s) => s.source !== result.source.id,
   );
-  const updatedSkills = [...existingSkills, ...result.skills];
+  const merged = resolveScannedResources(
+    latestIndex.skills,
+    result,
+    result.source.id,
+  );
+  const updatedSkills = [
+    ...existingSkills,
+    ...stampScanned(merged.skills, result, indexedAt),
+    ...merged.retained,
+  ];
 
   // Bundlesもマージ
   const existingBundles = (latestIndex.bundles || []).filter(

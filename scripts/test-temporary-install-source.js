@@ -230,6 +230,7 @@ async function main() {
   let revisionFails = false;
   let revisionError;
   let resolverCreations = 0;
+  let japanese = false;
   const moduleExports = requireTypeScriptModule(
     path.join(__dirname, "..", "src", "skillInstaller.ts"),
     {
@@ -259,7 +260,7 @@ async function main() {
         },
       },
       "./i18n": {
-        isJapanese: () => false,
+        isJapanese: () => japanese,
       },
       "./githubAuth": {
         getGitHubToken: async () => undefined,
@@ -443,6 +444,41 @@ async function main() {
   await installAgain();
   assert.ok(!hasBaseline(), "an existing symlink cannot produce a baseline");
   extraEntries.delete(installTarget);
+
+  // The installed SKILL.md names the description in either UI language, and a
+  // translation from the index or the earlier sidecar is not lost.
+  japanese = true;
+  const installWith = (extra, options = {}) =>
+    moduleExports.installSkill(
+      {
+        name: "temp-skill",
+        source: "octo/demo",
+        path: "skills/temp-skill",
+        categories: [],
+        description: "古い説明",
+        url: "https://github.com/octo/demo/tree/main/skills/temp-skill",
+        rawUrl,
+        ...extra,
+      },
+      uriApi.file(workspaceRoot),
+      { globalStorageUri: uriApi.file(path.join(workspaceRoot, ".storage")) },
+      { suppressRecoveryPrompt: true, ...options },
+    );
+  const lastMeta = () => JSON.parse(metaWrites().at(-1).content);
+  await installWith({});
+  assert.strictEqual(lastMeta().description, "temp");
+  assert.strictEqual(lastMeta().description_ja, "古い説明");
+  await installWith({ description: "temp", description_ja: "一覧の翻訳" });
+  assert.strictEqual(lastMeta().description_ja, "一覧の翻訳");
+  await installWith({ description: "temp" });
+  assert.strictEqual(lastMeta().description_ja, "一覧の翻訳", "a kept translation survives");
+  // A reinstall removes the folder first, so it hands the translation over.
+  await installWith(
+    { name: "temp-reinstalled", description: "temp" },
+    { previousDescriptions: { description: "消えた写しの説明" } },
+  );
+  assert.strictEqual(lastMeta().description_ja, "消えた写しの説明");
+  japanese = false;
 
   // Failing to read a revision never fails the install; it just leaves no baseline.
   revisionFails = true;

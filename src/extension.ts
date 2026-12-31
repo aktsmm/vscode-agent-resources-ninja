@@ -22,6 +22,7 @@ import {
   getResourceKindLabel,
   getSourceBranch,
   normalizeGitHubRepoUrl,
+  setProtectedIndexMessage,
 } from "./skillIndex";
 import {
   getInvocationIconId,
@@ -76,6 +77,7 @@ import {
   releaseCodexInstructionsLinkForRemovedFile,
   readJsonObject,
   getUninstallAllowedRootUris,
+  extractDescriptionFromSkillMd,
 } from "./skillInstaller";
 import {
   HARNESS_INSTALL_SCOPES,
@@ -1563,6 +1565,9 @@ export async function activate(
   activeExtensionContext = context;
   registerLogger(context);
   logger.info("Agent Resources Ninja is now active!");
+  setProtectedIndexMessage((indexPath) =>
+    messages.localSkillIndexProtected(indexPath),
+  );
   // Public repositories are read with git when the API cannot be used.
   registerPublicRepoReader(
     createGitSnapshotReader({
@@ -2896,6 +2901,7 @@ export async function activate(
       install: async () => {
         const installResult = await installSkill(skill, wsFolder.uri, context, {
           suppressRecoveryPrompt: true,
+          previousDescriptions: meta,
         });
         if (!installWasClean(installResult)) {
           throw new ReinstallAttemptError(
@@ -4724,6 +4730,7 @@ export async function activate(
     const installOptions: InstallSkillOptions = {
       targetScope,
       suppressRecoveryPrompt,
+      previousDescriptions: resource,
       ...(resource.kind === "reference"
         ? { expectedReferenceTarget: vscode.Uri.file(resource.fullPath) }
         : {}),
@@ -5478,30 +5485,30 @@ export async function activate(
         categories: string[];
         installedAt: string;
       };
-      try {
-        const content = await vscode.workspace.fs.readFile(metaPath);
-        meta = JSON.parse(Buffer.from(content).toString("utf-8"));
+      const storedMeta = await readJsonObject(metaPath);
+      if (
+        storedMeta.status === "unreadable" ||
+        storedMeta.status === "invalid"
+      ) {
+        // Writing a new one would lose where the copy came from and its revision.
+        vscode.window.showErrorMessage(
+          isJapanese()
+            ? `${metaPath.fsPath} が読めないか壊れているため、変更しませんでした。修正してから再実行してください。`
+            : `${metaPath.fsPath} is unreadable or invalid, so it was not changed. Fix it and try again.`,
+        );
+        return;
+      }
+      if (storedMeta.status === "loaded") {
+        meta = storedMeta.value as typeof meta;
         // The sidecar can arrive from a third-party repository, so a path found
         // inside it is dropped instead of being written back.
         stripSkillMetaLocalPaths(meta as unknown as Record<string, unknown>);
-      } catch {
+      } else {
         // メタデータがない場合は SKILL.md から生成
         try {
-          const skillMdContent =
-            await vscode.workspace.fs.readFile(skillMdPath);
-          const text = Buffer.from(skillMdContent).toString("utf-8");
-
-          // frontmatter から description を抽出
-          let description = "";
-          const frontmatterMatch = text.match(/^---\n([\s\S]*?)\n---/);
-          if (frontmatterMatch) {
-            const descMatch = frontmatterMatch[1].match(
-              /^description:\s*["']?([^"'\n]+)["']?/m,
-            );
-            if (descMatch) {
-              description = descMatch[1].trim();
-            }
-          }
+          await vscode.workspace.fs.stat(skillMdPath);
+          const description =
+            await extractDescriptionFromSkillMd(skillMdPath);
 
           meta = {
             name: skill.name,
@@ -11201,7 +11208,10 @@ export async function activate(
       }
     }
 
-    const installOptions = { suppressRecoveryPrompt };
+    const installOptions = {
+      suppressRecoveryPrompt,
+      previousDescriptions: installedSkillMeta ?? installedWorkspaceResource,
+    };
     // A rule or instruction installed for Claude Code / Codex lives outside the
     // Copilot folders; reinstalling it here would delete it and write elsewhere.
     if (resourceKind === "instruction" && relativePath) {

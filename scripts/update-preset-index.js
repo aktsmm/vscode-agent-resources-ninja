@@ -488,6 +488,20 @@ function resolveIndexLastUpdated(previousLastUpdated, isPartialScan, today) {
   return isPartialScan && previousLastUpdated ? previousLastUpdated : today;
 }
 
+/**
+ * Records when a preset source was read for the bundled snapshot, so a user's
+ * newer scan wins over it. The writer is not an extension, so it never counts as
+ * a scan on the user's machine.
+ */
+function stampRegeneratedSources(sources, sourceIds, scannedAt) {
+  const ids = new Set(sourceIds);
+  return sources.map((source) =>
+    ids.has(source.id)
+      ? { ...source, lastIndexedAt: scannedAt, lastIndexedBy: "bundled-catalog" }
+      : source,
+  );
+}
+
 function stringifyManifestValue(value) {
   if (typeof value === "string") return value.trim() || undefined;
   if (typeof value === "number" || typeof value === "boolean") {
@@ -1148,7 +1162,11 @@ async function main() {
       ? { retiredSources: index.retiredSources }
       : {}),
     ...(index.redirects ? { redirects: index.redirects } : {}),
-    sources: index.sources,
+    sources: stampRegeneratedSources(
+      index.sources,
+      sourcesToUpdate.map((source) => source.id),
+      new Date().toISOString(),
+    ),
     categories: index.categories,
     bundles: synchronizeSourceBundles(index.bundles, uniqueSkills),
     skills: uniqueSkills,
@@ -1178,6 +1196,7 @@ module.exports = {
   readRepositoryTreeWithGit,
   resolveResourcePluginFields,
   shouldUseGitTreeFallback,
+  stampRegeneratedSources,
   synchronizeSourceBundles,
 };
 
