@@ -317,6 +317,39 @@ async function main() {
       assert.equal(unreadable.incomplete, true);
       assert.ok(!unreadable.records.some((entry) => entry.record === record));
     } finally { fsp.open = originalOpen; }
+
+    // The record is released only once its retained copy is gone, under the folder lock.
+    const entry = { target, transaction, backup, record };
+    let locked = 0;
+    const lock = async (lockedTarget, task) => {
+      assert.equal(lockedTarget, target);
+      locked++;
+      return task();
+    };
+    assert.equal(await update.releaseWorkspaceRecoveryRecord(entry, lock), "backup-retained");
+    assert.equal(fs.existsSync(record), true);
+    await fsp.rm(backup, { recursive: true });
+    const otherTransaction = path.join(fixture, ".resource-ninja-update-other");
+    await fsp.writeFile(record, JSON.stringify({
+      ...value, transaction: otherTransaction, backup: path.join(otherTransaction, "backup"),
+    }));
+    assert.equal(await update.releaseWorkspaceRecoveryRecord(entry, lock), "record-changed");
+    await fsp.writeFile(record, JSON.stringify(value));
+    assert.equal(await update.releaseWorkspaceRecoveryRecord(entry, lock), "released");
+    assert.equal(locked, 3);
+    assert.equal(fs.existsSync(record), false);
+    assert.equal(await update.hasPendingSkillRecovery(pendingOptions), false);
+    assert.equal(fs.existsSync(transaction), true, "the staging folder is left alone");
+
+    // A record for a nested User / Global skill is listed from its skills root.
+    const nestedTarget = path.join(skills, "category", "nested");
+    const nestedIdentity = process.platform === "win32" ? nestedTarget.toLowerCase() : nestedTarget;
+    const nestedRecord = path.join(fixture, `.resource-ninja-recovery-${createHash("sha256").update(nestedIdentity).digest("hex")}.json`);
+    await fsp.writeFile(nestedRecord, JSON.stringify({
+      ...value, workspace: path.dirname(nestedTarget), target: nestedTarget,
+    }));
+    const listed = await update.findWorkspaceRecoveryRecords(Uri.file(skills));
+    assert.ok(listed.records.some((item) => item.record === nestedRecord), JSON.stringify(listed));
   }
   await reset();
   vscode.env.remoteName = "ssh-remote";
@@ -1377,6 +1410,27 @@ async function main() {
     // A marker that cannot be removed keeps the update's own recovery record.
     result = await apply({ clear: () => { throw new Error("unreadable marker"); } });
     assert.notEqual(result.status, "updated");
+  }
+  // A User / Global skill is staged beside its root, outside every skills root.
+  await reset();
+  {
+    const home = path.join(fixture, "home");
+    const userRoot = path.join(home, ".copilot");
+    const userTarget = path.join(userRoot, "skills", "sample");
+    await fsp.mkdir(path.dirname(userTarget), { recursive: true });
+    await fsp.cp(target, userTarget, { recursive: true });
+    const prepared = await prepare({
+      workspace: Uri.file(path.dirname(userTarget)),
+      scope: "user",
+      target: Uri.file(userTarget),
+      getSkillsRoots: async () => [Uri.file(userRoot)],
+    });
+    assert.equal(prepared.status, "ready", prepared.reason);
+    const updated = await update.applyWorkspaceSkillUpdate(prepared.candidate, approve(prepared.candidate));
+    assert.equal(updated.status, "updated", updated.reason);
+    assert.deepEqual(await fsp.readFile(path.join(userTarget, "data.bin")), newFiles["data.bin"]);
+    assert.deepEqual(await fsp.readdir(home), [".copilot"], "no staging or record is left");
+    assert.deepEqual(await bytesAt("data.bin"), oldFiles["data.bin"], "the workspace copy is untouched");
   }
   console.log("workspace skill update tests passed");
 }

@@ -264,6 +264,54 @@ async function main() {
     assert.equal(await single(blobSha("body\n")), "clean");
     assert.equal(await single(blobSha("other")), "edited");
 
+    // Line endings and a BOM are ignored only in known, valid UTF-8 text.
+    const sameAsUpstream = async (name, local, upstream) => {
+      const file = path.join(root, name);
+      await fs.promises.writeFile(file, local);
+      return detectLocalEdits({
+        target: vscode.Uri.file(file),
+        isDirectory: false,
+        revision: { kind: "blob", contentSha: blobSha(upstream) },
+        listFiles: async () => assert.fail("no listing needed"),
+      });
+    };
+    assert.equal(await sameAsUpstream("x.md", "a\r\nb\r\n", "a\nb\n"), "clean");
+    assert.equal(await sameAsUpstream("x.md", "a\r\nb\n", "a\nb\n"), "clean", "mixed endings");
+    assert.equal(await sameAsUpstream("x.md", "\uFEFFa\n", "a\n"), "clean");
+    assert.equal(await sameAsUpstream("LICENSE", "a\r\n", "a\n"), "clean");
+    assert.equal(await sameAsUpstream("rule.mdc", "a\r\nb\r\n", "a\nb\n"), "clean", "Cursor rules");
+    assert.equal(await sameAsUpstream("x.dat", "a\r\nb\r\n", "a\nb\n"), "edited");
+    assert.equal(await sameAsUpstream("x.dat", "\uFEFFa\n", "a\n"), "edited");
+    assert.equal(
+      await sameAsUpstream("bad.md", Buffer.from([0xff, 0x0d, 0x0a]), Buffer.from([0xff, 0x0a])),
+      "edited",
+      "invalid UTF-8 is compared byte for byte",
+    );
+    // The folder comparison (offline tree id) follows the same rule.
+    const binaryFolder = path.join(root, "tree-dat");
+    await fs.promises.mkdir(binaryFolder);
+    await fs.promises.writeFile(path.join(binaryFolder, "SKILL.md"), "# c\n");
+    await fs.promises.writeFile(path.join(binaryFolder, "data.bin"), "1\n2\n");
+    const gitIn = (...args) =>
+      execFileSync("git", args, { cwd: binaryFolder, encoding: "utf8" }).trim();
+    gitIn("init", "-q");
+    gitIn("-c", "core.autocrlf=false", "add", "-A");
+    const binaryTree = gitIn("write-tree");
+    await fs.promises.rm(path.join(binaryFolder, ".git"), { recursive: true, force: true });
+    await fs.promises.writeFile(path.join(binaryFolder, "data.bin"), "1\r\n2\r\n");
+    assert.equal(
+      await detectLocalEdits({
+        target: vscode.Uri.file(binaryFolder),
+        isDirectory: true,
+        revision: { ...revision, contentSha: binaryTree },
+        listFiles: async () => [
+          { path: "SKILL.md", sha: blobSha("# c\n") },
+          { path: "data.bin", sha: blobSha("1\n2\n") },
+        ],
+      }),
+      "edited",
+    );
+
     // An update replaces the folder, so a removed file counts as an edit there.
     const trimmed = path.join(root, "trimmed");
     await fs.promises.mkdir(trimmed);

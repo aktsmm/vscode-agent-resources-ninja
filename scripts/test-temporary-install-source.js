@@ -156,9 +156,16 @@ async function main() {
   const pinnedRawUrl = rawUrl.replace("/main/", `/${commitSha}/`);
   const fetchCalls = [];
   let limitedUrl;
+  let failing;
 
   global.fetch = async (url) => {
     fetchCalls.push(url);
+    if (url === failing?.url) {
+      if (failing.mode === "transport") {
+        throw new TypeError("fetch failed");
+      }
+      return new Response("unavailable", { status: failing.mode });
+    }
     if (url === limitedUrl) {
       return new Response("rate limit exceeded", {
         status: 429,
@@ -581,6 +588,24 @@ async function main() {
   }
   limitedUrl = undefined;
 
+  // A transient failure names its cause, so the batch offers Retry.
+  const { classifyReinstallFailure } = requireTypeScriptModule(
+    path.join(__dirname, "..", "src", "reinstallRecovery.ts"),
+  );
+  for (const [url, mode, kind] of [
+    [pinnedRawUrl, "transport", "transport"],
+    [pinnedRawUrl, 503, "server-error"],
+    [pinnedDirectoryUrl, 503, "server-error"],
+    [pinnedRawUrl, 403, "other"],
+  ]) {
+    failing = { url, mode };
+    await assert.rejects(
+      () => installAgain(),
+      (error) => classifyReinstallFailure(error) === kind,
+      `${mode} at ${url === pinnedRawUrl ? "a file" : "the listing"} is ${kind}`,
+    );
+  }
+  failing = undefined;
   // A changed-only update skips a skill only when the baseline provably equals upstream.
   const skillForCheck = {
     name: "temp-skill",

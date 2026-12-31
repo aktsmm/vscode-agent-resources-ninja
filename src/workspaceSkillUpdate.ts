@@ -509,6 +509,47 @@ export interface WorkspaceRecoveryRecord {
   record: string;
 }
 
+export type RecoveryReleaseResult =
+  | "released"
+  /** The retained copy still exists, or cannot be shown to be gone. */
+  | "backup-retained"
+  /** The record is not the one that was listed. */
+  | "record-changed";
+
+/**
+ * Removes a record the user chose to release. Only the record itself is deleted, and only
+ * while no retained copy exists; the skill and staging folders are never touched.
+ */
+export async function releaseWorkspaceRecoveryRecord(
+  entry: WorkspaceRecoveryRecord,
+  lock: <T>(target: string, task: () => Promise<T>) => Promise<T>,
+): Promise<RecoveryReleaseResult> {
+  return lock(entry.target, async () => {
+    try {
+      await fs.lstat(entry.backup);
+      return "backup-retained";
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { return "backup-retained"; }
+    }
+    let value: Partial<WorkspaceRecoveryRecord>;
+    try {
+      const info = await fs.lstat(entry.record);
+      if (!info.isFile() || info.size > 64 * 1024) { return "record-changed"; }
+      value = JSON.parse(await fs.readFile(entry.record, "utf8")) as Partial<WorkspaceRecoveryRecord>;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "released" : "record-changed";
+    }
+    const same = (stored: unknown, listed: string) =>
+      typeof stored === "string" && path.resolve(stored) === path.resolve(listed);
+    if (!same(value.target, entry.target) || !same(value.transaction, entry.transaction) ||
+        !same(value.backup, entry.backup)) {
+      return "record-changed";
+    }
+    await fs.unlink(entry.record);
+    return "released";
+  });
+}
+
 /** Discover records without using their contents as permission to change files. */
 export async function findWorkspaceRecoveryRecords(
   workspace: vscode.Uri,
@@ -570,7 +611,9 @@ export async function findWorkspaceRecoveryRecords(
           incomplete = true;
           continue;
         }
-        if (!equalPath(path.resolve(entry.workspace), root)) {
+        // User / Global skills record their own parent folder, which can be nested.
+        const recorded = path.resolve(entry.workspace);
+        if (!equalPath(recorded, root) && !inside(root, recorded)) {
           continue;
         }
         if (entry.version !== 1 || typeof entry.target !== "string" ||

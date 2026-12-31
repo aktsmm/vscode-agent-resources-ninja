@@ -109,6 +109,28 @@ export function buildReinstallBatchReport(
       };
 }
 
+export function buildGroupUpdateReport(
+  report: {
+    updated: number;
+    latest: number;
+    skipped: number;
+    failureKinds: readonly ReinstallFailureKind[];
+  },
+  isJa: boolean,
+): { title: string; body: string } {
+  const kinds = countByFixedValue(report.failureKinds, REINSTALL_FAILURE_KINDS);
+  const failed = report.failureKinds.length;
+  return isJa
+    ? {
+        title: "[バグ報告] グループ更新の失敗",
+        body: `**グループ更新の結果**\n- 更新: ${report.updated}\n- 最新: ${report.latest}\n- 未更新: ${report.skipped}\n- 失敗: ${failed}\n- 失敗種別: ${kinds}\n\n再現手順を記入してください。投稿前に秘密情報やログを含めないか確認してください。`,
+      }
+    : {
+        title: "[Bug] Group update failure",
+        body: `**Group update outcome**\n- Updated: ${report.updated}\n- Up to date: ${report.latest}\n- Not updated: ${report.skipped}\n- Failed: ${failed}\n- Failure kinds: ${kinds}\n\nPlease add reproduction steps. Review the draft for secrets or raw logs before posting.`,
+      };
+}
+
 function sliceWithoutBrokenSurrogate(value: string, maxLength: number): string {
   let end = Math.min(value.length, Math.max(0, maxLength));
   if (end > 0 && /[\uD800-\uDBFF]/.test(value.charAt(end - 1))) {

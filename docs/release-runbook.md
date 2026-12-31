@@ -14,7 +14,17 @@ gh release view vX.Y.Z --json "tagName,name,url,isDraft,isPrerelease"
 
 If the version already exists in the Marketplace or remote tags, increment the version. Do not move an existing release tag.
 
-## 2. Run Quality Gates
+## 2. Validate Marketplace Credentials
+
+Check the credential before changing any release metadata, so an expired PAT does not leave a bumped version behind:
+
+```powershell
+npm run release:vsce -- verify-pat
+```
+
+The wrapper checks the Process-scoped PAT first and then the User-scoped PAT. Never print, commit, or paste `VSCE_PAT` into logs or documentation. A publishing PAT needs a future expiration and `Marketplace > Manage` scope.
+
+## 3. Run Quality Gates
 
 ```powershell
 npm run compile
@@ -28,7 +38,7 @@ npm audit --audit-level=moderate
 
 All gates must pass before packaging. Network-backed upstream checks are release-only requirements and must not be replaced by the offline suite. `npm run test:locales` runs the Extension Host smoke test twice, in English and Japanese, each in its own isolated user-data directory and workspace.
 
-## 3. Synchronize Release Metadata
+## 4. Synchronize Release Metadata
 
 Update these files together:
 
@@ -43,7 +53,7 @@ When the bundled catalog changes, also synchronize the resource-index version an
 
 Any change to a packaged input after packaging invalidates the existing VSIX. Rebuild after changing `CHANGELOG.md`, package/NLS metadata, README, LICENSE, runtime bundle inputs, `.vscodeignore`, or `resources/`. Record the final size and SHA256 in the release notes only after that final build.
 
-## 4. Build and Inspect the VSIX
+## 5. Build and Inspect the VSIX
 
 ```powershell
 npm run package
@@ -58,14 +68,6 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\artifacts\vsix\agent-resources-nin
 
 Treat the file's existence, size, timestamp, and hash as the build result. Confirm the package excludes source maps, tests, `.github`, `.vscode`, and local artifacts while retaining `dist/extension.js`.
 The release hygiene test checks a published-version VSIX against its immutable Git tag (ignoring text line-ending differences), so later Unreleased edits do not invalidate the preserved artifact. Before the next version is tagged, it still compares the newly built VSIX against current worktree bytes, including binary assets.
-
-## 5. Validate Marketplace Credentials
-
-```powershell
-npm run release:vsce -- verify-pat
-```
-
-The wrapper checks the Process-scoped PAT first and then the User-scoped PAT. Never print, commit, or paste `VSCE_PAT` into logs or documentation. A publishing PAT needs a future expiration and `Marketplace > Manage` scope.
 
 ## 6. Commit and Tag
 

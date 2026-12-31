@@ -24,7 +24,34 @@ const jaMessages = {
   skillWriteBusy:
     "このスキルは別の操作で書き換え中です。終わってからもう一度実行してください。",
   sharedRecoveryPending:
-    "中断したスキル更新が残っています（{0}）。バックアップ: {1}。内容を確認して必要なファイルを戻し、バックアップを削除してから実行してください。",
+    "中断したスキル更新が残っています（{0}）。バックアップ: {1}。内容を確認して必要なファイルを戻し、バックアップを削除してから実行してください。Agent Resources Ninja の記録は、コマンド「中断した更新を確認」で解除します。",
+  recoveryProcedure:
+    "必要なファイルを対象フォルダーへ戻し、退避コピー（backup フォルダー）を削除してから、コマンド「中断した更新を確認」でこの行を選んで復旧記録を解除してください。",
+  recoveryReviewTitle: "中断した更新（復旧記録）",
+  recoveryReviewPlaceholder:
+    "退避コピーがある行は退避先を開きます。無い行は復旧記録を解除できます",
+  recoveryRowState: "退避コピー: {0} ・ 対象フォルダー: {1}",
+  recoveryPresent: "あり",
+  recoveryAbsent: "なし",
+  recoveryReleaseAction: "復旧記録を解除",
+  recoveryReleaseConfirmPresent:
+    "「{0}」の退避コピーはありません。対象フォルダーの内容を確認してから解除してください。解除するのは復旧記録だけで、ファイルは変更しません。",
+  recoveryReleaseConfirmMissing:
+    "「{0}」は退避コピーも対象フォルダーもありません。解除するのは復旧記録だけです。必要なら解除後にインストールし直してください。",
+  recoveryReleased: "「{0}」の復旧記録を解除しました",
+  recoveryBackupRetained:
+    "退避コピーが残っているため、解除しませんでした。先にコピーの内容を確認してください。",
+  recoveryRecordChanged:
+    "復旧記録が一覧を表示した後に変わったため、解除しませんでした。もう一度確認してください。",
+  recoveryReleaseFailed: "復旧記録を解除できませんでした: {0}",
+  recoveryNone: "中断した更新の復旧記録はありません。",
+  recoveryRemote:
+    "リモート接続中のワークスペースでは、復旧記録を確認できません。",
+  recoveryInspectionIncomplete:
+    "復旧記録の確認が完了しませんでした。ファイルは変更していません。出力ログと保存先を確認してください。",
+  recoveryFound:
+    "中断されたスキル更新の復旧記録が {0} 件見つかりました。処理中の別ウィンドウがある可能性もあります。ファイルは変更していません。",
+  recoveryReviewAction: "中断した更新を確認",
   selectSkillToUninstall: "アンインストールするスキルを選択",
   searchPlaceholder: "リソース名またはキーワードを入力...",
   searchCommandTitle: "リソースを検索",
@@ -234,6 +261,16 @@ const jaMessages = {
   skillsInCategory: "{0} のリソース ({1}件)",
   localSkillRegistered: "{0} をインストラクションファイルに登録しました",
   localSkillUnregistered: "{0} のインストラクションファイル登録を解除しました",
+  localSkillRegistrationDelegated:
+    "インストラクションファイルは Agent Skills Ninja が管理しているため、「{0}」についてはここでは書き込んでいません。",
+  localSkillRegistrationDisabled:
+    "インストラクションファイル同期が無効なため、「{0}」は書き込んでいません。",
+  localSkillRegistrationExcluded:
+    "設定 includeLocalResources が無効なため、ローカル リソース「{0}」はインストラクションファイルに載りません。何も書き込んでいません。",
+  localSkillRegistrationAutomatic:
+    "ローカル リソースは自動で載るため、「{0}」だけを外すことはできません。外すには設定 includeLocalResources を無効にしてください。",
+  localSkillNotListed:
+    "「{0}」はインストラクションファイルに載っていないため、何も変更していません。",
   localSkillAlreadyRegistered: "{0} は既に登録されています",
   createSkillPrompt: "スキル名を入力してください",
   createSkillPlaceholder: "my-awesome-skill",
@@ -290,11 +327,11 @@ const jaMessages = {
   skillOperationInProgress:
     "「{0}」は別のインストールまたは更新の処理中です。完了してからやり直してください。何も変更していません。",
   skillRecoveryPending:
-    "「{0}」は前回の更新が中断され、保管されたコピーの確認が終わっていません。内容を確認して復旧記録を解除するまで、このスキルにはインストールしません。何も変更していません。",
+    "「{0}」は前回の更新が中断され、保管されたコピーの確認が終わっていません。コマンド「中断した更新を確認」で復旧記録を解除するまで、このスキルにはインストールしません。何も変更していません。",
   singleReinstallBlockedKind:
     "「{0}」（{1}）は、現在のコピーを残したまま安全に置き換える方法がまだないため、1 件の再インストールでは何も変更していません。まとめて再インストールはごみ箱へ移してから入れ直します。個別に入れ直す場合は、削除してからインストールしてください。",
-  singleReinstallBlockedScope:
-    "「{0}」はワークスペース外（ユーザー／グローバル）のスキルです。現在のコピーを残したまま安全に置き換える方法がまだないため、1 件の再インストールでは何も変更していません。まとめて再インストールはごみ箱へ移してから入れ直します。",
+  singleReinstallRemote:
+    "リモート接続中のワークスペースでは、スキルを 1 件ずつ安全に入れ替えられないため、「{0}」は何も変更していません。ローカルで開き直して実行してください。",
   singleReinstallAlreadyCurrent:
     "「{0}」は配布元と同じ内容です。変更はありません。",
   singleReinstallBaselineUnavailable:
@@ -352,7 +389,34 @@ const enMessages: MessageDictionary = {
   skillWriteBusy:
     "This skill is being changed by another operation. Try again when it finishes.",
   sharedRecoveryPending:
-    "An interrupted skill update is pending ({0}). Backup: {1}. Restore anything you need from it, delete the backup, then try again.",
+    "An interrupted skill update is pending ({0}). Backup: {1}. Restore anything you need from it, delete the backup, then try again. Release an Agent Resources Ninja record with the command \"Review Interrupted Updates\".",
+  recoveryProcedure:
+    'Restore anything you need into the skill folder, delete the retained copy (the backup folder), then run "Review Interrupted Updates" again and select this row to release the record.',
+  recoveryReviewTitle: "Interrupted updates (recovery records)",
+  recoveryReviewPlaceholder:
+    "A row with a retained copy opens it; a row without one can be released",
+  recoveryRowState: "Retained copy: {0} · Skill folder: {1}",
+  recoveryPresent: "present",
+  recoveryAbsent: "missing",
+  recoveryReleaseAction: "Release Record",
+  recoveryReleaseConfirmPresent:
+    'No retained copy remains for "{0}". Check the skill folder before releasing. Only the recovery record is removed; no files are changed.',
+  recoveryReleaseConfirmMissing:
+    'Neither a retained copy nor the skill folder exists for "{0}". Only the recovery record is removed; install the skill again if you need it.',
+  recoveryReleased: 'Released the recovery record for "{0}"',
+  recoveryBackupRetained:
+    "A retained copy still exists, so nothing was released. Check the copy first.",
+  recoveryRecordChanged:
+    "The recovery record changed after it was listed, so nothing was released. Review it again.",
+  recoveryReleaseFailed: "The recovery record could not be released: {0}",
+  recoveryNone: "There are no recovery records for interrupted updates.",
+  recoveryRemote:
+    "Recovery records cannot be reviewed in a remote workspace.",
+  recoveryInspectionIncomplete:
+    "Recovery record inspection was incomplete. No files were changed; inspect the storage locations and output log.",
+  recoveryFound:
+    "{0} interrupted skill update recovery record(s) were found. Another window may still be updating. No files were changed.",
+  recoveryReviewAction: "Review Interrupted Updates",
   selectSkillToUninstall: "Select skill to uninstall",
   searchPlaceholder: "Enter resource name or keyword...",
   searchCommandTitle: "Search Resources",
@@ -562,6 +626,16 @@ const enMessages: MessageDictionary = {
   skillsInCategory: "{0} resources ({1})",
   localSkillRegistered: "{0} registered in the instruction file",
   localSkillUnregistered: "{0} removed from the instruction file",
+  localSkillRegistrationDelegated:
+    'Agent Skills Ninja manages the instruction file, so nothing was written for "{0}" here.',
+  localSkillRegistrationDisabled:
+    'Instruction file sync is disabled, so nothing was written for "{0}".',
+  localSkillRegistrationExcluded:
+    'includeLocalResources is off, so the local resource "{0}" is not listed in the instruction file. Nothing was written.',
+  localSkillRegistrationAutomatic:
+    'Local resources are listed automatically, so "{0}" cannot be removed on its own. Turn off includeLocalResources to remove local resources.',
+  localSkillNotListed:
+    '"{0}" is not listed in the instruction file, so nothing was changed.',
   localSkillAlreadyRegistered: "{0} is already registered",
   createSkillPrompt: "Enter skill name",
   createSkillPlaceholder: "my-awesome-skill",
@@ -617,11 +691,11 @@ const enMessages: MessageDictionary = {
   skillOperationInProgress:
     'Another install or update is working on "{0}". Try again after it finishes. Nothing was changed.',
   skillRecoveryPending:
-    'An earlier update of "{0}" was interrupted and its retained copy has not been reviewed. Nothing is installed over it until you review the retained copy and clear the recovery record. Nothing was changed.',
+    'An earlier update of "{0}" was interrupted and its retained copy has not been reviewed. Nothing is installed over it until you release the record with "Review Interrupted Updates". Nothing was changed.',
   singleReinstallBlockedKind:
     'Nothing was changed: "{0}" ({1}) has no safe way yet to replace the current copy while keeping it, so a single reinstall is not available. Reinstall All moves current copies to the trash first. To reinstall one item, uninstall it and install it again.',
-  singleReinstallBlockedScope:
-    'Nothing was changed: "{0}" is a skill outside the workspace (user or global). There is no safe way yet to replace the current copy while keeping it, so a single reinstall is not available. Reinstall All moves current copies to the trash first.',
+  singleReinstallRemote:
+    'Nothing was changed: "{0}" cannot be replaced safely in a remote workspace. Open it locally and try again.',
   singleReinstallAlreadyCurrent:
     '"{0}" already matches upstream. Nothing changed.',
   singleReinstallBaselineUnavailable:
@@ -731,6 +805,33 @@ export const messages = {
   skillWriteBusy: () => localize("skillWriteBusy"),
   sharedRecoveryPending: (extension: string, backup: string) =>
     localize("sharedRecoveryPending", extension, backup),
+  recoveryProcedure: () => localize("recoveryProcedure"),
+  recoveryReviewTitle: () => localize("recoveryReviewTitle"),
+  recoveryReviewPlaceholder: () => localize("recoveryReviewPlaceholder"),
+  recoveryRowState: (hasBackup: boolean, hasTarget: boolean) =>
+    localize(
+      "recoveryRowState",
+      localize(hasBackup ? "recoveryPresent" : "recoveryAbsent"),
+      localize(hasTarget ? "recoveryPresent" : "recoveryAbsent"),
+    ),
+  recoveryReleaseAction: () => localize("recoveryReleaseAction"),
+  recoveryReleaseConfirm: (name: string, hasTarget: boolean) =>
+    localize(
+      hasTarget ? "recoveryReleaseConfirmPresent" : "recoveryReleaseConfirmMissing",
+      name,
+    ),
+  recoveryReleased: (name: string) => localize("recoveryReleased", name),
+  recoveryReleaseRefused: (result: "backup-retained" | "record-changed") =>
+    localize(
+      result === "backup-retained" ? "recoveryBackupRetained" : "recoveryRecordChanged",
+    ),
+  recoveryReleaseFailed: (reason: string) =>
+    localize("recoveryReleaseFailed", reason),
+  recoveryNone: () => localize("recoveryNone"),
+  recoveryReviewRemote: () => localize("recoveryRemote"),
+  recoveryInspectionIncomplete: () => localize("recoveryInspectionIncomplete"),
+  recoveryFound: (count: number) => localize("recoveryFound", count),
+  recoveryReviewAction: () => localize("recoveryReviewAction"),
   selectSkillToUninstall: () => localize("selectSkillToUninstall"),
 
   // 検索関連
@@ -981,6 +1082,15 @@ export const messages = {
     localize("localSkillRegistered", name),
   localSkillUnregistered: (name: string) =>
     localize("localSkillUnregistered", name),
+  localSkillRegistrationDelegated: (name: string) =>
+    localize("localSkillRegistrationDelegated", name),
+  localSkillRegistrationDisabled: (name: string) =>
+    localize("localSkillRegistrationDisabled", name),
+  localSkillRegistrationExcluded: (name: string) =>
+    localize("localSkillRegistrationExcluded", name),
+  localSkillRegistrationAutomatic: (name: string) =>
+    localize("localSkillRegistrationAutomatic", name),
+  localSkillNotListed: (name: string) => localize("localSkillNotListed", name),
   localSkillAlreadyRegistered: (name: string) =>
     localize("localSkillAlreadyRegistered", name),
   createSkillPrompt: () => localize("createSkillPrompt"),
@@ -1054,8 +1164,8 @@ export const messages = {
     localize("skillRecoveryPending", name),
   singleReinstallBlockedKind: (name: string, kind: string) =>
     localize("singleReinstallBlockedKind", name, kind),
-  singleReinstallBlockedScope: (name: string) =>
-    localize("singleReinstallBlockedScope", name),
+  singleReinstallRemote: (name: string) =>
+    localize("singleReinstallRemote", name),
   singleReinstallAlreadyCurrent: (name: string) =>
     localize("singleReinstallAlreadyCurrent", name),
   singleReinstallBaselineUnavailable: (name: string) =>

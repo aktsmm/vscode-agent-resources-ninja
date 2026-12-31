@@ -105,7 +105,7 @@ function fakeUi(answers = [], cancelAfter = Infinity) {
       return answers.shift() ?? true;
     },
     // A notification nobody answers must not matter.
-    notify: (level, message) => log.push(["notify", level, message]),
+    notify: (level, message, report) => log.push(["notify", level, message, report]),
   };
 }
 
@@ -179,6 +179,19 @@ async function testGroupRun() {
   summary = await runGroupUpdate([boom, after], fakeUi(), "G", false);
   assert.deepStrictEqual(summary.updated, ["after"]);
   assert.deepStrictEqual(summary.failed.map(({ name }) => name), ["boom"]);
+
+  // A failure offers a bug report built from fixed values only.
+  const failingUi = fakeUi();
+  await runGroupUpdate(
+    [item("boom", "changed", async () => { throw new Error("C:\\secret"); })],
+    failingUi,
+    "G",
+    false,
+  );
+  assert.deepStrictEqual(failingUi.log.at(-1)[3], { updated: 0, latest: 0, skipped: 0, failureKinds: ["other"] });
+  const quietUi = fakeUi();
+  await runGroupUpdate([item("ok", "changed")], quietUi, "G", false);
+  assert.strictEqual(quietUi.log.at(-1)[3], undefined);
 
   const quota = item("q", "changed", async () => ({ status: "failed", reason: "quota", error: { kind: "rate-limit" } }));
   const unreached = item("n", "changed");

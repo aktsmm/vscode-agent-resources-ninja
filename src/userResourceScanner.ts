@@ -1030,6 +1030,13 @@ export function getUserResourceRootUris(
 
 const PARSE_CONCURRENCY = 16;
 
+/** A contained skill is carried along with its parent, so it is never updated on its own. */
+export function withoutContainedSkills<T extends { isContainedSkill?: boolean }>(
+  resources: readonly T[],
+): T[] {
+  return resources.filter((resource) => !resource.isContainedSkill);
+}
+
 export async function scanUserResources(
   workspaceUri?: vscode.Uri,
   includeBuiltInResources: boolean = false,

@@ -997,7 +997,7 @@ test("a plugin reinstall unregisters where it was and registers where it lands",
     // the group reinstall does not count it as a success.
     assert.match(
       body,
-      /if \(!installWasClean\(installResult\)\) \{[\s\S]{0,400}?new ReinstallAttemptError\(\s*"incomplete"/,
+      /if \(!installWasClean\(installResult\)\) \{[\s\S]{0,400}?new ReinstallAttemptError\(\s*installResult\.transientCause \?\? "incomplete"/,
       `${label} must report an install that was not clean as a failure`,
     );
   }

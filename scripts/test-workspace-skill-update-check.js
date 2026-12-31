@@ -127,6 +127,33 @@ async function main() {
     assert.deepEqual(summary.targets, []);
   }
   {
+    // Multi-folder workspaces: each skill keeps its own folder, and a failure in one
+    // folder does not drop the other folder's results.
+    const second = { fsPath: path.join("D:", "other"), scheme: "file" };
+    const metasByRoot = new Map([
+      [workspace.fsPath, [skill("changed", "9")]],
+      [second.fsPath, [skill("changed", "9", {
+        skillFilePath: path.join("D:", "other", ".github", "skills", "changed", "SKILL.md"),
+      }), skill("broken", "1", {
+        skillFilePath: path.join("D:", "other", ".github", "skills", "broken", "SKILL.md"),
+      })]],
+    ]);
+    const { deps } = dependencies([], {
+      scan: async (folder) => ({
+        metas: metasByRoot.get(folder.fsPath), complete: true, errors: [], errorCount: 0,
+      }),
+    });
+    const summary = await findChangedWorkspaceSkills([workspace, second], deps);
+    assert.deepEqual(
+      summary.targets.map((item) => [item.workspace.fsPath, path.dirname(item.target.fsPath)]),
+      [
+        [workspace.fsPath, path.join("C:", "ws", ".github", "skills")],
+        [second.fsPath, path.join("D:", "other", ".github", "skills")],
+      ],
+    );
+    assert.equal(summary.complete, false);
+  }
+  {
     const { deps } = dependencies([skill("same", "1")], {
       scan: async () => ({ metas: [skill("same", "1")], complete: false, errors: ["scan-failed"], errorCount: 1 }),
     });

@@ -203,7 +203,7 @@ async function asyncTest(name, fn) {
 }
 
 async function main() {
-  const { scanUserResources } = loadScanner("copilot");
+  const { scanUserResources, withoutContainedSkills } = loadScanner("copilot");
 
   await asyncTest(
     "the selected home hides backup copies and state directories",
@@ -255,6 +255,12 @@ async function main() {
         )?.isContainedSkill;
       assert.strictEqual(flagged(".copilot/skills/alpha/backup/SKILL.md"), true);
       assert.notStrictEqual(flagged(".copilot/skills/alpha/SKILL.md"), true);
+      // A User / Global group update leaves the package child to its parent.
+      const updated = withoutContainedSkills(resources).map((resource) =>
+        resource.fullPath.replace(/\\/g, "/"),
+      );
+      assert.ok(updated.some((file) => file.endsWith(".copilot/skills/alpha/SKILL.md")));
+      assert.ok(!updated.some((file) => file.endsWith(".copilot/skills/alpha/backup/SKILL.md")));
     },
   );
 

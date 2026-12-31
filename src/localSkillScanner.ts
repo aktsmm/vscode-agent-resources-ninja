@@ -18,8 +18,8 @@ import {
   mapContainedSkillParents,
 } from "./resourceKinds";
 import {
-  isInstructionFileUpdateFailure,
   updateInstructionFile,
+  type InstructionFileUpdateResult,
 } from "./instructionManager";
 import {
   JsonObjectReadResult,
@@ -943,6 +943,14 @@ export async function parseInstructionFile(
   }
 }
 
+/** What a register or unregister request actually did to the instruction file. */
+export type LocalRegistrationOutcome =
+  | InstructionFileUpdateResult["status"]
+  /** Local resources are not listed while `includeLocalResources` is off. */
+  | "excluded"
+  /** Local resources are listed automatically, so none can be removed. */
+  | "kept";
+
 /**
  * ローカルスキルを AGENTS.md に登録
  * ※ updateInstructionFile を呼び出してマーカー内で統一管理
@@ -951,15 +959,19 @@ export async function registerLocalSkill(
   _skill: LocalSkill,
   workspaceUri: vscode.Uri,
   context: vscode.ExtensionContext,
-): Promise<boolean> {
+): Promise<LocalRegistrationOutcome> {
   try {
+    const config = vscode.workspace.getConfiguration("resourceNinja");
+    if (!getConfiguredIncludeLocalResources(config)) {
+      return "excluded";
+    }
     // instructionManager の updateInstructionFile を使用
     // これにより、全てのスキル（インストール済み＋ローカル）がマーカー内で管理される
     const result = await updateInstructionFile(workspaceUri, context);
-    return !isInstructionFileUpdateFailure(result);
+    return result.status;
   } catch (error) {
     logger.error("Failed to register local skill:", error);
-    return false;
+    return "failed";
   }
 }
 
@@ -973,22 +985,19 @@ export async function unregisterLocalSkill(
   _skill: LocalSkill,
   workspaceUri: vscode.Uri,
   context: vscode.ExtensionContext,
-): Promise<boolean> {
+): Promise<LocalRegistrationOutcome> {
   try {
-    // 注: 現在の実装では、ローカルスキルは自動的にスキャンされるため、
-    // 「登録解除」は実質的に意味がない（次回 updateInstructionFile で再登録される）
-    // 本当に除外するには、除外リストを設定に持つ必要がある
-    //
-    // 暫定: includeLocalResources が false の場合のみ解除が有効
+    // ローカルスキルは自動的にスキャンされるため、includeLocalResources が
+    // false の場合のみ解除が有効
     const config = vscode.workspace.getConfiguration("resourceNinja");
-    if (!getConfiguredIncludeLocalResources(config)) {
-      const result = await updateInstructionFile(workspaceUri, context);
-      return !isInstructionFileUpdateFailure(result);
+    if (getConfiguredIncludeLocalResources(config)) {
+      return "kept";
     }
-    return true;
+    const result = await updateInstructionFile(workspaceUri, context);
+    return result.status;
   } catch (error) {
     logger.error("Failed to unregister local skill:", error);
-    return false;
+    return "failed";
   }
 }
 

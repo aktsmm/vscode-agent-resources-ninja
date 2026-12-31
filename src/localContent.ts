@@ -53,16 +53,54 @@ export function gitTreeSha(nodes: readonly GitTreeNode[]): string {
     .digest("hex");
 }
 
-/** Line endings and a BOM removed. Binary content is returned unchanged. */
-export function normalizeTextBytes(bytes: Uint8Array): Uint8Array {
-  if (bytes.indexOf(0) >= 0) {
+/** Agent Skills Ninja's list plus Cursor rules: only these may differ in line endings. */
+const TEXT_EXTENSIONS = new Set(
+  "md mdc markdown mdx txt rst adoc csv tsv json jsonc jsonl yaml yml toml xml html htm css scss less js jsx ts tsx mjs cjs py pyi ps1 psm1 psd1 sh bash zsh fish bat cmd go rs java kt kts cs c h cpp hpp cc sql ini cfg conf properties svg tex r rb php swift".split(
+    " ",
+  ),
+);
+const TEXT_FILE_NAMES = new Set([
+  "dockerfile",
+  "makefile",
+  "license",
+  "notice",
+  ".gitignore",
+  ".gitattributes",
+  ".editorconfig",
+  ".dockerignore",
+]);
+
+function isKnownTextPath(filePath: string): boolean {
+  const name = filePath.split(/[\\/]/).pop()!.toLowerCase();
+  return (
+    TEXT_FILE_NAMES.has(name) ||
+    (name.includes(".") && TEXT_EXTENSIONS.has(name.split(".").pop()!))
+  );
+}
+
+/**
+ * Line endings and a BOM removed from a known text format. Anything else,
+ * including invalid UTF-8 and binary content, is returned unchanged.
+ */
+export function normalizeTextBytes(
+  bytes: Uint8Array,
+  filePath: string,
+): Uint8Array {
+  const binary = bytes.some(
+    (byte) =>
+      (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte === 127,
+  );
+  if (binary || !isKnownTextPath(filePath)) {
+    return bytes;
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
     return bytes;
   }
   return Buffer.from(
-    Buffer.from(bytes)
-      .toString("utf8")
-      .replace(/^\uFEFF/, "")
-      .replace(/\r\n/g, "\n"),
+    text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"),
     "utf8",
   );
 }

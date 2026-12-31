@@ -306,10 +306,11 @@ export function holdsOnlyApproved(
   return current.split("\n").every((entry) => entries.has(entry));
 }
 
-/** 改行コードと BOM だけの違いは編集とみなさない。 */
-function matchesContent(bytes: Uint8Array, sha: string): boolean {
+/** 既知のテキスト形式では、改行コードと BOM だけの違いは編集とみなさない。 */
+function matchesContent(bytes: Uint8Array, sha: string, filePath: string): boolean {
   return (
-    matchesGitBlob(bytes, sha) || matchesGitBlob(normalizeTextBytes(bytes), sha)
+    matchesGitBlob(bytes, sha) ||
+    matchesGitBlob(normalizeTextBytes(bytes, filePath), sha)
   );
 }
 
@@ -352,7 +353,9 @@ async function matchesLocalTree(
         const bytes = await vscode.workspace.fs.readFile(uri);
         nodes.push({
           name,
-          sha: gitBlobSha(normalize ? normalizeTextBytes(bytes) : bytes),
+          sha: gitBlobSha(
+            normalize ? normalizeTextBytes(bytes, relativePath) : bytes,
+          ),
           directory: false,
         });
       } else {
@@ -395,7 +398,9 @@ export async function detectLocalEdits(input: {
         return "unverified";
       }
       const bytes = await vscode.workspace.fs.readFile(target);
-      return matchesContent(bytes, revision.contentSha) ? "clean" : "edited";
+      return matchesContent(bytes, revision.contentSha, target.fsPath)
+        ? "clean"
+        : "edited";
     }
     const expected = new Map<string, string>();
     if (revision.kind === "blob") {
@@ -450,7 +455,11 @@ export async function detectLocalEdits(input: {
         if (
           type !== vscode.FileType.File ||
           !sha ||
-          !matchesContent(await vscode.workspace.fs.readFile(uri), sha)
+          !matchesContent(
+            await vscode.workspace.fs.readFile(uri),
+            sha,
+            relativePath,
+          )
         ) {
           return "edited";
         }

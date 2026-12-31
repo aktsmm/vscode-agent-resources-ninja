@@ -84,7 +84,9 @@ function reasonText(reason: string | undefined, ja: boolean): string {
     case "discard-failed":
       return ja ? "候補の削除を確認できません。保存先を確認してください" : "Candidate cleanup could not be verified; inspect the retained location";
     case "pending-recovery":
-      return ja ? "前回の更新に復旧が必要です" : "A previous update requires recovery";
+      return ja
+        ? "前回の更新に復旧が必要です。コマンド「中断した更新を確認」で確認してください"
+        : "A previous update requires recovery; open \"Review Interrupted Updates\"";
     case "update-in-progress":
       return ja ? "別のインストールまたは更新の処理中です" : "Another install or update is working on this skill";
     case "child-conflicts-with-upstream":

@@ -11,6 +11,8 @@ import type { SourceRevision } from "./resourceRevision";
 export interface WorkspaceUpdateTarget {
   readonly workspace: vscode.Uri;
   readonly target: vscode.Uri;
+  /** A User / Global skill, staged beside its root instead of inside a workspace. */
+  readonly scope?: "user";
   readonly label: string;
   readonly initialRevision?: Readonly<SourceRevision>;
   readonly sourceId?: string;

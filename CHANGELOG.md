@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.86] - 2026-12-31
+
+### Added
+
+- **Review Interrupted Updates / 中断した更新を確認** - A new command lists the recovery records of interrupted skill updates. A row with a retained copy opens it; a row without one can be released, so a skill is no longer blocked forever. Only the record is removed, never your files / 中断したスキル更新の復旧記録を一覧するコマンドを追加しました。退避コピーがある行は退避先を開き、無い行は記録を解除できます（削除するのは記録だけで、ファイルには触れません）。解除できずに更新がずっと止まることがなくなります。
+- **Reinstall User / Global Skills / ユーザー・グローバルのスキルを 1 件ずつ再インストール** - One skill outside the workspace can now be reinstalled. As in a workspace, the new copy is verified before the current one is replaced / ワークスペース外のスキルも 1 件ずつ再インストールできます。ワークスペースと同じく、新しい内容を検証してから入れ替えます。
+
+### Fixed
+
+- **Retry After a Network or Server Error / 通信やサーバーの一時的な失敗は再試行できる** - A reinstall that failed only because GitHub could not be reached now offers Retry / GitHub に届かなかっただけの再インストール失敗に、再試行が出るようになりました。
+- **No Success Message When Nothing Was Written / 書き込んでいないのに成功通知を出さない** - Registering or removing a local resource, changing instruction settings and removing the managed block now say what really happened / ローカル リソースの登録・解除、インストラクション設定の変更、管理ブロックの削除で、実際の結果を表示します。
+- **Report Bug for Group Updates / グループ更新の失敗にも不具合報告** - A failed Update Changed Only offers Report Bug with counts and failure kinds only / 差分更新の失敗から、件数と失敗の種類だけを含む不具合報告を開けます。
+- **Line Endings Are Ignored Only in Known Text Files / 改行の違いを無視するのは既知のテキスト形式だけ** - In other files, or in invalid UTF-8, a changed line ending or BOM now counts as a local edit / それ以外の形式や不正な UTF-8 では、改行や BOM の違いも編集とみなします。
+- **Clearer Refusal in Remote Workspaces / リモート接続時の案内** - The single reinstall refusal in a remote workspace no longer says the skill is outside the workspace / リモート接続で 1 件の再インストールを断るときに、ワークスペース外と表示しないようにしました。
+
 ## [0.2.85] - 2026-12-31
 
 ### Fixed

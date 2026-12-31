@@ -38,6 +38,8 @@ import {
   containsHttpStatus,
   createGitHubResponseError,
   getPublicRepoFallback,
+  getTransientGitHubFailure,
+  type TransientGitHubFailure,
 } from "./githubResponse";
 import {
   GitHubDirectoryEntry,
@@ -161,6 +163,8 @@ export interface InstallSkillResult {
    * missing. Absent when nothing failed.
    */
   errors?: string[];
+  /** Set when retrying may fix every download failure above. */
+  transientCause?: TransientGitHubFailure;
   hookConfigUpdate?: HookConfigUpdateResult;
   mcpConfigUpdate?: McpConfigUpdateResult;
   /** Codex only: what happened to the AGENTS.md link. */
@@ -174,6 +178,8 @@ export interface InstallSkillResult {
 export class SkillInstallIncompleteError extends Error {
   /** Offers to reinstall or delete the copy; run after the folder lock is released. */
   recover?: () => Promise<InstallSkillResult>;
+  /** Set when only transient failures left the copy incomplete, so Retry is offered. */
+  rootCauseKind?: TransientGitHubFailure;
 
   constructor(
     public readonly skillName: string,
@@ -1347,7 +1353,10 @@ async function listGitHubDirectoryInternal(
           `Failed to list directory ${owner}/${repo}/${normalizedPath}`,
         );
       }
-      throw new Error(`Failed to list directory: ${response.status}`);
+      throw Object.assign(
+        new Error(`Failed to list directory: ${response.status}`),
+        response.status >= 500 ? { rootCauseKind: "server-error" as const } : {},
+      );
     }
     data = (await response.json()) as
       | GitHubDirectoryEntry[]
@@ -1416,6 +1425,20 @@ interface DownloadDirectoryResult {
   errors: string[];
   /** Entries the path guard refused; the resource is incomplete without them. */
   rejectedEntries: string[];
+  /** One per error: its transient cause, or undefined when a retry cannot help. */
+  causes: Array<TransientGitHubFailure | undefined>;
+}
+
+/** The cause to retry on, only when every failure is transient. */
+function commonTransientCause(
+  causes: DownloadDirectoryResult["causes"],
+): TransientGitHubFailure | undefined {
+  return causes.length && causes.every(Boolean) ? causes[0] : undefined;
+}
+
+function transientCauseField(causes: DownloadDirectoryResult["causes"]) {
+  const transientCause = commonTransientCause(causes);
+  return transientCause ? { transientCause } : {};
 }
 
 /**
@@ -1439,8 +1462,11 @@ export async function downloadDirectory(
   // A rejected entry means the resource is missing a file the repository ships,
   // so it has to reach the caller instead of looking like a clean install.
   const rejectedEntries: string[] = [];
-
-  // Entry names come from a third-party repository, so one rejected name only
+  const causes: DownloadDirectoryResult["causes"] = [];
+  const addError = (message: string, error?: unknown) => {
+    errors.push(message);
+    causes.push(getTransientGitHubFailure(error));
+  };
   // skips that entry and leaves the rest of the resource installable.
   const resolveSafeLocalPath = (
     entry: GitHubDirectoryEntry,
@@ -1462,7 +1488,7 @@ export async function downloadDirectory(
         `[Resource Ninja] Skipped unsafe entry name "${entry.name}" from ${owner}/${repo}/${remotePath}`,
       );
       rejectedEntries.push(msg);
-      errors.push(msg);
+      addError(msg);
       return undefined;
     }
 
@@ -1476,7 +1502,7 @@ export async function downloadDirectory(
         `[Resource Ninja] Skipped entry "${entry.name}" from ${owner}/${repo}/${remotePath}: resolves outside ${downloadRootPath.fsPath}`,
       );
       rejectedEntries.push(msg);
-      errors.push(msg);
+      addError(msg);
       return undefined;
     }
 
@@ -1541,7 +1567,7 @@ export async function downloadDirectory(
         (entry.type === "file" && !entry.download_url) ||
         !["file", "dir", "symlink"].includes(entry.type)
       ) {
-        errors.push(`No downloadable content for ${entry.name}`);
+        addError(`No downloadable content for ${entry.name}`);
       }
     }
   }
@@ -1554,7 +1580,7 @@ export async function downloadDirectory(
       throwIfRateLimited(error, stopOnRateLimit);
       const msg = `Failed to download file ${entry.name}: ${error instanceof Error ? error.message : String(error)}`;
       logger.error(`[Resource Ninja] ${msg}`);
-      errors.push(msg);
+      addError(msg, error);
     }
   }
 
@@ -1563,7 +1589,7 @@ export async function downloadDirectory(
     logger.warn(
       `[Resource Ninja] Too many subdirectories (${directoriesToTraverse.length}), limiting to ${MAX_SUBDIRECTORY_DOWNLOADS}`,
     );
-    errors.push(
+    addError(
       `Skipped ${directoriesToTraverse.length - MAX_SUBDIRECTORY_DOWNLOADS} of ${directoriesToTraverse.length} subdirectories (limit: ${MAX_SUBDIRECTORY_DOWNLOADS})`,
     );
   }
@@ -1598,17 +1624,18 @@ export async function downloadDirectory(
         stopOnRateLimit,
       );
       errors.push(...subResult.errors);
+      causes.push(...subResult.causes);
       rejectedEntries.push(...subResult.rejectedEntries);
     } catch (error) {
       throwIfRateLimited(error, stopOnRateLimit);
       const msg = `Failed to download directory ${entry.name}: ${error instanceof Error ? error.message : String(error)}`;
       logger.error(`[Resource Ninja] ${msg}`);
-      errors.push(msg);
+      addError(msg, error);
       // サブディレクトリのエラーは致命的ではない - 続行
     }
   }
 
-  return { errors, rejectedEntries };
+  return { errors, rejectedEntries, causes };
 }
 
 /**
@@ -2030,6 +2057,11 @@ export async function installSkill(
       ? await runWithSkillFolderLock(claimedPath.fsPath, install)
       : await install();
   } catch (error) {
+    // Errors raised before any retry offer keep their transient cause.
+    const transient = getTransientGitHubFailure(error);
+    if (transient && error instanceof Error) {
+      Object.assign(error, { rootCauseKind: transient });
+    }
     if (!(error instanceof SkillInstallIncompleteError) || !error.recover) {
       throw error;
     }
@@ -2098,6 +2130,7 @@ async function installSkillUnguarded(
   // 経路ガードが弾いた entry。SKILL.md が取れていても実体は欠けている。
   const rejectedRemoteEntries: string[] = [];
   let missingRemoteEntries = false;
+  const transientCauses: DownloadDirectoryResult["causes"] = [];
 
   if (!repositoryRef) {
     if (resourceKind === "skill") {
@@ -2225,7 +2258,11 @@ async function installSkillUnguarded(
               : `Some files for plugin "${skill.name}" could not be downloaded. Review the copied contents before activation.`,
           );
         }
-        return { destinationUri: skillPath, errors: result.errors };
+        return {
+          destinationUri: skillPath,
+          errors: result.errors,
+          ...transientCauseField(result.causes),
+        };
       }
       return { destinationUri: skillPath };
     }
@@ -2235,6 +2272,7 @@ async function installSkillUnguarded(
       const resourceParentExisted = await uriExists(resourceParentUri);
       const resourcePathExisted = await uriExists(skillPath);
       let downloadErrors: string[] = [];
+      let downloadCauses: DownloadDirectoryResult["causes"] = [];
       let harnessPrepared: HarnessPreparedContent | undefined;
       await vscode.workspace.fs.createDirectory(resourceParentUri);
       try {
@@ -2255,6 +2293,7 @@ async function installSkillUnguarded(
             options.suppressRecoveryPrompt === true,
           );
           downloadErrors = result.errors;
+          downloadCauses = result.causes;
         } else {
           const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeGitRefForPath(skillDownloadRef)}/${encodeGitHubPathForUrl(remotePath)}`;
           const rawContent = await fetchFileBytes(
@@ -2351,7 +2390,11 @@ async function installSkillUnguarded(
               : `Some files for hook "${skill.name}" could not be downloaded. Review the copied contents.`,
           );
         }
-        return { destinationUri: skillPath, errors: downloadErrors };
+        return {
+          destinationUri: skillPath,
+          errors: downloadErrors,
+          ...transientCauseField(downloadCauses),
+        };
       }
       if (resourceKind === "hook" && !isHookConfigFilePath(remotePath)) {
         const hookConfigRootUri = getHookConfigRootUri(
@@ -2440,6 +2483,7 @@ async function installSkillUnguarded(
         }
         await createFallbackSkillMd(skillPath, skill);
         usedFallbackTemplate = true;
+        transientCauses.push(getTransientGitHubFailure(error));
       }
     } else {
       // フォルダ全体をダウンロード
@@ -2458,6 +2502,7 @@ async function installSkillUnguarded(
         );
         rejectedRemoteEntries.push(...result.rejectedEntries);
         missingRemoteEntries = result.errors.length > 0;
+        transientCauses.push(...result.causes);
 
         // SKILL.md がなければ作成
         try {
@@ -2479,6 +2524,10 @@ async function installSkillUnguarded(
           if (!recovered) {
             await createFallbackSkillMd(skillPath, skill);
             usedFallbackTemplate = true;
+            // With no download error, upstream simply ships no SKILL.md.
+            if (!result.errors.length) {
+              transientCauses.push(undefined);
+            }
           }
         }
 
@@ -2508,6 +2557,7 @@ async function installSkillUnguarded(
       } catch (error) {
         throwIfRateLimited(error, options.suppressRecoveryPrompt === true);
         missingRemoteEntries = true;
+        transientCauses.push(getTransientGitHubFailure(error));
         logger.error(`[Resource Ninja] Failed to download directory:`, error);
         const errorMsg = error instanceof Error ? error.message : String(error);
 
@@ -2642,6 +2692,9 @@ async function installSkillUnguarded(
   }
 
   const failure = new SkillInstallIncompleteError(skill.name, skillPath.fsPath);
+  failure.rootCauseKind = rejectedRemoteEntries.length
+    ? undefined
+    : commonTransientCause(transientCauses);
   if (!options.suppressRecoveryPrompt) {
     const approve = await snapshotForRemoval(skillPath.fsPath);
     failure.recover = () =>
@@ -4356,8 +4409,11 @@ export async function fetchFileBytes(
         throw failure;
       }
     }
-    throw new Error(
-      `HTTP ${response.status}: ${response.statusText} (URL: ${url})`,
+    throw Object.assign(
+      new Error(
+        `HTTP ${response.status}: ${response.statusText} (URL: ${url})`,
+      ),
+      response.status >= 500 ? { rootCauseKind: "server-error" as const } : {},
     );
   }
   // 空ファイル（例: Python の __init__.py）も正常なので、

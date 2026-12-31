@@ -2061,9 +2061,13 @@ async function performRemoveSkillSectionFromFile(
       return true;
     }
     return false;
-  } catch {
-    // ファイルが存在しない場合は何もしない
-    return false;
+  } catch (error) {
+    // A missing file has no section; anything else must not read as "not found".
+    const code = (error as { code?: unknown } | undefined)?.code;
+    if (code === "FileNotFound" || code === "ENOENT") {
+      return false;
+    }
+    throw error;
   }
 }
 

@@ -172,6 +172,7 @@ import {
   registerLocalSkill,
   scanLocalSkills,
   unregisterLocalSkill,
+  type LocalRegistrationOutcome,
 } from "./localSkillScanner";
 import { createChatParticipant } from "./chatParticipant";
 import { registerMcpTools } from "./mcpTools";
@@ -185,6 +186,7 @@ import {
 } from "./gitignoreManager";
 import {
   buildReinstallBatchReport,
+  buildGroupUpdateReport,
   openBugReport,
   previewAndOpenBugReport,
 } from "./bugReport";
@@ -211,6 +213,7 @@ import {
 } from "./resourceKinds";
 import {
   scanUserResources,
+  withoutContainedSkills,
   UserResource,
   getUserResourceRootUris,
   getGlobalHomeRootLabel,
@@ -400,6 +403,7 @@ import {
   applyWorkspaceSkillUpdate,
   discardWorkspaceSkillUpdate,
   findWorkspaceRecoveryRecords,
+  releaseWorkspaceRecoveryRecord,
   hasPendingSkillRecovery,
   isKnownSynchronizedLocation,
   listWorkspaceSkillUpdateFiles,
@@ -2905,7 +2909,7 @@ export async function activate(
         });
         if (!installWasClean(installResult)) {
           throw new ReinstallAttemptError(
-            "incomplete",
+            installResult.transientCause ?? "incomplete",
             `Incomplete install: ${meta.name}`,
           );
         }
@@ -4296,10 +4300,13 @@ export async function activate(
         // 少し待ってから更新（設定が完全に反映されるのを待つ）
         setTimeout(async () => {
           try {
-            await updateInstructionFile(workspaceFolders[0].uri, context);
-            vscode.window.showInformationMessage(
-              messages.instructionFileUpdatedOnSettingChange(),
-            );
+            const result = await updateInstructionFile(workspaceFolders[0].uri, context);
+            // Nothing written (up to date, delegated, off or failed) is not a success.
+            if (result.status === "updated") {
+              vscode.window.showInformationMessage(
+                messages.instructionFileUpdatedOnSettingChange(),
+              );
+            }
           } catch (err) {
             logger.error(
               "Failed to update resource output on setting change:",
@@ -4540,15 +4547,10 @@ export async function activate(
         beforeRemove,
       })
     ) {
-      const decision = decideSingleReinstall(
-        resource.kind,
-        resource.scope === "userData" ? "userData" : "globalHome",
-      );
+      const decision = decideSingleReinstall(resource.kind);
       if (decision.mode === "blocked") {
         void vscode.window.showWarningMessage(
-          decision.reason === "scope"
-            ? messages.singleReinstallBlockedScope(resource.name)
-            : messages.singleReinstallBlockedKind(resource.name, resource.kind),
+          messages.singleReinstallBlockedKind(resource.name, resource.kind),
         );
         return undefined;
       }
@@ -4595,6 +4597,33 @@ export async function activate(
 
     const targetScope: InstallTargetScope =
       resource.scope === "userData" ? "userData" : "globalHome";
+
+    if (
+      resource.kind === "skill" &&
+      isExplicitSingleReinstall({
+        suppressSuccessMessage,
+        suppressRecoveryPrompt,
+        beforeRemove,
+      })
+    ) {
+      const { targetUri, isDirectoryTarget } = getInstalledResourceTargets(
+        resource.kind,
+        resource.fullPath,
+      );
+      const stored = await readJsonObject<SkillMeta>(
+        vscode.Uri.joinPath(targetUri, ".skill-meta.json"),
+      );
+      if (stored.status === "loaded") {
+        stripSkillMetaLocalPaths(stored.value);
+      }
+      await reinstallWorkspaceSkillInPlace(
+        resource.name,
+        isDirectoryTarget && stored.status === "loaded" ? stored.value : undefined,
+        wsFolder,
+        targetUri,
+      );
+      return undefined;
+    }
 
     let index = await loadSkillIndex(context);
     let resources = getIndexResources(index);
@@ -4741,7 +4770,7 @@ export async function activate(
         suppressRecoveryPrompt,
         beforeRemove,
       }) &&
-      decideSingleReinstall(resource.kind, targetScope).mode === "in-place-file"
+      decideSingleReinstall(resource.kind).mode === "in-place-file"
     ) {
       await reinstallSingleFileInPlace({
         name: resource.name,
@@ -4819,7 +4848,7 @@ export async function activate(
           );
           if (!installWasClean(installResult)) {
             throw new ReinstallAttemptError(
-              "incomplete",
+              installResult.transientCause ?? "incomplete",
               `Incomplete install: ${resource.name}`,
             );
           }
@@ -5054,16 +5083,14 @@ export async function activate(
       if (mode === "auto" && comparable) {
         await runChangedOnlyUpdate(
           groupLabel,
-          targets
-            // A contained skill is carried along with its parent skill.
-            .filter((resource) => !resource.isContainedSkill)
-            .map((resource) =>
-              toGroupUpdateTarget(
-                resource,
-                resource.rootFsPath,
-                !!resource.isBuiltIn || !!resource.isReadOnly,
-              ),
+          // A contained skill is carried along with its parent skill.
+          withoutContainedSkills(targets).map((resource) =>
+            toGroupUpdateTarget(
+              resource,
+              resource.rootFsPath,
+              !!resource.isBuiltIn || !!resource.isReadOnly,
             ),
+          ),
         );
         return;
       }
@@ -10268,8 +10295,14 @@ export async function activate(
       prepare: async (target) =>
         prepareWorkspaceSkillUpdate({
           workspace: target.workspace,
+          scope: target.scope,
           target: target.target,
-          getSkillsRoots: async () => getUserResourceRootUris(target.workspace),
+          getSkillsRoots: async () =>
+            getUserResourceRootUris(
+              target.scope === "user"
+                ? vscode.workspace.workspaceFolders?.[0]?.uri
+                : target.workspace,
+            ),
           token: await getGitHubToken(),
           initialRevision: target.initialRevision
             ? { ...target.initialRevision }
@@ -10821,8 +10854,8 @@ export async function activate(
   );
 
   /**
-   * An explicit single reinstall of a workspace skill. The current copy stays in
-   * place until upstream is downloaded and verified in a staging folder; a swap
+   * An explicit single reinstall of a workspace or User / Global skill. The current copy
+   * stays in place until upstream is downloaded and verified in a staging folder; a swap
    * failure restores it. Anything the staged flow cannot guarantee is reported
    * and leaves the skill untouched, never falling back to delete-and-install.
    */
@@ -10830,6 +10863,7 @@ export async function activate(
     name: string,
     meta: SkillMeta | undefined,
     wsFolder: vscode.WorkspaceFolder,
+    userFolder?: vscode.Uri,
   ): Promise<void> => {
     const skillFile =
       typeof meta?.skillFilePath === "string" ? meta.skillFilePath : "";
@@ -10837,7 +10871,7 @@ export async function activate(
       typeof meta?.remotePath === "string" ? meta.remotePath : "";
     if (
       !meta ||
-      !skillFile ||
+      (!skillFile && !userFolder) ||
       !remotePath ||
       !meta.source ||
       meta.source === "local" ||
@@ -10851,7 +10885,7 @@ export async function activate(
     }
     if (vscode.env.remoteName !== undefined) {
       void vscode.window.showWarningMessage(
-        messages.singleReinstallBlockedScope(name),
+        messages.singleReinstallRemote(name),
       );
       return;
     }
@@ -10892,8 +10926,16 @@ export async function activate(
     const outcomes = await presentWorkspaceUpdates(
       [
         {
-          workspace: wsFolder.uri,
-          target: vscode.Uri.file(path.dirname(skillFile)),
+          ...(userFolder
+            ? {
+                workspace: vscode.Uri.file(path.dirname(userFolder.fsPath)),
+                target: userFolder,
+                scope: "user" as const,
+              }
+            : {
+                workspace: wsFolder.uri,
+                target: vscode.Uri.file(path.dirname(skillFile)),
+              }),
           label: name,
           repair: true,
           ...(reassignedTo ? { reassignedTo } : {}),
@@ -10919,6 +10961,7 @@ export async function activate(
     }
     if (outcomes.some((outcome) => outcome.status !== "unchanged")) {
       workspaceProvider.refresh();
+      userResourcesProvider.refresh();
       browseProvider.refresh();
     }
     if (
@@ -10929,6 +10972,18 @@ export async function activate(
     ) {
       try {
         await updateInstructionFile(wsFolder.uri, context);
+        const config = vscode.workspace.getConfiguration("resourceNinja");
+        const globalUri = userFolder
+          ? resolveGlobalInstructionFileUri(wsFolder.uri, config)
+          : undefined;
+        if (globalUri) {
+          await updateInstructionFileAtUri(
+            wsFolder.uri,
+            context,
+            globalUri,
+            getGlobalInstructionTargetLabel(wsFolder.uri, config),
+          );
+        }
       } catch (error) {
         logger.warn(
           "[Resource Ninja] Instruction output was not regenerated after a single reinstall",
@@ -10990,7 +11045,7 @@ export async function activate(
 
     const resourceKind = getResourceKind(skill);
     if (explicitSingleReinstall) {
-      const decision = decideSingleReinstall(resourceKind, "workspace");
+      const decision = decideSingleReinstall(resourceKind);
       if (decision.mode === "blocked") {
         void vscode.window.showWarningMessage(
           messages.singleReinstallBlockedKind(skill.name, resourceKind),
@@ -11251,7 +11306,7 @@ export async function activate(
     }
     if (
       explicitSingleReinstall &&
-      decideSingleReinstall(resourceKind, "workspace").mode === "in-place-file"
+      decideSingleReinstall(resourceKind).mode === "in-place-file"
     ) {
       const existingFsPath = path.isAbsolute(relativePath)
         ? relativePath
@@ -11332,7 +11387,7 @@ export async function activate(
           );
           if (!installWasClean(installResult)) {
             throw new ReinstallAttemptError(
-              "incomplete",
+              installResult.transientCause ?? "incomplete",
               `Incomplete install: ${skill.name}`,
             );
           }
@@ -11553,7 +11608,23 @@ export async function activate(
         { modal: true, detail },
         ...(keep ? [keep, button] : [button]),
       )) === button,
-    notify: (level, message) => {
+    notify: (level, message, report) => {
+      if (report) {
+        const reportAction = messages.actionReportBug();
+        void Promise.resolve(vscode.window.showWarningMessage(message, reportAction))
+          .then((choice) =>
+            choice === reportAction
+              ? previewAndOpenBugReport(
+                  buildGroupUpdateReport(report, isJapanese()),
+                  isJapanese(),
+                )
+              : undefined,
+          )
+          .catch((error: unknown) =>
+            logger.warn("[Resource Ninja] Failed to open the bug report:", error),
+          );
+        return;
+      }
       void (level === "warning"
         ? vscode.window.showWarningMessage(message)
         : vscode.window.showInformationMessage(message));
@@ -13835,19 +13906,44 @@ export async function activate(
         return;
       }
 
-      const success = await registerLocalSkill(
+      const outcome = await registerLocalSkill(
         localSkill,
         workspaceFolder.uri,
         context,
       );
-      if (success) {
+      if (outcome === "updated" || outcome === "unchanged") {
         vscode.window.showInformationMessage(
           messages.localSkillRegistered(localSkill.name),
         );
-        workspaceProvider.refresh();
+      } else {
+        showUnchangedRegistration(outcome, localSkill.name);
       }
+      workspaceProvider.refresh();
     },
   );
+
+  /** A request that wrote nothing says why instead of claiming success. */
+  function showUnchangedRegistration(
+    outcome: LocalRegistrationOutcome,
+    name: string,
+  ): void {
+    // Failures were already reported by the writer.
+    const message =
+      outcome === "deferred"
+        ? messages.localSkillRegistrationDelegated(name)
+        : outcome === "disabled"
+          ? messages.localSkillRegistrationDisabled(name)
+          : outcome === "excluded"
+            ? messages.localSkillRegistrationExcluded(name)
+            : outcome === "kept"
+              ? messages.localSkillRegistrationAutomatic(name)
+              : outcome === "unchanged"
+                ? messages.localSkillNotListed(name)
+                : undefined;
+    if (message) {
+      void vscode.window.showInformationMessage(message);
+    }
+  }
 
   // Command: Unregister local skill from AGENTS.md
   const unregisterLocalSkillCmd = vscode.commands.registerCommand(
@@ -13864,17 +13960,19 @@ export async function activate(
 
       const localSkill = item.skill as LocalSkill;
 
-      const success = await unregisterLocalSkill(
+      const outcome = await unregisterLocalSkill(
         localSkill,
         workspaceFolder.uri,
         context,
       );
-      if (success) {
+      if (outcome === "updated") {
         vscode.window.showInformationMessage(
           messages.localSkillUnregistered(localSkill.name),
         );
-        workspaceProvider.refresh();
+      } else {
+        showUnchangedRegistration(outcome, localSkill.name);
       }
+      workspaceProvider.refresh();
     },
   );
 
@@ -14289,6 +14387,109 @@ export async function activate(
     },
   );
 
+  const collectRecoveryRecords = async () => {
+    const roots = (vscode.workspace.workspaceFolders ?? [])
+      .filter((folder) => folder.uri.scheme === "file")
+      .map((folder) => folder.uri);
+    // Updating User / Global skills leaves the same records beside their folders.
+    for (const root of getUserResourceRootUris(vscode.workspace.workspaceFolders?.[0]?.uri)) {
+      const skills = vscode.Uri.joinPath(root, "skills");
+      if (await vscode.workspace.fs.stat(skills).then(() => true, () => false)) {
+        roots.push(skills);
+      }
+    }
+    const results = await Promise.all(roots.map((root) => findWorkspaceRecoveryRecords(root)));
+    return {
+      records: [
+        ...new Map(
+          results.flatMap((result) => result.records).map((record) => [record.record, record]),
+        ).values(),
+      ],
+      incomplete: results.some((result) => result.incomplete),
+    };
+  };
+
+  /** Rows open the retained copy; a record without one can be released. */
+  const reviewRecoveryRecords = async (): Promise<void> => {
+    if (vscode.env.remoteName !== undefined) {
+      void vscode.window.showInformationMessage(messages.recoveryReviewRemote());
+      return;
+    }
+    const { records, incomplete } = await collectRecoveryRecords();
+    if (incomplete) {
+      void vscode.window.showWarningMessage(messages.recoveryInspectionIncomplete());
+    }
+    if (!records.length) {
+      void vscode.window.showInformationMessage(messages.recoveryNone());
+      return;
+    }
+    const exists = (fsPath: string) =>
+      Promise.resolve(vscode.workspace.fs.stat(vscode.Uri.file(fsPath))).then(
+        () => true,
+        (error: { code?: string }) =>
+          error?.code !== "FileNotFound" && error?.code !== "ENOENT",
+      );
+    const safe = (value: string) => sanitizeWorkspaceUpdateDisplayText(value, 32767);
+    const items = await Promise.all(
+      records.map(async (record) => {
+        const hasBackup = await exists(record.backup);
+        const hasTarget = await exists(record.target);
+        return {
+          // The name and state stay visible; long paths go below them.
+          label: safe(path.basename(record.target)),
+          description: messages.recoveryRowState(hasBackup, hasTarget),
+          detail: safe(record.target),
+          record,
+          hasBackup,
+          hasTarget,
+        };
+      }),
+    );
+    const picked = await vscode.window.showQuickPick(items, {
+      title: messages.recoveryReviewTitle(),
+      placeHolder: messages.recoveryReviewPlaceholder(),
+      matchOnDetail: true,
+    });
+    if (!picked) {
+      return;
+    }
+    if (picked.hasBackup) {
+      await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(picked.record.backup));
+      void vscode.window.showInformationMessage(messages.recoveryProcedure());
+      return;
+    }
+    const release = messages.recoveryReleaseAction();
+    const choice = await vscode.window.showWarningMessage(
+      messages.recoveryReleaseConfirm(picked.label, picked.hasTarget),
+      { modal: true, detail: safe(picked.record.record) },
+      release,
+    );
+    if (choice !== release) {
+      return;
+    }
+    try {
+      const result = await releaseWorkspaceRecoveryRecord(picked.record, (target, task) =>
+        withSkillFolderLock(target, task, picked.record.backup),
+      );
+      if (result === "released") {
+        void vscode.window.showInformationMessage(messages.recoveryReleased(picked.label));
+        workspaceProvider.refresh();
+        userResourcesProvider.refresh();
+      } else {
+        void vscode.window.showWarningMessage(messages.recoveryReleaseRefused(result));
+      }
+    } catch (error) {
+      logger.warn("[Workspace update] Recovery record was not released", error);
+      void vscode.window.showWarningMessage(
+        messages.recoveryReleaseFailed(error instanceof Error ? error.message : String(error)),
+      );
+    }
+  };
+  const reviewRecoveryRecordsCmd = vscode.commands.registerCommand(
+    "resourceNinja.reviewRecoveryRecords",
+    reviewRecoveryRecords,
+  );
+
   const showCoexistenceStatusCmd = vscode.commands.registerCommand(
     "resourceNinja.showCoexistenceStatus",
     async () => {
@@ -14415,7 +14616,17 @@ export async function activate(
         return;
       }
 
-      const removed = await removeSkillSectionFromFile(instructionUri);
+      let removed: boolean;
+      try {
+        removed = await removeSkillSectionFromFile(instructionUri);
+      } catch (error) {
+        await vscode.window.showErrorMessage(
+          isJapanese()
+            ? `${instructionUri.fsPath} を書き換えられなかったため、何も削除していません: ${error instanceof Error ? error.message : String(error)}`
+            : `Nothing was removed because ${instructionUri.fsPath} could not be rewritten: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return;
+      }
       await vscode.window.showInformationMessage(
         removed
           ? isJapanese()
@@ -14921,6 +15132,7 @@ ${fileUri.fsPath}`,
     updateInstructionCmd,
     updateGlobalInstructionCmd,
     showCoexistenceStatusCmd,
+    reviewRecoveryRecordsCmd,
     recomputeOwnershipCmd,
     cleanupOrphanBlockCmd,
     openResourceOutputCmd,
@@ -15067,54 +15279,20 @@ ${fileUri.fsPath}`,
       ),
     );
   if (vscode.env.remoteName === undefined) {
-    void (async () => {
-      const roots = (vscode.workspace.workspaceFolders ?? [])
-        .filter((folder) => folder.uri.scheme === "file")
-        .map((folder) => folder.uri);
-      // Updating User / Global skills leaves the same records beside their folders.
-      for (const root of getUserResourceRootUris(vscode.workspace.workspaceFolders?.[0]?.uri)) {
-        const skills = vscode.Uri.joinPath(root, "skills");
-        if (await vscode.workspace.fs.stat(skills).then(() => true, () => false)) {
-          roots.push(skills);
-        }
-      }
-      return Promise.all(roots.map((root) => findWorkspaceRecoveryRecords(root)));
-    })().then(async (results) => {
-      const records = [
-        ...new Map(
-          results.flatMap((result) => result.records).map((record) => [record.record, record]),
-        ).values(),
-      ];
-      if (results.some((result) => result.incomplete)) {
+    void collectRecoveryRecords().then(async ({ records, incomplete }) => {
+      if (incomplete) {
         logger.warn("[Workspace update] Recovery record inspection was incomplete");
-        void vscode.window.showWarningMessage(
-          isJapanese()
-            ? "復旧記録の確認が完了しませんでした。ファイルは変更していません。出力ログと保存先を確認してください。"
-            : "Recovery record inspection was incomplete. No files were changed; inspect the storage locations and output log.",
-        );
+        void vscode.window.showWarningMessage(messages.recoveryInspectionIncomplete());
       }
       if (!records.length) { return; }
-      const details = isJapanese() ? "詳細" : "Details";
+      const review = messages.recoveryReviewAction();
       const action = await vscode.window.showWarningMessage(
-        isJapanese()
-          ? `中断されたスキル更新の復旧記録が ${records.length} 件見つかりました。処理中の別ウィンドウがある可能性もあります。ファイルは変更していません。`
-          : `${records.length} interrupted skill update recovery record(s) were found. Another window may still be updating. No files were changed.`,
-        details,
+        messages.recoveryFound(records.length),
+        review,
       );
-      if (action !== details) { return; }
-      const safe = (value: string) => sanitizeWorkspaceUpdateDisplayText(value, 32767);
-      await vscode.window.showQuickPick(records.map((record) => ({
-        label: safe(record.target),
-        description: safe(record.backup),
-        detail: safe(record.record),
-      })), {
-        title: isJapanese() ? "復旧記録（対象・バックアップ・記録）" : "Recovery records (target, backup, record)",
-        placeHolder: isJapanese()
-          ? "状態を確認するまで復元や削除をしないでください"
-          : "Do not restore or delete files until their state is verified",
-        matchOnDescription: true,
-        matchOnDetail: true,
-      });
+      if (action === review) {
+        await reviewRecoveryRecords();
+      }
     }).catch((error) => {
       logger.warn("[Workspace update] Recovery record inspection failed", error instanceof Error ? error.name : "");
       void vscode.window.showWarningMessage(

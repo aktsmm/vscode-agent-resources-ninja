@@ -141,9 +141,13 @@ function isProcessAlive(pid: number): boolean {
 
 /**
  * Refuses a target an interrupted swap still covers. A marker whose process is gone and whose
- * backup no longer exists has nothing left to recover and is removed.
+ * backup no longer exists has nothing left to recover and is removed. `releasingBackup` is a
+ * recovery record the user is releasing: our own marker for it goes too once that backup is gone.
  */
-export async function assertNoSharedRecovery(target: string): Promise<void> {
+export async function assertNoSharedRecovery(
+  target: string,
+  releasingBackup?: string,
+): Promise<void> {
   const { key, canonical } = await skillFolderKey(target);
   const directory = sharedPath(SKILL_RECOVERY_DIRECTORY);
   for (const name of await listEntries(directory, ".json")) {
@@ -165,7 +169,10 @@ export async function assertNoSharedRecovery(target: string): Promise<void> {
       () => true,
       (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
     );
-    if (!retained && !isProcessAlive(marker.pid)) {
+    const released =
+      marker.extensionId === SKILL_LOCK_EXTENSION_ID &&
+      marker.backupPath === releasingBackup;
+    if (!retained && (released || !isProcessAlive(marker.pid))) {
       await fs.rm(filePath, { force: true });
       continue;
     }
@@ -234,6 +241,7 @@ const heldLocks = new AsyncLocalStorage<readonly HeldLock[]>();
 export async function withSkillFolderLock<T>(
   target: string,
   task: (lease: SharedStoreLease) => Promise<T>,
+  releasingBackup?: string,
 ): Promise<T> {
   const { key, canonical } = await skillFolderKey(target);
   const outer = heldLocks.getStore() ?? [];
@@ -269,7 +277,7 @@ export async function withSkillFolderLock<T>(
       },
       SKILL_LOCK_EXTENSION_ID,
       async (lease) => {
-        await assertNoSharedRecovery(target);
+        await assertNoSharedRecovery(target, releasingBackup);
         const held: HeldLock = { canonical, lease, active: true };
         try {
           return await heldLocks.run([...outer, held], () => task(lease));

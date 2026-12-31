@@ -145,6 +145,22 @@ async function main() {
     await withSkillFolderLock(a, async () => {});
     assert.ok(!fs.existsSync(path.join(markers, `${key}.json`)), "nothing left to recover heals");
 
+    // Releasing a record whose copy is gone clears our own marker, even while this process
+    // lives; a sibling's marker or a retained copy still blocks.
+    await writeSharedRecoveryMarker(a, backup);
+    fs.mkdirSync(backup);
+    await expectRejects(
+      withSkillFolderLock(a, async () => {}, backup),
+      "SkillRecoveryPendingError",
+    );
+    fs.rmSync(backup, { recursive: true });
+    await expectRejects(withSkillFolderLock(a, async () => {}), "SkillRecoveryPendingError");
+    await withSkillFolderLock(a, async () => {}, backup);
+    assert.ok(!fs.existsSync(path.join(markers, `${key}.json`)));
+    fs.writeFileSync(path.join(markers, `${key}.json`), JSON.stringify({ ...sibling, pid: process.pid }));
+    await assert.rejects(withSkillFolderLock(a, async () => {}, backup), /yamapan\.agent-skill-ninja/);
+    fs.rmSync(path.join(markers, `${key}.json`));
+
     // Another process holding the lock makes us busy.
     const holder = spawn(process.execPath, [__filename, "hold", shared, a], { stdio: ["ignore", "pipe", "inherit"] });
     await new Promise((resolve, reject) => {

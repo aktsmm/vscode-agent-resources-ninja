@@ -24,6 +24,14 @@ export type ApplyOutcome =
   | { status: "skipped"; reason: string }
   | { status: "failed"; reason: string; error?: unknown };
 
+/** What a failed group update reports: counts and fixed failure kinds only. */
+export interface GroupUpdateFailureReport {
+  updated: number;
+  latest: number;
+  skipped: number;
+  failureKinds: ReinstallFailureKind[];
+}
+
 export interface GroupUpdateUi {
   progress<T>(
     title: string,
@@ -34,8 +42,12 @@ export interface GroupUpdateUi {
   ): Promise<T>;
   /** A modal question; false when dismissed. `keep` is listed first so Enter keeps the files. */
   confirm(message: string, detail: string, button: string, keep?: string): Promise<boolean>;
-  /** Fire and forget: nothing waits for an answer. */
-  notify(level: "info" | "warning", message: string): void;
+  /** Fire and forget: nothing waits for an answer. `report` offers a bug report. */
+  notify(
+    level: "info" | "warning",
+    message: string,
+    report?: GroupUpdateFailureReport,
+  ): void;
 }
 
 export interface GroupUpdateSummary {
@@ -95,6 +107,7 @@ export async function runGroupUpdate(
     backups: [],
   };
   let abort: ReinstallFailureKind | undefined;
+  const failureKinds: ReinstallFailureKind[] = [];
   const checked = await ui.progress(
     ja ? `${label} の変更を確認中...` : `Checking changes in ${label}...`,
     async (report, isCancelled) => {
@@ -256,6 +269,7 @@ export async function runGroupUpdate(
           } else {
             summary.failed.push({ name: item.name, reason: outcome.reason });
             const kind = outcome.error ? classifyReinstallFailure(outcome.error) : undefined;
+            failureKinds.push(kind ?? "other");
             if (kind && ABORTING_FAILURES.has(kind)) {
               abort = kind;
             }
@@ -268,6 +282,14 @@ export async function runGroupUpdate(
   ui.notify(
     summary.failed.length ? "warning" : "info",
     describeGroupUpdate(summary, label, ja),
+    summary.failed.length
+      ? {
+          updated: summary.updated.length,
+          latest: summary.latest.length,
+          skipped: summary.skipped.length,
+          failureKinds,
+        }
+      : undefined,
   );
   return summary;
 }

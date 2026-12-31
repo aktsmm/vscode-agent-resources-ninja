@@ -28,7 +28,6 @@ const pathSafety = requireTypeScriptModule(path.join(srcDir, "pathSafety.ts"));
 const kinds = [
   "skill", "agent", "instruction", "prompt", "hook", "mcp", "plugin", "cursor-rule", "reference",
 ];
-const scopes = ["workspace", "userData", "globalHome"];
 
 function test(name, run) {
   Promise.resolve()
@@ -43,22 +42,26 @@ function test(name, run) {
     );
 }
 
-test("only a workspace skill uses the staged replacement and plain files replace in place", () => {
+test("every skill uses the staged replacement and plain files replace in place", () => {
   const inPlace = new Set(["agent", "prompt", "instruction", "cursor-rule"]);
   for (const kind of kinds) {
-    for (const scope of scopes) {
-      const decision = policy.decideSingleReinstall(kind, scope);
-      if (kind === "skill" && scope === "workspace") {
-        assert.deepEqual(decision, { mode: "staged" });
-      } else if (inPlace.has(kind)) {
-        assert.deepEqual(decision, { mode: "in-place-file" }, `${kind}/${scope}`);
-      } else if (kind !== "skill") {
-        assert.deepEqual(decision, { mode: "blocked", reason: "kind" }, `${kind}/${scope}`);
-      } else {
-        assert.deepEqual(decision, { mode: "blocked", reason: "scope" }, `${kind}/${scope}`);
-      }
+    const decision = policy.decideSingleReinstall(kind);
+    if (kind === "skill") {
+      assert.deepEqual(decision, { mode: "staged" });
+    } else if (inPlace.has(kind)) {
+      assert.deepEqual(decision, { mode: "in-place-file" }, kind);
+    } else {
+      assert.deepEqual(decision, { mode: "blocked", reason: "kind" }, kind);
     }
   }
+});
+
+test("a User / Global skill reinstall runs the staged flow before anything is removed", () => {
+  const text = fs.readFileSync(path.join(srcDir, "extension.ts"), "utf8");
+  const sourceFile = ts.createSourceFile("extension.ts", text, ts.ScriptTarget.ES2020, true);
+  const userBody = findFunctionBody(sourceFile, "reinstallUserResource");
+  const staged = userBody.indexOf("reinstallWorkspaceSkillInPlace(");
+  assert.ok(staged >= 0 && staged < userBody.search(/runReinstallTask\(/));
 });
 
 test("batch callers are never an explicit single reinstall", () => {

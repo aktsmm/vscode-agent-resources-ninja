@@ -112,7 +112,7 @@ function blockedReasonText(reason: string): string {
     "different-volume": ["別のドライブは対象外です", "other drives are not updated"],
     "linked-or-invalid-directory": ["リンク経由の場所は対象外です", "linked folders are not updated"],
     "linked-or-special-entry": ["リンクを含むため対象外です", "it contains links"],
-    "pending-recovery": ["中断した更新が残っています", "an interrupted update is pending"],
+    "pending-recovery": ["中断した更新が残っています（コマンド「中断した更新を確認」）", "an interrupted update is pending (see Review Interrupted Updates)"],
     "update-in-progress": ["別の操作が書き換え中です", "another operation is changing it"],
     "dirty-or-unknown-document": ["未保存の編集があります", "it has unsaved edits"],
     "remote-extension-host": ["リモート環境は対象外です", "remote environments are not supported"],

@@ -849,12 +849,65 @@ async function runWalkTests() {
   });
 }
 
+async function runRegistrationOutcomeTests() {
+  let includeLocal = true;
+  let status = "updated";
+  let writes = 0;
+  const scanner = requireTypeScriptModule(
+    path.join(repoRoot, "src", "localSkillScanner.ts"),
+    {
+      vscode: {
+        workspace: { getConfiguration: () => ({ get: () => undefined }) },
+        Uri: { file: (fsPath) => ({ fsPath }) },
+        RelativePattern: class {},
+      },
+      "./skillIndex": {},
+      "./resourceKinds": {},
+      "./instructionManager": {
+        updateInstructionFile: async () => {
+          writes += 1;
+          return { status };
+        },
+        isInstructionFileUpdateFailure: (result) =>
+          ["unreadable", "locked", "failed"].includes(result.status),
+      },
+      "./skillInvocation": {},
+      "./skillInvocationMode": {},
+      "./skillInstaller": {},
+      "./customizationPaths": {
+        getConfiguredIncludeLocalResources: () => includeLocal,
+      },
+      "./logger": { logger: { info() {}, warn() {}, error() {} } },
+    },
+  );
+  const skill = { name: "local" };
+  const workspace = { fsPath: "C:\\ws" };
+  const register = () => scanner.registerLocalSkill(skill, workspace, {});
+  const unregister = () => scanner.unregisterLocalSkill(skill, workspace, {});
+
+  // Nothing is reported as done unless the output really changed or lists it.
+  assert.strictEqual(await register(), "updated");
+  status = "disabled";
+  assert.strictEqual(await register(), "disabled");
+  includeLocal = false;
+  writes = 0;
+  assert.strictEqual(await register(), "excluded");
+  assert.strictEqual(writes, 0);
+  status = "unchanged";
+  assert.strictEqual(await unregister(), "unchanged");
+  includeLocal = true;
+  writes = 0;
+  assert.strictEqual(await unregister(), "kept", "nothing can be removed");
+  assert.strictEqual(writes, 0);
+}
+
 function removeFixtureRoots() {
   fs.rmSync(FIXTURE_ROOT, { recursive: true, force: true });
   fs.rmSync(CASED_FIXTURE_ROOT, { recursive: true, force: true });
 }
 
 runWalkTests()
+  .then(runRegistrationOutcomeTests)
   .then(() => {
     removeFixtureRoots();
     console.log("Configured-root scan policy tests passed.");

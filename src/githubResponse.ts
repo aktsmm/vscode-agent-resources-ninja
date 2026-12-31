@@ -308,6 +308,22 @@ export function extractSsoAuthorizationUrl(
   return sanitized.toString();
 }
 
+export type TransientGitHubFailure = "transport" | "server-error";
+
+/** The cause when the same request may succeed if it is tried again. */
+export function getTransientGitHubFailure(
+  error: unknown,
+): TransientGitHubFailure | undefined {
+  const failure = error as { kind?: unknown; rootCauseKind?: unknown } | undefined;
+  const kind = failure?.rootCauseKind ?? failure?.kind;
+  if (kind === "transport" || kind === "server-error") {
+    return kind;
+  }
+  return classifyGitHubTransportFailure(error) === "transport"
+    ? "transport"
+    : undefined;
+}
+
 export function classifyGitHubTransportFailure(
   error: unknown,
   signal?: AbortSignal,
